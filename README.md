@@ -51,6 +51,7 @@ Pick a part from the **page map** (grouped by UI elements or by components) or c
 | `↑` / `↓` | Select parent / first child |
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
+| `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
 | Hold `V` | Talk (fills the command bar) |
 
 ### AI setup
@@ -58,6 +59,13 @@ Pick a part from the **page map** (grouped by UI elements or by components) or c
 Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_API_KEY`. The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs); set `POINT_EDIT_MODEL` / `POINT_EDIT_BASE_URL` for another OpenAI-compatible provider.
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
+
+### Apply to code and Send to editor
+
+Kept changes collect in the **Changes** tab (or type `/changes`).
+
+- **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
+- **Send to editor** (`/send`) copies a prompt for Cursor, Claude Code, Codex or any agent, and opens the file at the line. Changes that can't be written exactly go here: inline style values, class names computed in code, library markup, and a change to one instance of a repeated component (its JSX line is shared, so the change belongs where that instance is used).
 
 ### Open in editor
 
@@ -91,8 +99,8 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [x] v0.1 days 4–5: AI preview (validated patches, live apply, undo, before/after, on-the-fly Tailwind CSS)
 - [x] v0.1 day 6: CSS Detective v1 (conflicting and missing classes, overridden and inactive styles, covered or trapped z-index, flex truncation, overflow clipping, contrast) with one-click fix previews
 - [x] v0.1 day 7: unit and browser tests, CI, size budget, dev endpoints refuse cross-origin requests
+- [x] v0.1 days 8–9: Apply to code (diff review, exact source edits, reload check, undo) and Send to editor
 - [ ] Phase 1 remainder: setMotion
-- [ ] Phase 2: patch export (Apply to code, Send to editor)
 - [ ] Phase 3: Workshop mode, MCP agent handoff with verification, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 

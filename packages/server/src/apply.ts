@@ -1,0 +1,120 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { ApplyPlan, ApplyRequest, ApplyResponse, EditOutcome, PlannedFile, SourceEdit } from "@point-edit/core";
+import { unifiedDiff } from "./diff.js";
+import { editSource } from "./sourceEdit.js";
+
+/**
+ * Apply to code in three steps: plan (compute the new files and their diffs,
+ * write nothing), write (the plan the user reviewed, only if the files are
+ * unchanged since), and undo (only if nobody edited the files since writing).
+ * Plans and undo history live in memory for this dev server session.
+ */
+
+type FileChange = { absolute: string; file: string; before: string; after: string };
+
+const JSX_FILE = /\.[jt]sx$/;
+const MAX_KEPT = 20;
+const PLAN_TTL_MS = 15 * 60 * 1000;
+
+/** The project file a data-pe-id names, or null when it's outside the project, in node_modules or not JSX. */
+export function resolveProjectFile(root: string, file: string): string | null {
+  const absolute = path.resolve(root, file);
+  if (!absolute.startsWith(root + path.sep)) return null;
+  if (absolute.includes(`${path.sep}node_modules${path.sep}`)) return null;
+  if (!JSX_FILE.test(absolute)) return null;
+  return absolute;
+}
+
+function remember<T>(map: Map<string, T>, key: string, value: T) {
+  map.set(key, value);
+  while (map.size > MAX_KEPT) map.delete(map.keys().next().value as string);
+}
+
+export function createApplyService(root: string) {
+  const plans = new Map<string, { at: number; changes: FileChange[] }>();
+  const applied = new Map<string, FileChange[]>();
+
+  function plan(edits: SourceEdit[]): ApplyPlan {
+    const outcomes: EditOutcome[] = [];
+    const byFile = new Map<string, SourceEdit[]>();
+    for (const edit of edits) {
+      byFile.set(edit.file, [...(byFile.get(edit.file) ?? []), edit]);
+    }
+    const changes: FileChange[] = [];
+    const files: PlannedFile[] = [];
+    for (const [file, fileEdits] of byFile) {
+      const absolute = resolveProjectFile(root, file);
+      const fail = (reason: string) => fileEdits.forEach((e) => outcomes.push({ id: e.id, ok: false, reason }));
+      if (!absolute) {
+        fail(`${file} isn't a JSX file inside this project.`);
+        continue;
+      }
+      let before: string;
+      try {
+        before = fs.readFileSync(absolute, "utf8");
+      } catch {
+        fail(`Couldn't read ${file}.`);
+        continue;
+      }
+      const result = editSource(before, file, fileEdits);
+      outcomes.push(...result.outcomes);
+      if (result.code === before) continue;
+      changes.push({ absolute, file, before, after: result.code });
+      files.push({ file, ...unifiedDiff(file, before, result.code) });
+    }
+    const planId = randomUUID();
+    if (changes.length) remember(plans, planId, { at: Date.now(), changes });
+    return { planId, files, outcomes };
+  }
+
+  function write(planId: string): { files: string[]; applyId: string } | { error: string } {
+    const planned = plans.get(planId);
+    if (!planned || Date.now() - planned.at > PLAN_TTL_MS) return { error: "That review expired. Open Apply to code again." };
+    for (const change of planned.changes) {
+      const current = fs.readFileSync(change.absolute, "utf8");
+      if (current !== change.before) return { error: `${change.file} changed after the review. Open Apply to code again.` };
+    }
+    for (const change of planned.changes) fs.writeFileSync(change.absolute, change.after);
+    plans.delete(planId);
+    const applyId = randomUUID();
+    remember(applied, applyId, planned.changes);
+    return { applyId, files: planned.changes.map((c) => c.file) };
+  }
+
+  function undo(applyId: string): { files: string[] } | { error: string } {
+    const changes = applied.get(applyId);
+    if (!changes) return { error: "Nothing to undo for that apply (the dev server may have restarted)." };
+    for (const change of changes) {
+      const current = fs.readFileSync(change.absolute, "utf8");
+      if (current !== change.after) return { error: `${change.file} was edited after applying, so undo it in your editor.` };
+    }
+    for (const change of changes) fs.writeFileSync(change.absolute, change.before);
+    applied.delete(applyId);
+    return { files: changes.map((c) => c.file) };
+  }
+
+  /** One entry point for the dev endpoint. */
+  function handle(request: ApplyRequest): ApplyResponse {
+    try {
+      if (request.action === "plan") {
+        if (!Array.isArray(request.edits) || request.edits.length === 0) return { ok: false, error: "No changes to apply." };
+        return { ok: true, action: "plan", ...plan(request.edits.slice(0, 100)) };
+      }
+      if (request.action === "write") {
+        const result = write(String(request.planId));
+        return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "write", ...result };
+      }
+      if (request.action === "undo") {
+        const result = undo(String(request.applyId));
+        return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result };
+      }
+      return { ok: false, error: "Unknown action." };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  return { plan, write, undo, handle };
+}

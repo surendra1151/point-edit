@@ -33,7 +33,7 @@ type Props = {
 
 type Suggestion = { value: string; label: string; hint: string; disabled?: boolean };
 
-const CHIPS = ["/diagnose", "/freeze", "/go ", "/find ", "/send"];
+const CHIPS = ["/diagnose", "/go ", "/apply", "/send", "/freeze"];
 
 /** `go to Header` and `find search` work without the slash. */
 function normalise(input: string): string {

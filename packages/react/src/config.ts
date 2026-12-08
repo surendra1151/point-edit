@@ -17,6 +17,8 @@ export type RuntimeConfig = {
   aiEndpoint?: string;
   /** Dev only: compiles CSS for utilities the app's stylesheet lacks. */
   cssEndpoint?: string;
+  /** Dev only: Apply to code (plan, write, undo). */
+  applyEndpoint?: string;
 };
 
 declare global {
@@ -40,5 +42,6 @@ export function runtimeConfig(): RuntimeConfig {
     branch: overrides.branch ?? injected.branch ?? "main",
     aiEndpoint: overrides.aiEndpoint ?? injected.aiEndpoint,
     cssEndpoint: overrides.cssEndpoint ?? injected.cssEndpoint,
+    applyEndpoint: overrides.applyEndpoint ?? injected.applyEndpoint,
   };
 }

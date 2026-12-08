@@ -9,6 +9,7 @@ const suggestPatch = vi.fn();
 vi.mock("@point-edit/server", () => ({
   suggestPatch: (...args: unknown[]) => suggestPatch(...args),
   compileUtilities: async () => ".x{}",
+  createApplyService: () => ({ handle: () => ({ ok: false, error: "mocked" }) }),
 }));
 
 const { default: pointEdit, pointEditBabelPlugin } = await import("../src/index");
@@ -119,6 +120,7 @@ describe("dev AI endpoint", () => {
     startPlugin({ ai: { apiKey: "k" } });
     expect((await call("/__point-edit/ai", { context }, { origin: "https://evil.test" })).status).toBe(403);
     expect((await call("/__point-edit/css", { classes: ["p-4"] }, { origin: "https://evil.test" })).status).toBe(403);
+    expect((await call("/__point-edit/apply", { action: "plan", edits: [] }, { origin: "https://evil.test" })).status).toBe(403);
     expect((await call("/__point-edit/ai", { context }, { origin: "http://localhost:5180" })).status).toBe(200);
     expect(suggestPatch).toHaveBeenCalledTimes(1);
   });
@@ -143,7 +145,12 @@ describe("runtime config", () => {
   it("never ships the local path or dev endpoints in a build", () => {
     expect(html("build")).toEqual({ root: "", repoUrl: "https://github.com/me/app", branch: "main" });
     expect(html("build", { aiEndpoint: "/api/point-edit" }).aiEndpoint).toBe("/api/point-edit");
-    expect(html("serve")).toMatchObject({ root: "/secret/path", aiEndpoint: "/__point-edit/ai", cssEndpoint: "/__point-edit/css" });
+    expect(html("serve")).toMatchObject({
+      root: "/secret/path",
+      aiEndpoint: "/__point-edit/ai",
+      cssEndpoint: "/__point-edit/css",
+      applyEndpoint: "/__point-edit/apply",
+    });
   });
 
   it("escapes < so the inline script can't be broken out of", () => {
