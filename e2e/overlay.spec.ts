@@ -11,24 +11,31 @@ async function pick(target: Locator) {
 }
 
 const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit inspector" });
+const canvas = (page: Page) => page.getByRole("region", { name: "Canvas" });
 const findings = (page: Page) => dock(page).getByRole("list", { name: "Findings" });
 
 async function open(page: Page) {
+  // These tests work on the live page; Dev Mode otherwise opens on the canvas.
+  await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
   await page.goto("/?pointedit");
-  await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Canvas" })).toBeVisible();
 }
 
 async function diagnose(page: Page, target: Locator) {
   await pick(target);
-  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await dock(page)
+    .getByRole("tab", { name: /Diagnose/ })
+    .click();
 }
 
 test.describe("Dev Mode", () => {
-  test("Shift+D toggles Dev Mode and a click selects with its source", async ({ page }) => {
+  test("Shift+D opens the canvas; C shows the live page, where a click selects with its source", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("complementary", { name: "Page map" })).toHaveCount(0);
+    await expect(canvas(page)).toHaveCount(0);
     await page.keyboard.press("Shift+D");
-    await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+    await expect(canvas(page)).toBeVisible();
+    await page.keyboard.press("c");
+    await expect(canvas(page)).toHaveCount(0);
 
     await pick(page.getByRole("heading", { name: "Welcome back, Sam" }));
     await expect(dock(page)).toContainText("Welcome");
@@ -36,14 +43,7 @@ test.describe("Dev Mode", () => {
     await expect(page.getByRole("toolbar", { name: "Actions for the selected element" })).toBeVisible();
 
     await page.keyboard.press("Shift+D");
-    await expect(page.getByRole("complementary", { name: "Page map" })).toHaveCount(0);
-  });
-
-  test("page map row for a repeated card selects all six", async ({ page }) => {
-    await open(page);
-    await page.getByRole("textbox", { name: "Find a part of the page" }).fill("Project card");
-    await page.getByRole("treeitem").filter({ hasText: "Project card" }).last().getByRole("button").filter({ hasText: "Project card" }).first().click();
-    await expect(dock(page).getByRole("radio", { name: "All 6" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("button", { name: "Canvas" })).toHaveCount(0);
   });
 
   test("command bar: /go selects a component by name", async ({ page }) => {
@@ -74,7 +74,9 @@ test.describe("CSS Detective", () => {
         // Scrolling the menu itself into view would scroll the overflow-hidden card and hide the bug.
         await page.getByRole("heading", { name: "Recent deploys" }).scrollIntoViewIfNeeded();
         await target.dispatchEvent("click");
-        await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+        await dock(page)
+          .getByRole("tab", { name: /Diagnose/ })
+          .click();
       } else await diagnose(page, target);
       await expect(findings(page)).toContainText(title);
     }
@@ -101,7 +103,9 @@ test.describe("CSS Detective", () => {
 
     await page.keyboard.press("k");
     await expect(preview).toHaveCount(0);
-    await dock(page).getByRole("tab", { name: /Changes/ }).click();
+    await dock(page)
+      .getByRole("tab", { name: /Changes/ })
+      .click();
     await dock(page).getByRole("button", { name: "Undo" }).click();
     await expect(item).not.toHaveClass(/min-w-0/);
   });
@@ -192,24 +196,48 @@ test.describe("Freeze, canvas and voice", () => {
   });
 });
 
-test.describe("Gallery and code", () => {
-  test("components are cards showing their UI; selecting one shows its code", async ({ page }) => {
-    await open(page);
-    await page.getByRole("tab", { name: "Components" }).click();
-    const card = page.getByRole("treeitem").filter({ hasText: "Welcome.tsx" }).first();
-    await expect(card).toBeVisible();
-    // The thumbnail is a real copy of the component, kept out of the accessibility tree.
-    expect(await card.locator("[aria-hidden=true]").first().evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(20);
+test.describe("Canvas", () => {
+  test("components are cards on a board; a card selects, opens to its elements and shows code", async ({ page }) => {
+    await page.goto("/?pointedit");
+    const board = page.getByRole("tree", { name: "Components" });
+    const welcome = board.getByRole("treeitem", { name: "Welcome", exact: true });
+    await expect(welcome).toBeVisible();
+    // The card shows a real copy of the component, kept out of the accessibility tree.
+    expect(
+      await welcome
+        .locator("[aria-hidden=true]")
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThan(20);
     await expect(page.getByRole("heading", { name: "Welcome back, Sam" })).toHaveCount(1);
+    // Cards sit in a hierarchy: App on top, what it renders on the row beneath.
+    await expect(board.getByRole("treeitem", { name: "App", exact: true })).toHaveAttribute("aria-level", "1");
+    await expect(welcome).toHaveAttribute("aria-level", "2");
 
-    await card.getByRole("button").filter({ hasText: "Welcome" }).first().click();
+    await welcome.getByRole("button", { name: "Select Welcome" }).click();
     const code = dock(page).getByRole("figure", { name: "Code of Welcome" });
     await expect(code).toContainText("export default function Welcome()");
     await expect(code).toContainText("src/components/Welcome.tsx");
 
-    await pick(page.getByRole("button", { name: "New project", exact: true }));
+    await welcome.getByRole("button", { name: "Open Welcome to see its elements" }).click();
+    const inside = page.getByRole("tree", { name: "Elements of Welcome" });
+    const button = inside.getByRole("treeitem", { name: "Button" }).filter({ hasText: "New project" });
+    await button.getByRole("button", { name: "Select Button" }).click();
     await expect(code).toContainText(/lines \d+–\d+/);
     await expect(code.locator("[data-marked]").filter({ hasText: "New project" })).toHaveCount(1);
+
+    await page.getByRole("navigation", { name: "Where you are" }).getByRole("button", { name: "App" }).click();
+    await expect(board).toBeVisible();
+  });
+
+  test("searching the canvas finds a repeated card, which selects all six", async ({ page }) => {
+    await page.goto("/?pointedit");
+    await page.getByRole("textbox", { name: "Find a part of the page" }).fill("ProjectCard");
+    await page
+      .getByRole("treeitem", { name: "ProjectCard", exact: true })
+      .getByRole("button", { name: "Select ProjectCard" })
+      .click();
+    await expect(dock(page).getByRole("radio", { name: "All 6" })).toHaveAttribute("aria-checked", "true");
   });
 });
 
@@ -218,7 +246,7 @@ test.describe("Demo dashboard", () => {
     await open(page);
     await page.evaluate(() => localStorage.removeItem("acme:try-it"));
     await page.reload();
-    await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Canvas" })).toBeVisible();
     const checklist = page.getByRole("region", { name: "Try Point-and-Edit" });
     await expect(checklist).toContainText("0 of 6");
 

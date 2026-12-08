@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LayoutGrid } from "lucide-react";
 import { POINT_EDIT } from "../config";
 import {
   childTarget,
@@ -21,7 +22,16 @@ import { hush, say } from "./useSpeech";
 import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
-import { handoffPrompt, planApply, sourceEditOf, undoApply, verifyApplied, waitForChecks, writeApply, writeIssueOf } from "../patch/applyToCode";
+import {
+  handoffPrompt,
+  planApply,
+  sourceEditOf,
+  undoApply,
+  verifyApplied,
+  waitForChecks,
+  writeApply,
+  writeIssueOf,
+} from "../patch/applyToCode";
 import { agentAvailable, pollTasks, reportCheck, shareTasks, taskOf, withdrawTask } from "../patch/agent";
 import type { ApplyStage } from "./ChangesPanel";
 import { buildContext } from "../patch/context";
@@ -31,11 +41,14 @@ import ActionBar from "./ActionBar";
 import { describe } from "./describe";
 import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
-import PageMap from "./PageMap";
 import CommandBar, { type BarCommand } from "./CommandBar";
 import PreviewCard from "./PreviewCard";
 
 type Props = { onExit: () => void };
+
+// The canvas (cards on a pan-and-zoom board) loads with Dev Mode's first frame.
+const Canvas = lazy(() => import("./Canvas"));
+const VIEW_KEY = "pe:view";
 
 type Selection = {
   el: Element;
@@ -45,8 +58,7 @@ type Selection = {
 };
 
 const ACTIVE_ATTR = "data-pe-active";
-// Panel widths (Tailwind w-[272px] and w-[360px]) plus their 16px inset.
-const MAP_WIDTH = 304;
+// The dock's width (Tailwind w-[360px]).
 const DOCK_WIDTH = 360;
 
 // While Dev Mode is on, the host page shows a crosshair. The overlay lives in a
@@ -58,7 +70,8 @@ const VOICE_KEY = "point-edit:voice";
 /** Lets the page follow along (see PointEditEventType). */
 const emit = (type: PointEditEventType) => window.dispatchEvent(new CustomEvent("point-edit", { detail: { type } }));
 /** A question about the selection rather than a change request. */
-const QUESTION = /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
+const QUESTION =
+  /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
 
 function usedInOf(el: Element): ChangeRecord["usedIn"] {
   const chain = componentChain(el);
@@ -86,20 +99,34 @@ function selectionLabel({ el, group, scope }: Selection): string {
 }
 
 /**
- * Dev Mode: the page map on the left, the selection with its action bar on the
- * page, the inspector dock on the right. While active, page clicks select
- * instead of navigating, so links, buttons and 3D controls don't fire.
+ * Dev Mode: the page as cards on a canvas, the inspector dock on the right.
+ * C shows the live page, where the selection gets its action bar. While
+ * active, page clicks select instead of navigating, so links, buttons and 3D controls don't fire.
  *
  * Rendered inside the shadow root set up by <PointEdit>.
  */
 export default function PointEditOverlay({ onExit }: Props) {
   const [hovered, setHovered] = useState<Element | null>(null);
-  const [mapHover, setMapHover] = useState<MapNode | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [tab, setTab] = useState<DockTab>("inspect");
   const [announcement, setAnnouncement] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const [mapCollapsed, setMapCollapsed] = useState(false);
+  // Dev Mode opens on the canvas; C switches to the live page and back. The choice sticks.
+  const [onCanvas, setOnCanvasState] = useState(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) !== "page";
+    } catch {
+      return true;
+    }
+  });
+  const setOnCanvas = useCallback((next: boolean) => {
+    setOnCanvasState(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next ? "canvas" : "page");
+    } catch {
+      // Storage can be blocked; the choice just won't persist.
+    }
+  }, []);
   const [mapQuery, setMapQuery] = useState("");
   const [focusSignal, setFocusSignal] = useState(0);
   const [frozen, setFrozenState] = useState(isFrozen);
@@ -298,44 +325,41 @@ export default function PointEditOverlay({ onExit }: Props) {
   );
 
   /** Applies a patch as a preview on the selection: keep, compare or discard it. */
-  const startPreview = useCallback(
-    async (request: string, patch: Patch, sel: Selection, model: string) => {
-      const targets = sel.scope === "component" ? sel.group : [sel.el];
-      const label = selectionLabel(sel).split(" · ");
-      const { source, own } = nearestSource(sel.el);
-      const missingCss = await ensureCss(addedClasses(patch));
-      const applied = applyPatch(patch, targets);
-      const record: ChangeRecord = {
-        id: newChangeId(),
-        request,
-        patch,
-        target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
-        file: source?.file,
-        line: source?.line,
-        column: source?.column,
-        peId: source?.id,
-        own,
-        instances: sel.group.length,
-        instanceIndex: Math.max(0, sel.group.indexOf(sel.el)),
-        tag: sel.el.tagName.toLowerCase(),
-        usedIn: usedInOf(sel.el),
-        component: source?.component,
-        kind: "change",
-        scope: sel.scope,
-        status: "previewing",
-        applied,
-        missingCss,
-        model,
-        at: Date.now(),
-      };
-      setChanges((list) => [...list, record]);
-      setShowingBefore(false);
-      setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
-      if (voiceRef.current) say(patch.summary);
-      emit("preview");
-    },
-    [],
-  );
+  const startPreview = useCallback(async (request: string, patch: Patch, sel: Selection, model: string) => {
+    const targets = sel.scope === "component" ? sel.group : [sel.el];
+    const label = selectionLabel(sel).split(" · ");
+    const { source, own } = nearestSource(sel.el);
+    const missingCss = await ensureCss(addedClasses(patch));
+    const applied = applyPatch(patch, targets);
+    const record: ChangeRecord = {
+      id: newChangeId(),
+      request,
+      patch,
+      target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
+      file: source?.file,
+      line: source?.line,
+      column: source?.column,
+      peId: source?.id,
+      own,
+      instances: sel.group.length,
+      instanceIndex: Math.max(0, sel.group.indexOf(sel.el)),
+      tag: sel.el.tagName.toLowerCase(),
+      usedIn: usedInOf(sel.el),
+      component: source?.component,
+      kind: "change",
+      scope: sel.scope,
+      status: "previewing",
+      applied,
+      missingCss,
+      model,
+      at: Date.now(),
+    };
+    setChanges((list) => [...list, record]);
+    setShowingBefore(false);
+    setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
+    if (voiceRef.current) say(patch.summary);
+    emit("preview");
+  }, []);
 
   const askAI = useCallback(
     async (request: string, sel: Selection | null = selection) => {
@@ -428,6 +452,17 @@ export default function PointEditOverlay({ onExit }: Props) {
     setFrozenState(next);
     notify(next ? "Page frozen: animations, transitions, frame loops and videos are paused. F resumes." : "Page unfrozen.");
   }, [notify]);
+
+  // C switches between the canvas and the live page (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "c") return;
+      e.preventDefault();
+      setOnCanvas(!onCanvas);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onCanvas, setOnCanvas]);
 
   // F toggles Freeze (not while typing).
   useEffect(() => {
@@ -592,7 +627,9 @@ export default function PointEditOverlay({ onExit }: Props) {
     const count = [...verified.values()].filter(Boolean).length;
     if (count) emit("verified");
     setApplyState({ stage: "done", applyId: result.applyId, files: result.files, ids, verified: count });
-    notify(`Wrote ${result.files.length} file${result.files.length === 1 ? "" : "s"}; the page shows ${count} of ${ids.length} changes.`);
+    notify(
+      `Wrote ${result.files.length} file${result.files.length === 1 ? "" : "s"}; the page shows ${count} of ${ids.length} changes.`,
+    );
   }, [applyState, patchChanges, notify]);
 
   const undoApplied = useCallback(
@@ -652,7 +689,9 @@ export default function PointEditOverlay({ onExit }: Props) {
     const ids = new Set(kept.map((c) => c.id));
     patchChanges((c) => (ids.has(c.id) ? { status: "sent", agent: { status: "pending" } } : null));
     emit("send");
-    notify(`Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`);
+    notify(
+      `Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`,
+    );
   }, [patchChanges, notify]);
 
   /** "/agent make this a modal": a free-form request about the selection, for changes a patch can't make. */
@@ -773,7 +812,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         hint: "Search the page map",
         arg: "text",
         run: (text) => {
-          setMapCollapsed(false);
+          setOnCanvas(true);
           setMapQuery(text);
         },
       },
@@ -821,10 +860,26 @@ export default function PointEditOverlay({ onExit }: Props) {
           void sendChanges();
         },
       },
-      { name: "map", hint: mapCollapsed ? "Show the page map" : "Hide the page map", run: () => setMapCollapsed((v) => !v) },
+      { name: "canvas", hint: onCanvas ? "Show the live page" : "Show the page as cards", run: () => setOnCanvas(!onCanvas) },
       { name: "exit", hint: "Leave Dev Mode", run: onExit },
     ],
-    [frozen, voiceOut, toggleVoice, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges, askAgent, notify],
+    [
+      frozen,
+      voiceOut,
+      toggleVoice,
+      onCanvas,
+      setOnCanvas,
+      goToComponent,
+      goToParent,
+      openSelected,
+      toggleFreeze,
+      onExit,
+      openChanges,
+      planChanges,
+      sendChanges,
+      askAgent,
+      notify,
+    ],
   );
 
   // "ProjectCard (all 6)", "ProjectCard (2 of 6)" or "ProjectCard": what a request would change.
@@ -834,11 +889,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     return parts.length === 3 ? `${parts[0]} (${parts[1]})` : parts[0];
   }, [selection]);
 
-  const hoveredList = useMemo(
-    () => (!mapHover && hovered && hovered !== selected ? [hovered] : []),
-    [hovered, selected, mapHover],
-  );
-  const mapHoverList = useMemo(() => mapHover?.elements ?? [], [mapHover]);
+  const hoveredList = useMemo(() => (hovered && hovered !== selected ? [hovered] : []), [hovered, selected]);
   const selectedList = useMemo(() => (selected ? [selected] : []), [selected]);
   const diagHoverList = useMemo(() => (diagHover && diagHover.isConnected ? [diagHover] : []), [diagHover]);
   const instanceList = useMemo(
@@ -848,28 +899,38 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   return (
     <>
-      <Highlighter elements={instanceList} variant="instance" />
-      <Highlighter elements={hoveredList} variant="hover" label={hovered ? describe(hovered) : undefined} />
-      <Highlighter
-        elements={mapHoverList}
-        variant="hover"
-        label={mapHover ? `${mapHover.label}${mapHover.elements.length > 1 ? ` ×${mapHover.elements.length}` : ""}` : undefined}
-      />
-      <Highlighter elements={selectedList} variant="selected" />
-      <Highlighter elements={diagHoverList} variant="hover" label={diagHover ? describe(diagHover) : undefined} />
-      {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
+      {onCanvas ? (
+        <Suspense fallback={null}>
+          <Canvas
+            selected={selected}
+            onPick={pickFromMap}
+            query={mapQuery}
+            onQueryChange={setMapQuery}
+            onShowPage={() => setOnCanvas(false)}
+            rightInset={selection || changesOpen ? DOCK_WIDTH + 16 : 0}
+          />
+        </Suspense>
+      ) : (
+        <>
+          <Highlighter elements={instanceList} variant="instance" />
+          <Highlighter elements={hoveredList} variant="hover" label={hovered ? describe(hovered) : undefined} />
+          <Highlighter elements={selectedList} variant="selected" />
+          <Highlighter elements={diagHoverList} variant="hover" label={diagHover ? describe(diagHover) : undefined} />
+          {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
+          <button
+            type="button"
+            {...{ [POINT_EDIT.overlayAttr]: "" }}
+            onClick={() => setOnCanvas(true)}
+            title="Show the page as cards (C)"
+            className="fixed left-4 top-4 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-neutral-950/95 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xl"
+            style={{ zIndex: POINT_EDIT.zIndex + 1 }}
+          >
+            <LayoutGrid size={14} className="text-amber-300" /> Canvas
+          </button>
+        </>
+      )}
 
-      <PageMap
-        selected={selected}
-        onHover={setMapHover}
-        onPick={pickFromMap}
-        collapsed={mapCollapsed}
-        onCollapsedChange={setMapCollapsed}
-        query={mapQuery}
-        onQueryChange={setMapQuery}
-      />
-
-      {selection && (
+      {selection && !onCanvas && (
         <ActionBar
           element={selection.el}
           label={selectionLabel(selection)}
@@ -879,7 +940,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onDiagnose={() => setTab("diagnose")}
           onOpen={openSelected}
           onParent={goToParent}
-          minLeft={mapCollapsed ? 8 : MAP_WIDTH + 24}
+          minLeft={8}
           maxRight={window.innerWidth - DOCK_WIDTH - 24}
         />
       )}

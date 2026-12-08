@@ -9,7 +9,16 @@
  */
 
 const MAX_NODES = 2500;
-const INHERITED = ["color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "direction"];
+const INHERITED = [
+  "color",
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "line-height",
+  "letter-spacing",
+  "direction",
+];
 
 let cache: { key: string; sheet: CSSStyleSheet } | null = null;
 
@@ -73,7 +82,8 @@ export function pageSheet(): CSSStyleSheet {
       // A cross-origin stylesheet can't be read; thumbnails just miss its styles.
     }
   }
-  const defaults = properties.length ? `*,::before,::after,::backdrop{${properties.join(";")}}` : "";
+  // In a layer declared first, so they lose to every page rule, layered (Tailwind's utilities) or not.
+  const defaults = properties.length ? `@layer point-edit-defaults{*,::before,::after,::backdrop{${properties.join(";")}}}` : "";
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(defaults + parts.join("\n"));
   cache = { key, sheet };

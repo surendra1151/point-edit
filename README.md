@@ -9,7 +9,7 @@ This is **Phase 0** of a larger tool. Later phases add AI-suggested edits with l
 | Package | What it does |
 | --- | --- |
 | [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` at build time, and serves the AI and CSS endpoints on the dev server. |
-| [`@point-edit/react`](packages/react) | The Dev Mode overlay: page map, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
+| [`@point-edit/react`](packages/react) | The Dev Mode overlay: canvas, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
 | [`@point-edit/core`](packages/core) | Framework-neutral pieces: the patch schema (validated on both sides) and the AI context format. |
 | [`@point-edit/server`](packages/server) | The AI handler: element + request in, validated patch out. Use it as a serverless function for production. |
 | [`apps/playground`](apps/playground) | Acme Console, a demo dashboard with a self-ticking "Try Point-and-Edit" checklist, a live canvas chart, and deliberate CSS bugs where they'd really happen. |
@@ -42,13 +42,15 @@ import { PointEdit } from "@point-edit/react";
 
 Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
 
-Pick a part from the **page map** or click it on the page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
+Pick a card on the **canvas** or click a part of the live page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
 
-The page map is a gallery: every component (or, in the UI elements view, every meaningful element) is a card showing its real UI, nested the way the page is built, with repeated ones shown once as "×6". Thumbnails are live copies styled by your page's own CSS and redraw as the page changes. Selecting anything shows its **code** in the inspector: in dev, the component that contains it, read from your project, with the element's own lines highlighted.
+Dev Mode opens on a **canvas** that covers the page: every component is a card showing its real UI, laid out as a hierarchy board (your app on top, what it renders on the row beneath, joined by lines), with repeated ones shown once as "×6". Pan by dragging the background or scrolling, zoom with pinch or Ctrl/Cmd + scroll, and fit everything with `Shift+1`. Double-click a card (or use its open button) to enter it and see its headings, buttons and fields as cards. Cards are live copies styled by your page's own CSS and redraw as the page changes. `C` switches to the live page and back. Selecting anything shows its **code** in the inspector: in dev, the component that contains it, read from your project, with the element's own lines highlighted.
 
 | Key | Action |
 | --- | --- |
 | `Shift+D` | Toggle Dev Mode |
+| `C` | Switch between the canvas and the live page |
+| `Shift+1`, `+` / `-` | Canvas: fit everything, zoom in / out |
 | `Cmd/Ctrl+K` | Focus the command bar (type `/` for commands) |
 | `↑` / `↓` | Select parent / first child |
 | `Esc` | Deselect |
@@ -117,8 +119,8 @@ npm install
 npm run dev        # playground on http://localhost:5180
 npm run build      # build all packages
 npm run typecheck
-npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, page map, CSS Detective parsing
-npm run test:e2e   # browser tests (Playwright) on the playground: selection, page map, Detective, fixes, AI preview
+npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, board layout, page tree, CSS Detective parsing
+npm run test:e2e   # browser tests (Playwright) on the playground: selection, canvas, Detective, fixes, AI preview
 npm run size       # overlay chunk budget: 40 KB minified and gzipped
 ```
 
@@ -137,7 +139,7 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
 - [x] v0.1 day 11: spoken questions and answers, Freeze for frame loops and videos (`F`), canvas detection
 - [x] v0.1 day 12: Acme Console demo dashboard, self-ticking checklist, demo answers without a key, page events
-- [x] Component and element galleries in the page map; code for the selection in the inspector
+- [x] Canvas: the page as component cards on a pan-and-zoom hierarchy board, open a card for its elements; code for the selection in the inspector
 - [ ] Phase 3: Workshop mode, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 
