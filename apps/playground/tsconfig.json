@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["vite/client"],
+    "paths": {
+      "@point-edit/react": ["../../packages/react/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

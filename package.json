@@ -1,0 +1,15 @@
+{
+  "name": "point-edit-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/vite-plugin",
+    "packages/react",
+    "apps/playground"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w playground",
+    "build": "npm run build -w @point-edit/vite-plugin && npm run build -w @point-edit/react",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

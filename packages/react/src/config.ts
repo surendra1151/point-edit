@@ -1,0 +1,38 @@
+/** Constants shared by the overlay. */
+export const POINT_EDIT = {
+  /** Attribute stamped on HTML elements by @point-edit/vite-plugin. */
+  attr: "data-pe-id",
+  /** Marks the overlay's own DOM (the shadow host) so the picker ignores it. */
+  overlayAttr: "data-pe-overlay",
+  /** Above anything a host app is likely to render. */
+  zIndex: 2147483000,
+} as const;
+
+export type RuntimeConfig = {
+  /** Absolute project root in dev (from the Vite plugin); "" in production. */
+  root: string;
+  repoUrl?: string;
+  branch: string;
+};
+
+declare global {
+  interface Window {
+    __POINT_EDIT__?: Partial<RuntimeConfig>;
+  }
+}
+
+let overrides: Partial<RuntimeConfig> = {};
+
+/** Props passed to <PointEdit> win over what the Vite plugin injected. */
+export function configure(next: Partial<RuntimeConfig>) {
+  overrides = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
+}
+
+export function runtimeConfig(): RuntimeConfig {
+  const injected = typeof window !== "undefined" ? window.__POINT_EDIT__ ?? {} : {};
+  return {
+    root: overrides.root ?? injected.root ?? "",
+    repoUrl: overrides.repoUrl ?? injected.repoUrl,
+    branch: overrides.branch ?? injected.branch ?? "main",
+  };
+}

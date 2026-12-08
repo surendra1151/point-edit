@@ -1,0 +1,17 @@
+/* Overlay styles, compiled into the package and injected into its shadow root.
+   source(none) + @source keeps this to the overlay's own classes only. */
+@import "tailwindcss" source(none);
+@source "./";
+
+/* Cut inheritance from the host page (fonts, colours, line-height). */
+:host {
+  all: initial;
+}
+
+.pe-root {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #fff;
+  -webkit-font-smoothing: antialiased;
+}
