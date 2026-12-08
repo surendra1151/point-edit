@@ -1,6 +1,7 @@
 {
   "name": "@point-edit/server",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Point-and-Edit AI handler: turns an element and a request into a validated style patch",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,7 +12,10 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"

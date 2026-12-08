@@ -89,4 +89,4 @@ npm run typecheck
 - [ ] Phase 3: Workshop mode, MCP agent handoff with verification, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 
-License: to be decided.
+License: [MIT](LICENSE).
