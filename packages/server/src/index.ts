@@ -4,3 +4,5 @@ export { SYSTEM_PROMPT } from "./prompt.js";
 export { createApplyService, resolveProjectFile } from "./apply.js";
 export { editSource } from "./sourceEdit.js";
 export { unifiedDiff } from "./diff.js";
+export { createAgentHub, type AgentHub } from "./agent.js";
+export { createMcpHandler, createMcpServer } from "./mcp.js";

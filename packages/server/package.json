@@ -21,9 +21,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@point-edit/core": "0.1.0",
     "@babel/parser": "^7.29.0",
-    "@babel/types": "^7.29.0"
+    "@babel/types": "^7.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@point-edit/core": "0.1.0",
+    "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { POINT_EDIT } from "../config";
 import {
   childTarget,
+  componentChain,
   fileName,
   parsePeId,
   instancesOf,
@@ -18,7 +19,8 @@ import type { Fix } from "../inspect/diagnose";
 import type { Patch } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
-import { handoffPrompt, planApply, sourceEditOf, undoApply, verifyApplied, writeApply, writeIssueOf } from "../patch/applyToCode";
+import { handoffPrompt, planApply, sourceEditOf, undoApply, verifyApplied, waitForChecks, writeApply, writeIssueOf } from "../patch/applyToCode";
+import { agentAvailable, pollTasks, reportCheck, shareTasks, taskOf, withdrawTask } from "../patch/agent";
 import type { ApplyStage } from "./ChangesPanel";
 import { buildContext } from "../patch/context";
 import { ensureCss } from "../patch/css";
@@ -48,6 +50,13 @@ const DOCK_WIDTH = 360;
 // While Dev Mode is on, the host page shows a crosshair. The overlay lives in a
 // shadow root behind the [data-pe-overlay] host, so it keeps its own cursors.
 const PAGE_STYLE = `html[${ACTIVE_ATTR}] body *:not([${POINT_EDIT.overlayAttr}]) { cursor: crosshair !important; }`;
+
+/** The component one level up the chain: where this element's component is rendered. */
+function usedInOf(el: Element): ChangeRecord["usedIn"] {
+  const chain = componentChain(el);
+  const parent = chain[chain.length - 2];
+  return parent ? { component: parent.component, file: parent.source.file, line: parent.source.line } : undefined;
+}
 
 function groupOf(el: Element): Element[] {
   const source = sourceOf(el);
@@ -283,6 +292,11 @@ export default function PointEditOverlay({ onExit }: Props) {
         peId: source?.id,
         own,
         instances: sel.group.length,
+        instanceIndex: Math.max(0, sel.group.indexOf(sel.el)),
+        tag: sel.el.tagName.toLowerCase(),
+        usedIn: usedInOf(sel.el),
+        component: source?.component,
+        kind: "change",
         scope: sel.scope,
         status: "previewing",
         applied,
@@ -547,6 +561,120 @@ export default function PointEditOverlay({ onExit }: Props) {
     );
   }, [notify]);
 
+  // ── Send to agent (MCP) ────────────────────────────────────────────────
+
+  /** Shares every kept change with coding agents. Previews come off the page, so what shows next comes from source. */
+  const sendToAgent = useCallback(async () => {
+    const kept = changesRef.current.filter((c) => c.status === "kept");
+    if (kept.length === 0) {
+      notify("Keep a change first, then send it to your agent.");
+      return;
+    }
+    const result = await shareTasks(kept.map((c) => taskOf(c)));
+    if (!result.ok) {
+      notify(result.error);
+      return;
+    }
+    kept.forEach((c) => c.applied.revert());
+    const ids = new Set(kept.map((c) => c.id));
+    patchChanges((c) => (ids.has(c.id) ? { status: "sent", agent: { status: "pending" } } : null));
+    notify(`Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`);
+  }, [patchChanges, notify]);
+
+  /** "/agent make this a modal": a free-form request about the selection, for changes a patch can't make. */
+  const askAgent = useCallback(
+    async (request: string) => {
+      if (!selection) return;
+      const { source, own } = nearestSource(selection.el);
+      const context = buildContext(selection.el, request, selection.scope, selection.group.length);
+      const label = selectionLabel(selection).split(" · ");
+      const record: ChangeRecord = {
+        id: newChangeId(),
+        kind: "request",
+        request,
+        patch: { summary: request, ops: [], note: "" },
+        target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
+        file: source?.file,
+        line: source?.line,
+        column: source?.column,
+        peId: source?.id,
+        own,
+        instances: selection.group.length,
+        instanceIndex: Math.max(0, selection.group.indexOf(selection.el)),
+        tag: selection.el.tagName.toLowerCase(),
+        usedIn: usedInOf(selection.el),
+        component: source?.component,
+        scope: selection.scope,
+        status: "sent",
+        agent: { status: "pending" },
+        applied: { revert() {}, reapply() {}, applied: false },
+        missingCss: [],
+        model: "agent",
+        at: Date.now(),
+      };
+      const result = await shareTasks([taskOf(record, { classes: context.classes, text: context.text, chain: context.chain })]);
+      if (!result.ok) {
+        notify(result.error);
+        return;
+      }
+      setChanges((list) => [...list, record]);
+      notify(`Sent to your agent: "${request}". Ask it to "apply the Point-and-Edit changes".`);
+    },
+    [selection, notify],
+  );
+
+  const withdrawChange = useCallback(
+    async (change: ChangeRecord) => {
+      await withdrawTask(change.id);
+      if (change.kind === "request") {
+        patchChanges((c) => (c.id === change.id ? { status: "discarded", agent: undefined } : null));
+        return;
+      }
+      change.applied.reapply();
+      patchChanges((c) => (c.id === change.id ? { status: "kept", agent: undefined } : null));
+    },
+    [patchChanges],
+  );
+
+  // While anything is with an agent, poll the dev server; check the page when an agent says it's done.
+  const hasSent = changes.some((c) => c.status === "sent");
+  const checking = useRef(new Set<string>());
+  useEffect(() => {
+    if (!hasSent) return;
+    let stopped = false;
+    const tick = async () => {
+      const result = await pollTasks();
+      if (stopped || !result.ok) return;
+      const byId = new Map(result.tasks.map((t) => [t.id, t]));
+      patchChanges((c) => {
+        const task = c.status === "sent" ? byId.get(c.id) : undefined;
+        if (!task) return null;
+        const agent = { status: task.status, summary: task.agentSummary, missing: task.check?.missing, extra: task.check?.extra };
+        if (task.status === "verified") return { status: "applied", verified: true, agent };
+        if (task.status === "done") return { status: "applied", agent };
+        return { agent };
+      });
+      const sent = changesRef.current.filter((c) => c.status === "sent");
+      for (const task of result.tasks) {
+        if (task.status !== "checking" || checking.current.has(task.id)) continue;
+        const change = sent.find((c) => c.id === task.id);
+        if (!change) continue;
+        checking.current.add(task.id);
+        // The edit may still be hot-reloading: give it a few seconds to show up.
+        const check = (await waitForChecks([change], sent, 4000)).get(change.id)!;
+        await reportCheck(task.id, check);
+        checking.current.delete(task.id);
+        if (check.ok) notify(`Your agent's edit is on the page: ${change.patch.summary}`);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 1000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [hasSent, patchChanges, notify]);
+
   const openChange = useCallback(
     async (change: ChangeRecord) => {
       const source = change.peId ? parsePeId(change.peId) : null;
@@ -595,6 +723,19 @@ export default function PointEditOverlay({ onExit }: Props) {
         },
       },
       {
+        name: "agent",
+        hint: "Ask your coding agent (over MCP) to change the selection",
+        arg: "text",
+        needsSelection: true,
+        run: (text) => {
+          if (!text.trim()) {
+            notify("Say what the agent should do, e.g. /agent turn this into a modal");
+            return;
+          }
+          void askAgent(text.trim());
+        },
+      },
+      {
         name: "send",
         hint: "Copy a prompt for your coding agent and open the file",
         run: () => {
@@ -605,7 +746,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       { name: "map", hint: mapCollapsed ? "Show the page map" : "Hide the page map", run: () => setMapCollapsed((v) => !v) },
       { name: "exit", hint: "Leave Dev Mode", run: onExit },
     ],
-    [frozen, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges],
+    [frozen, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges, askAgent, notify],
   );
 
   // "ProjectCard (all 6)", "ProjectCard (2 of 6)" or "ProjectCard": what a request would change.
@@ -692,6 +833,8 @@ export default function PointEditOverlay({ onExit }: Props) {
             onCancel: () => setApplyState({ stage: "idle" }),
             onUndoApply: (id) => void undoApplied(id),
             onSend: () => void sendChanges(),
+            onSendAgent: agentAvailable() ? () => void sendToAgent() : undefined,
+            onWithdraw: (c) => void withdrawChange(c),
             onOpen: (c) => void openChange(c),
           }}
         />

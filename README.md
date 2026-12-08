@@ -52,6 +52,7 @@ Pick a part from the **page map** (grouped by UI elements or by components) or c
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
 | `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
+| `/agent <request>` | Ask your connected coding agent (MCP) to make a change to the selected part |
 | Hold `V` | Talk (fills the command bar) |
 
 ### AI setup
@@ -66,6 +67,18 @@ Kept changes collect in the **Changes** tab (or type `/changes`).
 
 - **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
 - **Send to editor** (`/send`) copies a prompt for Cursor, Claude Code, Codex or any agent, and opens the file at the line. Changes that can't be written exactly go here: inline style values, class names computed in code, library markup, and a change to one instance of a repeated component (its JSX line is shared, so the change belongs where that instance is used).
+
+### Send to agent (MCP)
+
+The Vite dev server also serves an MCP endpoint, printed at startup. Connect your agent once:
+
+```bash
+claude mcp add --transport http point-edit http://localhost:5173/__point-edit/mcp
+```
+
+Cursor and Codex take the same URL as a streamable HTTP server. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected; **Take back** withdraws it.
+
+The agent gets two tools: `list_changes` (each change with its file, line, component chain, exact ops, scope and a source snippet) and `complete_change`. When the agent calls `complete_change`, the open page waits for the hot reload and checks the result: the agent is told "Verified", or exactly what is missing or what changed on other instances, so it can fix it. Endpoints refuse cross-origin requests.
 
 ### Open in editor
 
@@ -101,7 +114,8 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [x] v0.1 day 7: unit and browser tests, CI, size budget, dev endpoints refuse cross-origin requests
 - [x] v0.1 days 8–9: Apply to code (diff review, exact source edits, reload check, undo) and Send to editor
 - [ ] Phase 1 remainder: setMotion
-- [ ] Phase 3: Workshop mode, MCP agent handoff with verification, 3D picking
+- [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
+- [ ] Phase 3: Workshop mode, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 
 License: [MIT](LICENSE).

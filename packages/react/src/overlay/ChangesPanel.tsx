@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, FileCode2, Loader2, Send, Undo2 } from "lucide-react";
+import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Copy, ExternalLink, FileCode2, Loader2, Send, Undo2 } from "lucide-react";
+import { DEV_MCP_ENDPOINT } from "@point-edit/core";
 import type { ApplyPlan } from "@point-edit/core";
 import { describeOp, type ChangeRecord } from "../patch/changes";
 import { writeIssueOf } from "../patch/applyToCode";
@@ -19,12 +20,16 @@ export type ApplyActions = {
   onCancel: () => void;
   onUndoApply: (applyId: string) => void;
   onSend: () => void;
+  /** Absent when no dev server agent endpoint exists (e.g. a production build). */
+  onSendAgent?: () => void;
+  onWithdraw: (change: ChangeRecord) => void;
   onOpen: (change: ChangeRecord) => void;
 };
 
 const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
   previewing: "bg-amber-400/20 text-amber-200",
   kept: "bg-emerald-500/20 text-emerald-300",
+  sent: "bg-violet-500/20 text-violet-200",
   applied: "bg-sky-500/20 text-sky-200",
   discarded: "bg-white/10 text-white/50",
   undone: "bg-white/10 text-white/50",
@@ -73,12 +78,66 @@ export function ChangeItem({ change, onUndo, onOpen }: { change: ChangeRecord; o
       {change.status === "applied" && change.verified === false && (
         <p className="mt-1.5 text-[11px] text-amber-200/80">Written, but the reloaded page doesn't show it yet. Check the diff in your editor.</p>
       )}
+      {change.agent && <AgentLine change={change} />}
       {onUndo && (
         <button type="button" onClick={onUndo} className="mt-2 rounded border border-white/20 px-2 py-0.5 text-[11px] hover:bg-white/10">
-          Undo
+          {change.status === "sent" ? "Take back" : "Undo"}
         </button>
       )}
     </li>
+  );
+}
+
+const AGENT_TEXT: Record<NonNullable<ChangeRecord["agent"]>["status"], string> = {
+  pending: "Waiting for your agent",
+  checking: "Your agent edited the source; checking the page…",
+  verified: "Verified on the page",
+  failed: "Not on the page yet",
+  done: "Your agent says it's done",
+};
+
+function AgentLine({ change }: { change: ChangeRecord }) {
+  const agent = change.agent!;
+  const tone =
+    agent.status === "verified" ? "text-emerald-300" : agent.status === "failed" ? "text-amber-200" : "text-violet-200/90";
+  return (
+    <div className={`mt-1.5 text-[11px] ${tone}`} role="status">
+      <p className="flex items-center gap-1.5">
+        {agent.status === "checking" ? <Loader2 size={12} className="animate-spin" /> : agent.status === "verified" ? <CheckCircle2 size={12} /> : <Bot size={12} />}
+        {AGENT_TEXT[agent.status]}
+        {agent.status === "failed" && agent.missing?.length ? `: missing ${agent.missing.join(", ")}` : ""}
+        {agent.status === "failed" && agent.extra?.length ? `; also changed ${agent.extra.join(", ")}` : ""}
+      </p>
+      {agent.summary && <p className="mt-0.5 pl-[18px] text-white/50">“{agent.summary}”</p>}
+    </div>
+  );
+}
+
+/** How to point an agent at this dev server's MCP endpoint. */
+function ConnectAgent() {
+  const url = `${window.location.origin}${DEV_MCP_ENDPOINT}`;
+  const command = `claude mcp add --transport http point-edit ${url}`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <details className="px-4 pb-3 text-[11px] text-white/55">
+      <summary className="cursor-pointer select-none hover:text-white/80">Connect your agent (MCP)</summary>
+      <p className="mt-1.5">Claude Code:</p>
+      <div className="mt-1 flex items-start gap-1.5">
+        <code className="min-w-0 flex-1 break-all rounded bg-black/40 px-2 py-1 font-mono text-[10px] text-sky-200">{command}</code>
+        <button
+          type="button"
+          aria-label="Copy command"
+          onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
+          className="rounded border border-white/20 p-1 hover:bg-white/10"
+        >
+          {copied ? <CheckCircle2 size={12} /> : <Copy size={12} />}
+        </button>
+      </div>
+      <p className="mt-1.5">
+        Cursor, Codex and others: add an HTTP MCP server with URL <code className="font-mono text-sky-200">{url}</code>. Then ask: “apply the
+        Point-and-Edit changes”.
+      </p>
+    </details>
   );
 }
 
@@ -176,9 +235,10 @@ export default function ChangesPanel({
 }) {
   const kept = changes.filter((c) => c.status === "kept");
   const applied = changes.filter((c) => c.status === "applied");
+  const sent = changes.filter((c) => c.status === "sent");
   const { state } = apply;
 
-  if (kept.length === 0 && applied.length === 0 && state.stage === "idle") {
+  if (kept.length === 0 && applied.length === 0 && sent.length === 0 && state.stage === "idle") {
     return (
       <div className="px-4 py-6 text-xs text-white/60">
         <p className="mb-1 text-sm font-semibold text-white/85">No changes yet</p>
@@ -225,6 +285,18 @@ export default function ChangesPanel({
         </p>
       )}
 
+      {sent.length > 0 && (
+        <>
+          <h3 className="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wider text-violet-300/80">With your agent</h3>
+          <ul aria-label="Changes with your agent">
+            {sent.map((c) => (
+              <ChangeItem key={c.id} change={c} onUndo={() => apply.onWithdraw(c)} onOpen={c.file ? () => apply.onOpen(c) : undefined} />
+            ))}
+          </ul>
+          <ConnectAgent />
+        </>
+      )}
+
       <ul aria-label="Kept changes">
         {kept.map((c) => (
           <ChangeItem key={c.id} change={c} onUndo={() => onUndo(c.id)} onOpen={c.file ? () => apply.onOpen(c) : undefined} />
@@ -245,10 +317,22 @@ export default function ChangesPanel({
           >
             Apply to code{apply.writable > 0 && apply.writable < kept.length ? ` (${apply.writable})` : ""}
           </button>
+          {apply.onSendAgent && (
+            <button
+              type="button"
+              onClick={apply.onSendAgent}
+              disabled={state.stage === "busy"}
+              title="Share with Claude Code, Cursor or Codex over MCP; the page checks their edit"
+              className="inline-flex items-center gap-1.5 rounded border border-violet-300/40 px-2.5 py-1 text-xs text-violet-100 hover:bg-violet-400/10 disabled:opacity-40"
+            >
+              <Bot size={12} /> Send to agent
+            </button>
+          )}
           <button
             type="button"
             onClick={apply.onSend}
             disabled={state.stage === "busy"}
+            title="Copy a prompt and open the file"
             className="inline-flex items-center gap-1.5 rounded border border-white/20 px-2.5 py-1 text-xs hover:bg-white/10 disabled:opacity-40"
           >
             <Send size={12} /> Send to editor
