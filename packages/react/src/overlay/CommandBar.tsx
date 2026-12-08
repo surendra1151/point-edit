@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Command as CommandIcon, Mic, MousePointerClick, Snowflake, X } from "lucide-react";
+import { Command as CommandIcon, Mic, MousePointerClick, Snowflake, Volume2, VolumeX, X } from "lucide-react";
 import { POINT_EDIT } from "../config";
 import { isTyping } from "../inspect/events";
 import { useSpeech } from "./useSpeech";
@@ -29,11 +29,15 @@ type Props = {
   /** An AI request is in flight. */
   busy: boolean;
   onExit: () => void;
+  /** Answers and preview summaries are read aloud. */
+  voiceOut: boolean;
+  onToggleVoice: () => void;
 };
 
 type Suggestion = { value: string; label: string; hint: string; disabled?: boolean };
 
-const CHIPS = ["/diagnose", "/go ", "/apply", "/agent ", "/freeze"];
+const CHIPS = ["/diagnose", "/go ", "/apply", "/agent ", "/freeze", "/voice"];
+const canSpeak = typeof speechSynthesis !== "undefined";
 
 /** `go to Header` and `find search` work without the slash. */
 function normalise(input: string): string {
@@ -45,7 +49,7 @@ function normalise(input: string): string {
   return text;
 }
 
-export default function CommandBar({ target, commands, componentNames, onPrompt, focusSignal, frozen, message, busy, onExit }: Props) {
+export default function CommandBar({ target, commands, componentNames, onPrompt, focusSignal, frozen, message, busy, onExit, voiceOut, onToggleVoice }: Props) {
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
@@ -212,6 +216,18 @@ export default function CommandBar({ target, commands, componentNames, onPrompt,
             <span className="truncate text-white/50">{target ? `Editing: ${target}` : "Nothing selected"}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-2">
+            {canSpeak && (
+              <button
+                type="button"
+                onClick={onToggleVoice}
+                aria-pressed={voiceOut}
+                aria-label={voiceOut ? "Stop reading answers aloud" : "Read answers aloud"}
+                title={voiceOut ? "Voice on (/voice)" : "Voice off (/voice)"}
+                className={`rounded p-0.5 hover:bg-white/10 ${voiceOut ? "text-amber-300" : "text-white/50 hover:text-white"}`}
+              >
+                {voiceOut ? <Volume2 size={13} /> : <VolumeX size={13} />}
+              </button>
+            )}
             {frozen && (
               <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-200">
                 <Snowflake size={11} /> Frozen
@@ -241,7 +257,7 @@ export default function CommandBar({ target, commands, componentNames, onPrompt,
             onKeyDown={onKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={speech.listening ? "Listening…" : placeholder}
+            placeholder={speech.listening ? "Listening… release to stop" : placeholder}
             aria-label="Command bar"
             role="combobox"
             aria-expanded={focused && suggestions.length > 0}

@@ -16,12 +16,19 @@ Workflow: call list_changes, edit the source for each change, then call complete
 complete_change waits while the page hot-reloads and checks the element, and tells you whether the change is now on the page or what is still missing. If something is missing, fix it and call complete_change again.
 Follow each change's scope: "all instances" means edit the component; "only this instance" means change it where that one instance is used (for example pass a className or prop), not the shared component.`;
 
+/** "ProjectCard (2 of 6)" from the target when it names the component, else "Hero (Get started)". */
+function elementName(task: AgentTask): string {
+  const component = task.component ?? "?";
+  if (!task.target || task.target === component) return component;
+  return task.target.startsWith(component) ? task.target : `${component} (${task.target})`;
+}
+
 function describeTask(task: AgentTask, snippet?: string): string {
   const where = task.file ? `${task.file}:${task.line}${task.column ? `:${task.column}` : ""}` : "unknown file";
   const lines = [
     `## ${task.id}: ${task.summary}`,
     `Status: ${task.status}`,
-    `Element: <${task.tag ?? "?"}> in ${task.component ?? "?"}, ${task.target}, at ${where}`,
+    `Element: <${task.tag ?? "?"}> in ${elementName(task)}, at ${where}`,
     `User's request: "${task.request}"`,
   ];
   if (task.ops.length) {

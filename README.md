@@ -53,7 +53,9 @@ Pick a part from the **page map** (grouped by UI elements or by components) or c
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
 | `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
 | `/agent <request>` | Ask your connected coding agent (MCP) to make a change to the selected part |
-| Hold `V` | Talk (fills the command bar) |
+| Hold `V` | Talk (fills the command bar; nothing is sent until you press Enter) |
+| `F` | Freeze: pause CSS and Web Animations, transitions, videos and requestAnimationFrame loops (R3F `useFrame`, canvas charts) |
+| `/voice` | Read answers and preview summaries aloud (off by default; always shown as text too) |
 
 ### AI setup
 
@@ -67,6 +69,12 @@ Kept changes collect in the **Changes** tab (or type `/changes`).
 
 - **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
 - **Send to editor** (`/send`) copies a prompt for Cursor, Claude Code, Codex or any agent, and opens the file at the line. Changes that can't be written exactly go here: inline style values, class names computed in code, library markup, and a change to one instance of a repeated component (its JSX line is shared, so the change belongs where that instance is used).
+
+### Questions, voice and canvases
+
+Ask a question about the selection, typed or spoken, such as "why is this overflowing?" or "what's wrong here?". The CSS Detective runs and the top finding comes back as one line, with the rest in the Diagnose tab. Voice uses the browser's speech recognition and synthesis and loads only when first used; Chrome's recognition sends audio to Google, and Firefox has none, so the mic hides there.
+
+Selecting a `<canvas>` says what it is (a three.js or React Three Fiber scene, a chart, or a plain canvas) and which component renders it. What it draws isn't made of page elements, so the AI won't patch it; edit its container, or send the request to your agent with `/agent`. Picking meshes inside 3D scenes is planned for v0.2.
 
 ### Send to agent (MCP)
 
@@ -115,6 +123,7 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [x] v0.1 days 8–9: Apply to code (diff review, exact source edits, reload check, undo) and Send to editor
 - [ ] Phase 1 remainder: setMotion
 - [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
+- [x] v0.1 day 11: spoken questions and answers, Freeze for frame loops and videos (`F`), canvas detection
 - [ ] Phase 3: Workshop mode, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 

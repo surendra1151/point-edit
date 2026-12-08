@@ -1,4 +1,5 @@
 import { fileName, nearestSource } from "../inspect/componentInfo";
+import { canvasLabel } from "../inspect/canvas";
 
 export const isCanvas = (el: Element) => el.tagName === "CANVAS";
 
@@ -6,9 +7,8 @@ export const isCanvas = (el: Element) => el.tagName === "CANVAS";
 export function describe(el: Element): string {
   const r = el.getBoundingClientRect();
   const size = `${Math.round(r.width)}×${Math.round(r.height)}`;
-  if (isCanvas(el)) return `3D canvas · ${size} · mesh picking arrives in Phase 3`;
-
   const { source, own } = nearestSource(el);
+  if (isCanvas(el)) return `${canvasLabel(el)}${source ? ` in ${source.component}` : ""} · ${size} · not editable here`;
   if (!source) return `<${el.tagName.toLowerCase()}> · ${size}`;
   const where = `${fileName(source.file)}:${source.line}`;
   return own

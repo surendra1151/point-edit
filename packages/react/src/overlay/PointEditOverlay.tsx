@@ -13,9 +13,11 @@ import {
 } from "../inspect/componentInfo";
 import { isTyping } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
-import { isFrozen, setFrozen } from "../inspect/freeze";
+import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
-import type { Fix } from "../inspect/diagnose";
+import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
+import { isCanvas } from "./describe";
+import { hush, say } from "./useSpeech";
 import type { Patch } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
@@ -52,6 +54,10 @@ const DOCK_WIDTH = 360;
 const PAGE_STYLE = `html[${ACTIVE_ATTR}] body *:not([${POINT_EDIT.overlayAttr}]) { cursor: crosshair !important; }`;
 
 /** The component one level up the chain: where this element's component is rendered. */
+const VOICE_KEY = "point-edit:voice";
+/** A question about the selection rather than a change request. */
+const QUESTION = /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
+
 function usedInOf(el: Element): ChangeRecord["usedIn"] {
   const chain = componentChain(el);
   const parent = chain[chain.length - 2];
@@ -101,6 +107,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [diagHover, setDiagHover] = useState<Element | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
+  // Speak answers and preview summaries aloud. Off by default: no surprise audio.
+  const [voiceOut, setVoiceOut] = useState(() => localStorage.getItem(VOICE_KEY) === "on");
+  const voiceRef = useRef(voiceOut);
+  voiceRef.current = voiceOut;
   const inFlight = useRef<AbortController | null>(null);
   const preview = changes.find((c) => c.status === "previewing") ?? null;
   const previewRef = useRef(preview);
@@ -145,7 +155,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     const onMove = (e: PointerEvent) => {
       pending = e.target;
       if (frame) return;
-      frame = requestAnimationFrame(() => {
+      frame = nextFrame(() => {
         frame = 0;
         const target = pending instanceof Element && !isOverlayNode(pending) ? pending : null;
         setHovered((prev) => (prev === target ? prev : target));
@@ -172,7 +182,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     document.documentElement.addEventListener("pointerleave", onLeave);
 
     return () => {
-      cancelAnimationFrame(frame);
+      cancelFrame(frame);
       document.documentElement.removeAttribute(ACTIVE_ATTR);
       style.remove();
       window.removeEventListener("pointermove", onMove, { capture: true });
@@ -217,10 +227,20 @@ export default function PointEditOverlay({ onExit }: Props) {
   }, [selected, select]);
 
   // Short messages in the toolbar (also read out by screen readers).
-  const notify = useCallback((message: string) => {
+  const notify = useCallback((message: string, spoken = false) => {
     setNotice(message);
     setAnnouncement(message);
+    if (spoken && voiceRef.current) say(message);
   }, []);
+
+  const toggleVoice = useCallback(() => {
+    const next = !voiceRef.current;
+    voiceRef.current = next;
+    setVoiceOut(next);
+    localStorage.setItem(VOICE_KEY, next ? "on" : "off");
+    if (!next) hush();
+    notify(next ? "Voice on: answers and previews are read aloud." : "Voice off.", true);
+  }, [notify]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 4000);
@@ -307,6 +327,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       setChanges((list) => [...list, record]);
       setShowingBefore(false);
       setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
+      if (voiceRef.current) say(patch.summary);
     },
     [],
   );
@@ -314,6 +335,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   const askAI = useCallback(
     async (request: string, sel: Selection | null = selection) => {
       if (!sel) return;
+      if (isCanvas(sel.el)) {
+        notify("The AI can't change what a canvas draws. Select its container (↑) to resize or move it, or use /agent.", true);
+        return;
+      }
       discardPreview();
       const targets = sel.scope === "component" ? sel.group : [sel.el];
       const context = buildContext(sel.el, request, sel.scope, sel.group.length);
@@ -329,11 +354,11 @@ export default function PointEditOverlay({ onExit }: Props) {
       inFlight.current = null;
       setThinking(null);
       if (!result.ok) {
-        notify(result.error);
+        notify(result.error, true);
         return;
       }
       if (result.patch.ops.length === 0) {
-        notify(result.patch.note || "The AI suggested no change for that.");
+        notify(result.patch.note || "The AI suggested no change for that.", true);
         return;
       }
       await startPreview(request, result.patch, sel, result.model);
@@ -392,8 +417,44 @@ export default function PointEditOverlay({ onExit }: Props) {
     const next = !isFrozen();
     setFrozen(next);
     setFrozenState(next);
-    notify(next ? "Page frozen: CSS and Web Animations are paused." : "Page unfrozen.");
+    notify(next ? "Page frozen: animations, transitions, frame loops and videos are paused. F resumes." : "Page unfrozen.");
   }, [notify]);
+
+  // F toggles Freeze (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== "f") return;
+      e.preventDefault();
+      toggleFreeze();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [toggleFreeze]);
+
+  /** "Why is this overflowing?": a question about the selection runs the CSS Detective and answers in one line. */
+  const answer = useCallback(
+    (sel: Selection) => {
+      setTab("diagnose");
+      const issues = diagnose(sel.el).findings.filter((f) => f.severity !== "info");
+      const top = issues[0];
+      if (!top) {
+        notify(`No layout problems found on ${elementLabel(sel.el).split(" · ")[0]}.`, true);
+        return;
+      }
+      const reason = top.detail.split(/(?<=\.)\s/)[0];
+      const more = issues.length > 1 ? ` ${issues.length - 1} more in Diagnose.` : "";
+      notify(`${top.title}. ${reason}${more}`, true);
+    },
+    [notify],
+  );
+
+  const prompt = useCallback(
+    (text: string) => {
+      if (selection && QUESTION.test(text.trim())) answer(selection);
+      else void askAI(text);
+    },
+    [selection, answer, askAI],
+  );
 
   // Leaving Dev Mode always unfreezes the page.
   useEffect(() => () => setFrozen(false), []);
@@ -688,6 +749,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   const commands = useMemo<BarCommand[]>(
     () => [
       { name: "diagnose", hint: "Why does this look wrong?", needsSelection: true, run: () => setTab("diagnose") },
+      { name: "voice", hint: voiceOut ? "Stop reading answers aloud" : "Read answers aloud", run: toggleVoice },
       { name: "open", hint: "Open the source in your editor", needsSelection: true, run: () => void openSelected() },
       { name: "go", hint: "Select a component by name", arg: "component", run: goToComponent },
       {
@@ -746,7 +808,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       { name: "map", hint: mapCollapsed ? "Show the page map" : "Hide the page map", run: () => setMapCollapsed((v) => !v) },
       { name: "exit", hint: "Leave Dev Mode", run: onExit },
     ],
-    [frozen, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges, askAgent, notify],
+    [frozen, voiceOut, toggleVoice, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges, askAgent, notify],
   );
 
   // "ProjectCard (all 6)", "ProjectCard (2 of 6)" or "ProjectCard": what a request would change.
@@ -855,7 +917,9 @@ export default function PointEditOverlay({ onExit }: Props) {
         target={target}
         commands={commands}
         componentNames={componentNames}
-        onPrompt={(text) => void askAI(text)}
+        onPrompt={prompt}
+        voiceOut={voiceOut}
+        onToggleVoice={toggleVoice}
         busy={thinking !== null}
         focusSignal={focusSignal}
         frozen={frozen}

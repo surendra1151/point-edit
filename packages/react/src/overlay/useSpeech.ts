@@ -1,68 +1,61 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Listening } from "./voice";
 
 /**
- * Push-to-talk with the browser's Web Speech recognition. The transcript fills
- * the command bar so it can be checked before sending; nothing is sent by voice
- * alone. Not available in Firefox, so callers hide the mic when `supported` is false.
- *
- * Privacy note: Chrome's recognition sends audio to Google. A server-side
- * Whisper option is planned for teams that need to avoid that.
+ * Push-to-talk. The transcript fills the command bar so it can be checked
+ * before sending; nothing is sent by voice alone. Recognition code loads on the
+ * first press. Not available in Firefox, so callers hide the mic when
+ * `supported` is false.
  */
-
-type Recognition = {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-
-type RecognitionCtor = new () => Recognition;
-
-function recognitionCtor(): RecognitionCtor | null {
-  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
 export function useSpeech(onTranscript: (text: string) => void) {
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const recognition = useRef<Recognition | null>(null);
+  const session = useRef<Listening | null>(null);
+  // Set while the module loads: a release before it arrives cancels the start.
+  const wanted = useRef(false);
   const callback = useRef(onTranscript);
   callback.current = onTranscript;
-  const supported = typeof window !== "undefined" && recognitionCtor() !== null;
+  const w = typeof window === "undefined" ? null : (window as unknown as Record<string, unknown>);
+  const supported = !!w && !!(w.SpeechRecognition ?? w.webkitSpeechRecognition);
 
-  const stop = useCallback(() => recognition.current?.stop(), []);
-
-  const start = useCallback(() => {
-    const Ctor = recognitionCtor();
-    if (!Ctor || recognition.current) return;
-    const r = new Ctor();
-    r.lang = navigator.language || "en-US";
-    r.interimResults = true;
-    r.continuous = false;
-    r.onresult = (e) => {
-      const text = Array.from(e.results)
-        .map((result) => result[0]?.transcript ?? "")
-        .join("");
-      callback.current(text);
-    };
-    r.onerror = (e) => setError(e.error === "not-allowed" ? "Microphone access was blocked." : `Voice error: ${e.error}`);
-    r.onend = () => {
-      recognition.current = null;
-      setListening(false);
-    };
-    recognition.current = r;
-    setError(null);
-    setListening(true);
-    r.start();
+  const stop = useCallback(() => {
+    wanted.current = false;
+    session.current?.stop();
   }, []);
 
-  useEffect(() => () => recognition.current?.abort(), []);
+  const start = useCallback(() => {
+    if (wanted.current || session.current) return;
+    wanted.current = true;
+    setError(null);
+    setListening(true);
+    void import("./voice").then((voice) => {
+      if (!wanted.current) {
+        setListening(false);
+        return;
+      }
+      session.current = voice.listen(
+        (text) => callback.current(text),
+        () => {
+          session.current = null;
+          wanted.current = false;
+          setListening(false);
+        },
+        setError,
+      );
+      if (!session.current) setListening(false);
+    });
+  }, []);
+
+  useEffect(() => () => session.current?.abort(), []);
 
   return { supported, listening, error, start, stop };
+}
+
+/** Speaks a line through the lazily loaded voice module. */
+export function say(text: string): void {
+  void import("./voice").then((voice) => voice.speak(text));
+}
+
+export function hush(): void {
+  void import("./voice").then((voice) => voice.stopSpeaking());
 }

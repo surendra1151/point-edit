@@ -102,7 +102,7 @@ describe("MCP server", () => {
     hub.handle({ action: "share", tasks: [task()] });
     const listed = textOf(await client.callTool({ name: "list_changes", arguments: {} }));
     expect(listed).toContain("## chg_1: Gold ring on this card");
-    expect(listed).toContain("Element: <article> in ProjectCard, ProjectCard (2 of 6), at src/Grid.tsx:3:5");
+    expect(listed).toContain("Element: <article> in ProjectCard (2 of 6), at src/Grid.tsx:3:5");
     expect(listed).toContain("Exact change (previewed and kept by the user): add classes ring-2");
     expect(listed).toContain("Scope: only this instance (2 of 6); the other instances must not change.");
     expect(listed).toContain("isn't open in Dev Mode");
