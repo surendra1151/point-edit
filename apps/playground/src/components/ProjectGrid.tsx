@@ -26,7 +26,7 @@ export default function ProjectGrid() {
   return (
     <section>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-bold">Projects</h2>
+        <h2 className="text-xl font-bold">Projects</h2>
         <div className="flex gap-2">
           <input
             type="search"

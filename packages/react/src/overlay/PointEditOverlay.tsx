@@ -18,7 +18,7 @@ import { buildComponentTree, type MapNode } from "../inspect/pageMap";
 import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
 import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
-import type { Patch } from "@point-edit/core";
+import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
 import { handoffPrompt, planApply, sourceEditOf, undoApply, verifyApplied, waitForChecks, writeApply, writeIssueOf } from "../patch/applyToCode";
@@ -55,6 +55,8 @@ const PAGE_STYLE = `html[${ACTIVE_ATTR}] body *:not([${POINT_EDIT.overlayAttr}])
 
 /** The component one level up the chain: where this element's component is rendered. */
 const VOICE_KEY = "point-edit:voice";
+/** Lets the page follow along (see PointEditEventType). */
+const emit = (type: PointEditEventType) => window.dispatchEvent(new CustomEvent("point-edit", { detail: { type } }));
 /** A question about the selection rather than a change request. */
 const QUESTION = /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
 
@@ -128,6 +130,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     const next: Selection = { el, group, scope: opts.scope ?? "instance" };
     setSelection(next);
     setAnnouncement(`Selected ${selectionLabel(next)}`);
+    emit("select");
   }, []);
 
   const pickFromMap = useCallback(
@@ -271,6 +274,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     if (!current) return;
     current.applied.reapply(); // In case "before" was showing.
     setStatus(current.id, "kept");
+    emit("keep");
     setShowingBefore(false);
     notify(`Kept: ${current.patch.summary}`);
   }, [setStatus, notify]);
@@ -328,6 +332,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       setShowingBefore(false);
       setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
       if (voiceRef.current) say(patch.summary);
+      emit("preview");
     },
     [],
   );
@@ -412,6 +417,10 @@ export default function PointEditOverlay({ onExit }: Props) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (tab === "diagnose" && selection) emit("diagnose");
+  }, [tab, selection]);
 
   const toggleFreeze = useCallback(() => {
     const next = !isFrozen();
@@ -577,9 +586,11 @@ export default function PointEditOverlay({ onExit }: Props) {
       return;
     }
     patchChanges((c) => (ids.includes(c.id) ? { status: "applied", applyId: result.applyId } : null));
+    emit("apply");
     const verified = await verifyApplied(targets);
     patchChanges((c) => (verified.has(c.id) ? { verified: verified.get(c.id)! } : null));
     const count = [...verified.values()].filter(Boolean).length;
+    if (count) emit("verified");
     setApplyState({ stage: "done", applyId: result.applyId, files: result.files, ids, verified: count });
     notify(`Wrote ${result.files.length} file${result.files.length === 1 ? "" : "s"}; the page shows ${count} of ${ids.length} changes.`);
   }, [applyState, patchChanges, notify]);
@@ -612,6 +623,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       () => true,
       () => false,
     );
+    emit("send");
     const first = kept.find((c) => c.peId);
     const source = first?.peId ? parsePeId(first.peId) : null;
     const error = source ? await openInEditor(source) : null;
@@ -639,6 +651,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     kept.forEach((c) => c.applied.revert());
     const ids = new Set(kept.map((c) => c.id));
     patchChanges((c) => (ids.has(c.id) ? { status: "sent", agent: { status: "pending" } } : null));
+    emit("send");
     notify(`Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`);
   }, [patchChanges, notify]);
 
@@ -711,7 +724,10 @@ export default function PointEditOverlay({ onExit }: Props) {
         const task = c.status === "sent" ? byId.get(c.id) : undefined;
         if (!task) return null;
         const agent = { status: task.status, summary: task.agentSummary, missing: task.check?.missing, extra: task.check?.extra };
-        if (task.status === "verified") return { status: "applied", verified: true, agent };
+        if (task.status === "verified") {
+          emit("verified");
+          return { status: "applied", verified: true, agent };
+        }
         if (task.status === "done") return { status: "applied", agent };
         return { agent };
       });

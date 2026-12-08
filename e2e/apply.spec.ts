@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // These tests write real files in the playground and put them back afterwards.
-const FILE = path.resolve(import.meta.dirname, "../apps/playground/src/components/LayoutBugs.tsx");
+const FILE = path.resolve(import.meta.dirname, "../apps/playground/src/components/Settings.tsx");
 const original = fs.readFileSync(FILE, "utf8");
 
 test.describe.configure({ mode: "serial" });
@@ -26,7 +26,7 @@ async function pick(target: Locator) {
 
 test("Apply to code shows the diff, writes it, checks the reload and undoes it", async ({ page }) => {
   await open(page);
-  const button = page.getByRole("button", { name: "Conflicting padding", exact: true });
+  const button = page.getByRole("button", { name: "Save changes", exact: true });
   await pick(button);
   await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
@@ -37,19 +37,19 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
   await dock(page).getByRole("button", { name: "Apply to code" }).click();
 
   const review = page.getByRole("region", { name: "Review changes before writing" });
-  await expect(review).toContainText("src/components/LayoutBugs.tsx");
-  await expect(review).toContainText(`-      <button type="button" className="rounded bg-slate-900 p-2 p-6 text-white">`);
-  await expect(review).toContainText(`+      <button type="button" className="rounded bg-slate-900 p-6 text-white">`);
+  await expect(review).toContainText("src/components/Settings.tsx");
+  await expect(review).toContainText(`-        <button type="button" className="rounded-lg bg-slate-900 p-2 p-6 font-semibold text-white">`);
+  await expect(review).toContainText(`+        <button type="button" className="rounded-lg bg-slate-900 p-6 font-semibold text-white">`);
   expect(fs.readFileSync(FILE, "utf8")).toBe(original); // nothing written before confirming
 
   await review.getByRole("button", { name: "Write 1 file" }).click();
   const result = page.getByRole("region", { name: "Apply result" });
   await expect(result).toContainText("The page reloaded from source and shows all 1 change.", { timeout: 10_000 });
   expect(fs.readFileSync(FILE, "utf8")).toBe(original.replace("p-2 p-6", "p-6"));
-  await expect(button).toHaveClass("rounded bg-slate-900 p-6 text-white");
+  await expect(button).toHaveClass("rounded-lg bg-slate-900 p-6 font-semibold text-white");
 
   await result.getByRole("button", { name: "Undo apply" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Restored src/components/LayoutBugs.tsx" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Restored src/components/Settings.tsx" })).toBeVisible();
   expect(fs.readFileSync(FILE, "utf8")).toBe(original);
   await expect(button).toHaveClass(/p-2 p-6/);
 });
@@ -94,7 +94,7 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
   await open(page);
-  const button = page.getByRole("button", { name: "Conflicting padding", exact: true });
+  const button = page.getByRole("button", { name: "Save changes", exact: true });
   await pick(button);
   await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
@@ -114,7 +114,7 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   const listed = text(await agent.callTool({ name: "list_changes", arguments: {} }));
   expect(listed).toContain("Remove p-2, which p-6 overrides");
   expect(listed).toContain("The page is open in Dev Mode");
-  expect(listed).toContain("src/components/LayoutBugs.tsx:");
+  expect(listed).toContain("src/components/Settings.tsx:");
   const id = /## (\S+):/.exec(listed)![1];
 
   // Claiming it's done without editing: the page check says what's missing.
@@ -126,8 +126,8 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   // The agent edits the source; the page hot-reloads and the check passes.
   fs.writeFileSync(FILE, original.replace("p-2 p-6", "p-6"));
   const verified = await agent.callTool({ name: "complete_change", arguments: { id, summary: "Removed p-2 from the button" } });
-  expect(text(verified)).toBe('Verified: the page shows "Remove p-2, which p-6 overrides" on LayoutBugs.');
-  await expect(button).toHaveClass("rounded bg-slate-900 p-6 text-white");
+  expect(text(verified)).toBe('Verified: the page shows "Remove p-2, which p-6 overrides" on Settings.');
+  await expect(button).toHaveClass("rounded-lg bg-slate-900 p-6 font-semibold text-white");
   await expect(dock(page)).toContainText("Verified on the page");
   await expect(dock(page)).toContainText("“Removed p-2 from the button”");
   await agent.close();

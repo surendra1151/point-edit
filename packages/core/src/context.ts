@@ -42,3 +42,13 @@ export type AiResponse = { ok: true; patch: Patch; model: string } | { ok: false
 export const DEV_AI_ENDPOINT = "/__point-edit/ai";
 /** Endpoint that compiles CSS for utilities the host app's stylesheet doesn't contain yet. */
 export const DEV_CSS_ENDPOINT = "/__point-edit/css";
+
+/** `model` of an answer from the dev server's built-in demo patches (no API key set). */
+export const DEMO_MODEL = "demo";
+
+/**
+ * Events the overlay fires on `window` as "point-edit", so a page can follow
+ * along (the playground's checklist does): `window.addEventListener("point-edit", (e) => e.detail.type)`.
+ */
+export type PointEditEventType = "select" | "diagnose" | "preview" | "keep" | "apply" | "send" | "verified";
+export type PointEditEventDetail = { type: PointEditEventType };

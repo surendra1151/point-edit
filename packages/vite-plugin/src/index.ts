@@ -46,7 +46,7 @@ export type PointEditOptions = {
    * from your .env files and serves the AI endpoint. The key never reaches the
    * browser. Pass `false` to turn AI off.
    */
-  ai?: false | { apiKey?: string; model?: string; baseUrl?: string };
+  ai?: false | { apiKey?: string; model?: string; baseUrl?: string; demo?: boolean };
   /**
    * AI endpoint for production builds, e.g. a serverless function built with
    * createPointEditHandler from @point-edit/server. Unset means no AI there.
@@ -225,6 +225,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
               apiKey: ai.apiKey ?? env.GROQ_API_KEY ?? process.env.GROQ_API_KEY,
               model: ai.model ?? env.POINT_EDIT_MODEL ?? process.env.POINT_EDIT_MODEL,
               baseUrl: ai.baseUrl ?? env.POINT_EDIT_BASE_URL ?? process.env.POINT_EDIT_BASE_URL,
+              demo: ai.demo,
             };
 
       server.middlewares.use(DEV_AI_ENDPOINT, async (req, res) => {
