@@ -7,3 +7,4 @@ export { unifiedDiff } from "./diff.js";
 export { createAgentHub, type AgentHub } from "./agent.js";
 export { createMcpHandler, createMcpServer } from "./mcp.js";
 export { DEMOS, DEMO_PROMPTS, demoPatch } from "./demo.js";
+export { readSourceView } from "./sourceView.js";

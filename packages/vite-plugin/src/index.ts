@@ -6,14 +6,16 @@ import {
   DEV_AGENT_ENDPOINT,
   DEV_AI_ENDPOINT,
   DEV_APPLY_ENDPOINT,
+  DEV_SOURCE_ENDPOINT,
   DEV_CSS_ENDPOINT,
   DEV_MCP_ENDPOINT,
   type AgentRequest,
   type AiResponse,
   type ApplyRequest,
   type ElementContext,
+  type SourceViewRequest,
 } from "@point-edit/core";
-import { compileUtilities, createAgentHub, createApplyService, createMcpHandler, suggestPatch } from "@point-edit/server";
+import { compileUtilities, createAgentHub, createApplyService, createMcpHandler, readSourceView, suggestPatch } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
 /**
@@ -68,6 +70,8 @@ export type PointEditRuntimeConfig = {
   applyEndpoint?: string;
   /** Dev only: shares changes with coding agents and reports page checks. */
   agentEndpoint?: string;
+  /** Dev only: the code behind the selection. */
+  sourceEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -256,6 +260,18 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
+      // The code behind the selection, read-only.
+      server.middlewares.use(DEV_SOURCE_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const result = readSourceView(root, JSON.parse(await readBody(req)) as SourceViewRequest);
+          sendJson(res, result.ok ? 200 : 404, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
       // Coding agents: the overlay shares what the user sends; agents connect over MCP.
       const hub = createAgentHub(root);
       server.middlewares.use(DEV_AGENT_ENDPOINT, async (req, res) => {
@@ -326,6 +342,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         cssEndpoint: config.command === "serve" ? DEV_CSS_ENDPOINT : undefined,
         applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
         agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
+        sourceEndpoint: config.command === "serve" ? DEV_SOURCE_ENDPOINT : undefined,
       };
       return [
         {

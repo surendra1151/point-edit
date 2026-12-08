@@ -21,6 +21,8 @@ export type RuntimeConfig = {
   applyEndpoint?: string;
   /** Dev only: Send to agent (MCP handoff). */
   agentEndpoint?: string;
+  /** Dev only: the code behind the selection. */
+  sourceEndpoint?: string;
 };
 
 declare global {
@@ -46,5 +48,6 @@ export function runtimeConfig(): RuntimeConfig {
     cssEndpoint: overrides.cssEndpoint ?? injected.cssEndpoint,
     applyEndpoint: overrides.applyEndpoint ?? injected.applyEndpoint,
     agentEndpoint: overrides.agentEndpoint ?? injected.agentEndpoint,
+    sourceEndpoint: overrides.sourceEndpoint ?? injected.sourceEndpoint,
   };
 }

@@ -41,7 +41,8 @@ test.describe("Dev Mode", () => {
 
   test("page map row for a repeated card selects all six", async ({ page }) => {
     await open(page);
-    await page.getByRole("treeitem").filter({ hasText: "Project card" }).first().getByRole("button").filter({ hasText: "Project card" }).click();
+    await page.getByRole("textbox", { name: "Find a part of the page" }).fill("Project card");
+    await page.getByRole("treeitem").filter({ hasText: "Project card" }).last().getByRole("button").filter({ hasText: "Project card" }).first().click();
     await expect(dock(page).getByRole("radio", { name: "All 6" })).toHaveAttribute("aria-checked", "true");
   });
 
@@ -188,6 +189,27 @@ test.describe("Freeze, canvas and voice", () => {
     await bar.fill("make the line red");
     await bar.press("Enter");
     await expect(page.getByRole("status")).toContainText("can't change what a canvas draws");
+  });
+});
+
+test.describe("Gallery and code", () => {
+  test("components are cards showing their UI; selecting one shows its code", async ({ page }) => {
+    await open(page);
+    await page.getByRole("tab", { name: "Components" }).click();
+    const card = page.getByRole("treeitem").filter({ hasText: "Welcome.tsx" }).first();
+    await expect(card).toBeVisible();
+    // The thumbnail is a real copy of the component, kept out of the accessibility tree.
+    expect(await card.locator("[aria-hidden=true]").first().evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(20);
+    await expect(page.getByRole("heading", { name: "Welcome back, Sam" })).toHaveCount(1);
+
+    await card.getByRole("button").filter({ hasText: "Welcome" }).first().click();
+    const code = dock(page).getByRole("figure", { name: "Code of Welcome" });
+    await expect(code).toContainText("export default function Welcome()");
+    await expect(code).toContainText("src/components/Welcome.tsx");
+
+    await pick(page.getByRole("button", { name: "New project", exact: true }));
+    await expect(code).toContainText(/lines \d+–\d+/);
+    await expect(code.locator("[data-marked]").filter({ hasText: "New project" })).toHaveCount(1);
   });
 });
 

@@ -42,7 +42,9 @@ import { PointEdit } from "@point-edit/react";
 
 Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
 
-Pick a part from the **page map** (grouped by UI elements or by components) or click it on the page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
+Pick a part from the **page map** or click it on the page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
+
+The page map is a gallery: every component (or, in the UI elements view, every meaningful element) is a card showing its real UI, nested the way the page is built, with repeated ones shown once as "×6". Thumbnails are live copies styled by your page's own CSS and redraw as the page changes. Selecting anything shows its **code** in the inspector: in dev, the component that contains it, read from your project, with the element's own lines highlighted.
 
 | Key | Action |
 | --- | --- |
@@ -135,6 +137,7 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
 - [x] v0.1 day 11: spoken questions and answers, Freeze for frame loops and videos (`F`), canvas detection
 - [x] v0.1 day 12: Acme Console demo dashboard, self-ticking checklist, demo answers without a key, page events
+- [x] Component and element galleries in the page map; code for the selection in the inspector
 - [ ] Phase 3: Workshop mode, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 

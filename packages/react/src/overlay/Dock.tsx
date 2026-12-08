@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
-import { POINT_EDIT } from "../config";
+import { POINT_EDIT, runtimeConfig } from "../config";
 import {
   componentChain,
   componentProps,
@@ -27,6 +27,9 @@ import { isCanvas } from "./describe";
 import { canvasDetail } from "../inspect/canvas";
 import { diagnose, type Fix } from "../inspect/diagnose";
 import Diagnose from "./Diagnose";
+
+// The code view loads only once something with source is selected.
+const CodeView = lazy(() => import("./CodeView"));
 
 export type DockTab = "inspect" | "diagnose" | "changes" | "history";
 /** "component": edits change the component's source, so every instance changes. "instance": just this one. */
@@ -366,6 +369,14 @@ function ElementDock({
             <p className="text-xs text-white/60">No source information for this element.</p>
           )}
         </Section>
+
+        {info.source && runtimeConfig().sourceEndpoint && (
+          <Section title="Code">
+            <Suspense fallback={<p className="text-xs text-white/50">Loading code…</p>}>
+              <CodeView source={info.source} />
+            </Suspense>
+          </Section>
+        )}
 
 
         {info.classes.length > 0 && (

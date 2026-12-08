@@ -46,7 +46,7 @@ type Selection = {
 
 const ACTIVE_ATTR = "data-pe-active";
 // Panel widths (Tailwind w-[272px] and w-[360px]) plus their 16px inset.
-const MAP_WIDTH = 272;
+const MAP_WIDTH = 304;
 const DOCK_WIDTH = 360;
 
 // While Dev Mode is on, the host page shows a crosshair. The overlay lives in a
