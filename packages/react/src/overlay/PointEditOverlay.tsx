@@ -13,8 +13,10 @@ import { isTyping } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
 import { isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
+import type { Fix } from "../inspect/diagnose";
+import type { Patch } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
-import { newChangeId, type ChangeRecord } from "../patch/changes";
+import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
 import { buildContext } from "../patch/context";
 import { ensureCss } from "../patch/css";
 import { requestPatch } from "../patch/request";
@@ -84,11 +86,14 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [changes, setChanges] = useState<ChangeRecord[]>([]);
   const [showingBefore, setShowingBefore] = useState(false);
   const [thinking, setThinking] = useState<Element[] | null>(null);
+  const [diagHover, setDiagHover] = useState<Element | null>(null);
   const inFlight = useRef<AbortController | null>(null);
   const preview = changes.find((c) => c.status === "previewing") ?? null;
   const previewRef = useRef(preview);
   previewRef.current = preview;
   const selected = selection?.el ?? null;
+  // A "Select …" button that unmounts never fires mouseleave, so drop its highlight on any reselect.
+  useEffect(() => setDiagHover(null), [selected]);
 
   const select = useCallback((el: Element | null, opts: { group?: Element[]; scope?: Scope } = {}) => {
     if (!el) {
@@ -254,14 +259,41 @@ export default function PointEditOverlay({ onExit }: Props) {
     [setStatus],
   );
 
+  /** Applies a patch as a preview on the selection: keep, compare or discard it. */
+  const startPreview = useCallback(
+    async (request: string, patch: Patch, sel: Selection, model: string) => {
+      const targets = sel.scope === "component" ? sel.group : [sel.el];
+      const label = selectionLabel(sel).split(" · ");
+      const source = nearestSource(sel.el).source;
+      const missingCss = await ensureCss(addedClasses(patch));
+      const applied = applyPatch(patch, targets);
+      const record: ChangeRecord = {
+        id: newChangeId(),
+        request,
+        patch,
+        target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
+        file: source?.file,
+        line: source?.line,
+        scope: sel.scope,
+        status: "previewing",
+        applied,
+        missingCss,
+        model,
+        at: Date.now(),
+      };
+      setChanges((list) => [...list, record]);
+      setShowingBefore(false);
+      setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
+    },
+    [],
+  );
+
   const askAI = useCallback(
-    async (request: string) => {
-      if (!selection) return;
+    async (request: string, sel: Selection | null = selection) => {
+      if (!sel) return;
       discardPreview();
-      const targets = selection.scope === "component" ? selection.group : [selection.el];
-      const label = selectionLabel(selection).split(" · ");
-      const targetLabel = label.length === 3 ? `${label[0]} (${label[1]})` : label[0];
-      const context = buildContext(selection.el, request, selection.scope, selection.group.length);
+      const targets = sel.scope === "component" ? sel.group : [sel.el];
+      const context = buildContext(sel.el, request, sel.scope, sel.group.length);
 
       inFlight.current?.abort();
       const controller = new AbortController();
@@ -281,27 +313,26 @@ export default function PointEditOverlay({ onExit }: Props) {
         notify(result.patch.note || "The AI suggested no change for that.");
         return;
       }
-      const missingCss = await ensureCss(addedClasses(result.patch));
-      const applied = applyPatch(result.patch, targets);
-      const record: ChangeRecord = {
-        id: newChangeId(),
-        request,
-        patch: result.patch,
-        target: targetLabel,
-        file: context.file,
-        line: context.line,
-        scope: selection.scope,
-        status: "previewing",
-        applied,
-        missingCss,
-        model: result.model,
-        at: Date.now(),
-      };
-      setChanges((list) => [...list, record]);
-      setShowingBefore(false);
-      setAnnouncement(`Preview: ${result.patch.summary}. K to keep, B for before and after, X to discard.`);
+      await startPreview(request, result.patch, sel, result.model);
     },
-    [selection, discardPreview, notify],
+    [selection, discardPreview, notify, startPreview],
+  );
+
+  /** A CSS Detective fix: a ready patch previews at once; an AI fix asks the AI about its target. */
+  const runFix = useCallback(
+    (fix: Fix) => {
+      if (!selection) return;
+      const sel: Selection =
+        fix.target === selection.el ? selection : { el: fix.target, group: groupOf(fix.target), scope: "instance" };
+      if (sel !== selection) select(fix.target);
+      if (fix.kind === "ai") {
+        void askAI(fix.prompt, sel);
+      } else {
+        discardPreview();
+        void startPreview(fix.label, fix.patch, sel, DETECTIVE_MODEL);
+      }
+    },
+    [selection, select, askAI, discardPreview, startPreview],
   );
 
   const retry = useCallback(() => {
@@ -448,6 +479,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   );
   const mapHoverList = useMemo(() => mapHover?.elements ?? [], [mapHover]);
   const selectedList = useMemo(() => (selected ? [selected] : []), [selected]);
+  const diagHoverList = useMemo(() => (diagHover && diagHover.isConnected ? [diagHover] : []), [diagHover]);
   const instanceList = useMemo(
     () => (selection && selection.scope === "component" ? selection.group.filter((el) => el !== selection.el) : []),
     [selection],
@@ -463,6 +495,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         label={mapHover ? `${mapHover.label}${mapHover.elements.length > 1 ? ` ×${mapHover.elements.length}` : ""}` : undefined}
       />
       <Highlighter elements={selectedList} variant="selected" />
+      <Highlighter elements={diagHoverList} variant="hover" label={diagHover ? describe(diagHover) : undefined} />
       {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
 
       <PageMap
@@ -503,6 +536,9 @@ export default function PointEditOverlay({ onExit }: Props) {
           onClose={() => select(null)}
           changes={changes}
           onUndo={undoChange}
+          onHoverElement={setDiagHover}
+          onFix={runFix}
+          busy={thinking !== null}
         />
       )}
 

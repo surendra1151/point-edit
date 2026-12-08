@@ -1,1 +1,6 @@
 @import "tailwindcss";
+
+/* Deliberately unlayered (see LayoutBugs #4): plain CSS beats every Tailwind layer. */
+.legacy-link {
+  color: #64748b;
+}

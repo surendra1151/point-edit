@@ -23,6 +23,8 @@ import {
 } from "../inspect/openSource";
 import { describeOp, type ChangeRecord } from "../patch/changes";
 import { isCanvas } from "./describe";
+import { diagnose, type Fix } from "../inspect/diagnose";
+import Diagnose from "./Diagnose";
 
 export type DockTab = "inspect" | "diagnose" | "changes" | "history";
 /** "component": edits change the component's source, so every instance changes. "instance": just this one. */
@@ -40,6 +42,9 @@ type Props = {
   onClose: () => void;
   changes: ChangeRecord[];
   onUndo: (id: string) => void;
+  onHoverElement: (el: Element | null) => void;
+  onFix: (fix: Fix) => void;
+  busy: boolean;
 };
 
 const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
@@ -193,7 +198,21 @@ function SourceActions({ source }: { source: SourceLocation }) {
   );
 }
 
-export default function Dock({ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo }: Props) {
+export default function Dock({
+  selected,
+  group,
+  scope,
+  onScope,
+  tab,
+  onTab,
+  onSelect,
+  onClose,
+  changes,
+  onUndo,
+  onHoverElement,
+  onFix,
+  busy,
+}: Props) {
   const info = useMemo(() => {
     const { source, own } = nearestSource(selected);
     const rect = selected.getBoundingClientRect();
@@ -213,6 +232,11 @@ export default function Dock({ selected, group, scope, onScope, tab, onTab, onSe
     // Re-read after AI changes so classes and contrast reflect the page as it is now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, changes]);
+
+  // Re-run after changes too: a kept fix should drop off the list.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const diagnosis = useMemo(() => diagnose(selected), [selected, changes]);
+  const problems = diagnosis.findings.filter((f) => f.severity !== "info").length;
 
   const kept = changes.filter((c) => c.status === "kept");
   const history = changes.filter((c) => c.status !== "previewing").slice().reverse();
@@ -287,6 +311,9 @@ export default function Dock({ selected, group, scope, onScope, tab, onTab, onSe
             className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${tab === t.value ? "border-amber-400 font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
           >
             {t.label}
+            {t.value === "diagnose" && problems > 0 && (
+              <span className="ml-1 rounded-full bg-red-400/90 px-1.5 text-[10px] font-semibold text-black">{problems}</span>
+            )}
             {t.value === "changes" && kept.length > 0 && (
               <span className="ml-1 rounded-full bg-amber-400 px-1.5 text-[10px] font-semibold text-black">{kept.length}</span>
             )}
@@ -296,10 +323,7 @@ export default function Dock({ selected, group, scope, onScope, tab, onTab, onSe
 
       <div className="flex-1 overflow-y-auto pb-2">
         {tab === "diagnose" && (
-          <Upcoming title="CSS Detective">
-            Checks for overridden styles, conflicting Tailwind classes, trapped z-index, flex text that won't truncate and
-            overflow clipping are being built next. Contrast is already checked under Inspect.
-          </Upcoming>
+          <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
         )}
         {tab === "changes" &&
           (kept.length === 0 ? (

@@ -1,7 +1,9 @@
 /**
- * Deliberate CSS bugs for the CSS Detective (Phase 2) to diagnose.
+ * Deliberate CSS bugs for the CSS Detective to diagnose.
  * Each one is a classic that wastes developer time.
  */
+const tone = "emerald";
+
 export default function LayoutBugs() {
   return (
     <section className="space-y-6">
@@ -30,6 +32,30 @@ export default function LayoutBugs() {
       <button type="button" className="rounded bg-slate-900 p-2 p-6 text-white">
         Conflicting padding
       </button>
+
+      {/* 4. Overridden: unlayered CSS in index.css beats the Tailwind text colour. */}
+      <a href="#projects" className="legacy-link block text-indigo-600">
+        Why isn't this link indigo?
+      </a>
+
+      {/* 5. A class built at runtime: Tailwind never sees "bg-emerald-450" written out, so it has no CSS. */}
+      <span className={`inline-block rounded px-2 py-1 text-sm bg-${tone}-450`}>Status badge with no background</span>
+
+      {/* 6. justify-between without flex does nothing. */}
+      <div className="justify-between rounded-lg border border-slate-200 bg-white p-3 text-sm">
+        <span>Left</span>
+        <span>Should be on the right</span>
+      </div>
+
+      {/* 7. A dropdown cut off by its card's overflow-hidden. */}
+      <div className="relative h-20 w-64 overflow-hidden rounded-lg border border-slate-200 bg-white p-3 text-sm">
+        Card with overflow-hidden
+        <ul className="absolute left-3 top-12 w-48 rounded-md border border-slate-200 bg-white py-1 shadow-lg">
+          <li className="px-3 py-1">Rename</li>
+          <li className="px-3 py-1">Duplicate</li>
+          <li className="px-3 py-1">Delete</li>
+        </ul>
+      </div>
     </section>
   );
 }
