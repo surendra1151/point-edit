@@ -13,13 +13,19 @@ test.afterEach(() => {
 
 const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit inspector" });
 
+/** Dev Mode's overlay loads lazily: wait until it's on screen before clicking, or the click isn't picked up. */
+async function open(page: Page) {
+  await page.goto("/?pointedit");
+  await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+}
+
 async function pick(target: Locator) {
   await target.scrollIntoViewIfNeeded();
   await target.dispatchEvent("click");
 }
 
 test("Apply to code shows the diff, writes it, checks the reload and undoes it", async ({ page }) => {
-  await page.goto("/?pointedit");
+  await open(page);
   const button = page.getByRole("button", { name: "Conflicting padding", exact: true });
   await pick(button);
   await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
@@ -61,7 +67,7 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
       json: { ok: true, model: "test", patch: { summary: "Gold ring on this card", note: "", ops: [{ op: "addClass", classes: ["ring-2"] }] } },
     }),
   );
-  await page.goto("/?pointedit");
+  await open(page);
   await pick(page.getByRole("article").nth(1));
   const bar = page.getByRole("combobox", { name: "Command bar" });
   await bar.fill("add a gold ring");
