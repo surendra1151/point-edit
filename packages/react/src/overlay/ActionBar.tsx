@@ -38,6 +38,8 @@ export default function ActionBar({ element, label, canOpen, canGoUp, onAskAI, o
     placement === "above" ? box.y - BAR_HEIGHT : placement === "below" ? box.y + box.h + 4 : Math.max(box.y, 8) + 4;
   // When the gap between the panels is too narrow, the left edge wins.
   const left = Math.max(minLeft, Math.min(box.x, maxRight - BAR_WIDTH));
+  // No room between the panels: tuck under them rather than cover what they show.
+  const fits = maxRight - minLeft >= BAR_WIDTH;
 
   const buttons = (
     <div role="toolbar" aria-label="Actions for the selected element" className="flex w-max items-center gap-0.5 rounded-lg border border-white/15 bg-neutral-950/95 p-1 text-xs text-white shadow-2xl backdrop-blur">
@@ -83,7 +85,7 @@ export default function ActionBar({ element, label, canOpen, canGoUp, onAskAI, o
     <div
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       className="fixed flex flex-col items-start gap-1"
-      style={{ left, top, zIndex: POINT_EDIT.zIndex + 2 }}
+      style={{ left, top, zIndex: POINT_EDIT.zIndex + (fits ? 2 : 0) }}
     >
       {/* The label always sits next to the element, the buttons on the far side. */}
       {placement === "below" ? (

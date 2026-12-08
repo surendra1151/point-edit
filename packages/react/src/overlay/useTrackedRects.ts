@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cancelFrame, frame as nextFrame } from "../inspect/freeze";
 
 export type Box = { x: number; y: number; w: number; h: number };
 
@@ -28,10 +29,10 @@ export function useTrackedRects(elements: Element[]): Box[] {
         last = next;
         setBoxes(next);
       }
-      frame = requestAnimationFrame(measure);
+      frame = nextFrame(measure);
     };
     measure();
-    return () => cancelAnimationFrame(frame);
+    return () => cancelFrame(frame);
   }, [elements]);
 
   return boxes;

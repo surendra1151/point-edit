@@ -143,3 +143,43 @@ test.describe("AI preview", () => {
     await expect(page.getByRole("status").filter({ hasText: "GROQ_API_KEY" })).toBeVisible();
   });
 });
+
+test.describe("Freeze, canvas and voice", () => {
+  const frames = (page: Page) => page.locator("canvas").evaluate((c) => Number((c as HTMLCanvasElement).dataset.frame));
+
+  test("F stops the canvas loop and starts it again; the overlay keeps working", async ({ page }) => {
+    await open(page);
+    await expect.poll(() => frames(page)).toBeGreaterThan(0);
+    await page.keyboard.press("f");
+    await expect(page.getByText("Frozen", { exact: true })).toBeVisible();
+    const held = await frames(page);
+    await page.waitForTimeout(300);
+    expect(await frames(page)).toBe(held);
+
+    await pick(page.getByRole("img", { name: "Requests per second" }));
+    await expect(dock(page)).toContainText("Chart. What it draws is pixels");
+
+    await page.keyboard.press("f");
+    await expect(page.getByText("Frozen", { exact: true })).toHaveCount(0);
+    await expect.poll(() => frames(page)).toBeGreaterThan(held);
+  });
+
+  test("a question about the selection answers from the CSS Detective", async ({ page }) => {
+    await open(page);
+    await pick(page.getByText("src/components/dashboard/widgets/RevenueChartWithFilters.tsx"));
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("why is this overflowing?");
+    await bar.press("Enter");
+    await expect(page.getByRole("status")).toContainText("instead of truncating");
+    await expect(dock(page).getByRole("tab", { name: /Diagnose/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("the AI is not asked to change what a canvas draws", async ({ page }) => {
+    await open(page);
+    await pick(page.getByRole("img", { name: "Requests per second" }));
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("make the line red");
+    await bar.press("Enter");
+    await expect(page.getByRole("status")).toContainText("can't change what a canvas draws");
+  });
+});

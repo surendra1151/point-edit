@@ -24,6 +24,7 @@ import {
 import type { ChangeRecord } from "../patch/changes";
 import ChangesPanel, { ChangeItem, type ApplyActions } from "./ChangesPanel";
 import { isCanvas } from "./describe";
+import { canvasDetail } from "../inspect/canvas";
 import { diagnose, type Fix } from "../inspect/diagnose";
 import Diagnose from "./Diagnose";
 
@@ -351,7 +352,7 @@ function ElementDock({
         <Section title="Source">
           {isCanvas(selected) && (
             <p className="mb-2 text-xs text-white/60">
-              This is a 3D canvas. Picking individual meshes arrives in v0.2; for now this points to the component that renders the canvas.
+              {canvasDetail(selected)}
             </p>
           )}
           {!info.own && info.source && !isCanvas(selected) && (
