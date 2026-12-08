@@ -1,0 +1,141 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ElementContext } from "@point-edit/core";
+import { DEFAULT_MODEL, createPointEditHandler, suggestPatch } from "../src/index";
+
+const context = {
+  request: "make it pop",
+  scope: "instance",
+  instanceCount: 1,
+  tag: "div",
+  component: "ProjectCard",
+  file: "src/ProjectCard.tsx",
+  line: 12,
+  chain: ["App", "ProjectCard"],
+  classes: ["p-4", "shadow-sm"],
+  text: "Atlas",
+  styles: {},
+  size: "320 × 180",
+  contrast: null,
+  parentClasses: [],
+  tailwind: true,
+} as unknown as ElementContext;
+
+const patch = { summary: "Bigger shadow", note: "", ops: [{ op: "addClass", classes: ["shadow-xl"] }] };
+
+const reply = (content: unknown, status = 200) =>
+  new Response(JSON.stringify(status === 200 ? { choices: [{ message: { content } }] } : { error: { message: content } }), {
+    status,
+  });
+
+function mockFetch(...responses: Response[]) {
+  const fn = vi.fn<typeof fetch>();
+  for (const r of responses) fn.mockResolvedValueOnce(r);
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+const bodyOf = (fn: ReturnType<typeof mockFetch>, call = 0) => JSON.parse(fn.mock.calls[call][1]!.body as string);
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("suggestPatch", () => {
+  it("asks for strict structured output and returns the validated patch", async () => {
+    const fetch = mockFetch(reply(JSON.stringify(patch)));
+    const result = await suggestPatch(context, { apiKey: "test-key" });
+    expect(result).toEqual({ ok: true, patch, model: DEFAULT_MODEL });
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect((init!.headers as Record<string, string>).Authorization).toBe("Bearer test-key");
+    const body = bodyOf(fetch);
+    expect(body.response_format.type).toBe("json_schema");
+    expect(body.response_format.json_schema.strict).toBe(true);
+    expect(body.reasoning_effort).toBe("low");
+    expect(body.messages[1].content).toContain("make it pop");
+  });
+
+  it("explains a missing key without calling the provider", async () => {
+    const fetch = mockFetch();
+    const result = await suggestPatch(context, {});
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("GROQ_API_KEY") });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses empty and over-long requests", async () => {
+    mockFetch();
+    expect(await suggestPatch({ ...context, request: "  " }, { apiKey: "k" })).toMatchObject({ ok: false });
+    expect(await suggestPatch({ ...context, request: "x".repeat(501) }, { apiKey: "k" })).toMatchObject({ ok: false });
+  });
+
+  it("falls back to JSON mode when the model rejects json_schema", async () => {
+    const fetch = mockFetch(reply("response_format json_schema is not supported", 400), reply(JSON.stringify(patch)));
+    const result = await suggestPatch(context, { apiKey: "k", model: "some/other-model", baseUrl: "https://llm.test/v1/" });
+    expect(result.ok).toBe(true);
+    expect(fetch.mock.calls[0][0]).toBe("https://llm.test/v1/chat/completions");
+    expect(bodyOf(fetch, 1).response_format).toEqual({ type: "json_object" });
+    expect(bodyOf(fetch, 0).reasoning_effort).toBeUndefined();
+  });
+
+  it("repairs an invalid patch once, showing the model its error", async () => {
+    const bad = { ...patch, ops: [{ op: "setStyle", property: "position", value: "fixed" }] };
+    const fetch = mockFetch(reply(JSON.stringify(bad)), reply(JSON.stringify(patch)));
+    const result = await suggestPatch(context, { apiKey: "k" });
+    expect(result.ok).toBe(true);
+    const repair = bodyOf(fetch, 1).messages;
+    expect(repair.at(-2).role).toBe("assistant");
+    expect(repair.at(-1).content).toContain("Invalid patch");
+  });
+
+  it("gives up after one failed repair", async () => {
+    mockFetch(reply("not json"), reply("still not json"));
+    const result = await suggestPatch(context, { apiKey: "k" });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("rephrasing") });
+  });
+
+  it.each([
+    [401, "rejected the API key"],
+    [429, "Rate limit"],
+    [500, "Provider error (500)"],
+  ])("turns HTTP %i into a readable error", async (status, text) => {
+    mockFetch(reply("boom", status));
+    const result = await suggestPatch(context, { apiKey: "k" });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining(text) });
+  });
+
+  it("times out slow providers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init.signal!.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+        });
+      }),
+    );
+    const result = await suggestPatch(context, { apiKey: "k", timeoutMs: 20 });
+    expect(result).toEqual({ ok: false, error: "The model took too long to answer." });
+  });
+});
+
+describe("createPointEditHandler", () => {
+  const handler = createPointEditHandler({ apiKey: "k" });
+  const post = (body: string) => handler(new Request("https://app.test/api", { method: "POST", body }));
+
+  it("serves a patch for a POST", async () => {
+    mockFetch(reply(JSON.stringify(patch)));
+    const res = await post(JSON.stringify({ context }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, patch });
+  });
+
+  it("rejects other methods, bad JSON and huge bodies", async () => {
+    expect((await handler(new Request("https://app.test/api"))).status).toBe(405);
+    expect((await post("{nope")).status).toBe(400);
+    expect((await post("x".repeat(70 * 1024))).status).toBe(413);
+  });
+
+  it("returns 422 when no patch can be made", async () => {
+    mockFetch();
+    const res = await post(JSON.stringify({ context: { ...context, request: "" } }));
+    expect(res.status).toBe(422);
+  });
+});
