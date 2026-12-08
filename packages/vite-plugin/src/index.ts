@@ -2,8 +2,18 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { transformAsync, type NodePath, type PluginObj, type types as BabelTypes } from "@babel/core";
-import { DEV_AI_ENDPOINT, DEV_APPLY_ENDPOINT, DEV_CSS_ENDPOINT, type AiResponse, type ApplyRequest, type ElementContext } from "@point-edit/core";
-import { compileUtilities, createApplyService, suggestPatch } from "@point-edit/server";
+import {
+  DEV_AGENT_ENDPOINT,
+  DEV_AI_ENDPOINT,
+  DEV_APPLY_ENDPOINT,
+  DEV_CSS_ENDPOINT,
+  DEV_MCP_ENDPOINT,
+  type AgentRequest,
+  type AiResponse,
+  type ApplyRequest,
+  type ElementContext,
+} from "@point-edit/core";
+import { compileUtilities, createAgentHub, createApplyService, createMcpHandler, suggestPatch } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
 /**
@@ -56,6 +66,8 @@ export type PointEditRuntimeConfig = {
   cssEndpoint?: string;
   /** Dev only: plans, writes and undoes Apply to code. */
   applyEndpoint?: string;
+  /** Dev only: shares changes with coding agents and reports page checks. */
+  agentEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -243,6 +255,35 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
+      // Coding agents: the overlay shares what the user sends; agents connect over MCP.
+      const hub = createAgentHub(root);
+      server.middlewares.use(DEV_AGENT_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const result = hub.handle(JSON.parse(await readBody(req)) as AgentRequest);
+          sendJson(res, result.ok ? 200 : 400, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+      const mcp = createMcpHandler(hub);
+      server.middlewares.use(DEV_MCP_ENDPOINT, async (req, res) => {
+        // Agents send no Origin; a web page would. Vite's allowedHosts already guards against DNS rebinding.
+        if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
+        try {
+          const raw = req.method === "POST" ? await readBody(req) : "";
+          await mcp(req, res, raw ? JSON.parse(raw) : undefined);
+        } catch (err) {
+          if (!res.headersSent) sendJson(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: err instanceof Error ? err.message : "Bad request" }, id: null });
+        }
+      });
+      server.httpServer?.once("listening", () => {
+        const address = server.httpServer?.address();
+        const port = address && typeof address === "object" ? address.port : server.config.server.port;
+        server.config.logger.info(`  \u279c  Point-and-Edit MCP: http://localhost:${port}${DEV_MCP_ENDPOINT}`);
+      });
+
       server.middlewares.use(DEV_CSS_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
@@ -283,6 +324,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         aiEndpoint: config.command === "serve" ? (ai === false ? undefined : DEV_AI_ENDPOINT) : aiEndpoint,
         cssEndpoint: config.command === "serve" ? DEV_CSS_ENDPOINT : undefined,
         applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
+        agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
       };
       return [
         {

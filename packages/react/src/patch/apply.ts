@@ -33,17 +33,32 @@ function ownTextNode(el: Element): Text | null {
   return null;
 }
 
+/**
+ * Undo for a class op: put the exact class string back (same order), unless
+ * something else (a React render) changed it since; then just reverse the op.
+ */
+function restoreClasses(el: HTMLElement, before: string | null, reverse: () => void): Undo {
+  const after = el.getAttribute("class");
+  return () => {
+    if (el.getAttribute("class") !== after) return reverse();
+    if (before === null) el.removeAttribute("class");
+    else el.setAttribute("class", before);
+  };
+}
+
 function applyOp(el: HTMLElement, op: PatchOp): Undo | null {
   switch (op.op) {
     case "addClass": {
+      const before = el.getAttribute("class");
       const added = op.classes.filter((c) => !el.classList.contains(c));
       el.classList.add(...added);
-      return () => el.classList.remove(...added);
+      return restoreClasses(el, before, () => el.classList.remove(...added));
     }
     case "removeClass": {
+      const before = el.getAttribute("class");
       const removed = op.classes.filter((c) => el.classList.contains(c));
       el.classList.remove(...removed);
-      return () => el.classList.add(...removed);
+      return restoreClasses(el, before, () => el.classList.add(...removed));
     }
     case "setStyle": {
       const previous = el.style.getPropertyValue(op.property);

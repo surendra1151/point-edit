@@ -88,3 +88,47 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
   expect(prompt).toContain("Scope: only this one of 6 instances");
   expect(fs.readFileSync(FILE, "utf8")).toBe(original);
 });
+
+test("Send to agent: an MCP client lists the change, edits the source and gets the page check back", async ({ page, baseURL }) => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+
+  await open(page);
+  const button = page.getByRole("button", { name: "Conflicting padding", exact: true });
+  await pick(button);
+  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await dock(page).getByRole("button", { name: "Remove p-2" }).click();
+  await expect(page.getByLabel("AI preview")).toBeVisible();
+  await page.keyboard.press("k");
+  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await dock(page).getByRole("button", { name: "Send to agent" }).click();
+
+  // The preview comes off the page, so what shows next comes from source.
+  await expect(button).toHaveClass(/p-2 p-6/);
+  await expect(dock(page)).toContainText("Waiting for your agent");
+
+  const agent = new Client({ name: "e2e-agent", version: "1.0.0" });
+  await agent.connect(new StreamableHTTPClientTransport(new URL("/__point-edit/mcp", baseURL)));
+  const text = (r: Awaited<ReturnType<typeof agent.callTool>>) => (r.content as { text: string }[])[0].text;
+
+  const listed = text(await agent.callTool({ name: "list_changes", arguments: {} }));
+  expect(listed).toContain("Remove p-2, which p-6 overrides");
+  expect(listed).toContain("The page is open in Dev Mode");
+  expect(listed).toContain("src/components/LayoutBugs.tsx:");
+  const id = /## (\S+):/.exec(listed)![1];
+
+  // Claiming it's done without editing: the page check says what's missing.
+  const early = await agent.callTool({ name: "complete_change", arguments: { id, summary: "Removed p-2" } });
+  expect(early.isError).toBe(true);
+  expect(text(early)).toContain("Missing: −p-2");
+  await expect(dock(page)).toContainText("Not on the page yet: missing −p-2");
+
+  // The agent edits the source; the page hot-reloads and the check passes.
+  fs.writeFileSync(FILE, original.replace("p-2 p-6", "p-6"));
+  const verified = await agent.callTool({ name: "complete_change", arguments: { id, summary: "Removed p-2 from the button" } });
+  expect(text(verified)).toBe('Verified: the page shows "Remove p-2, which p-6 overrides" on LayoutBugs.');
+  await expect(button).toHaveClass("rounded bg-slate-900 p-6 text-white");
+  await expect(dock(page)).toContainText("Verified on the page");
+  await expect(dock(page)).toContainText("“Removed p-2 from the button”");
+  await agent.close();
+});

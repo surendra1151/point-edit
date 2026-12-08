@@ -17,9 +17,20 @@ export type ChangeRecord = {
   own: boolean;
   /** How many elements share this JSX line (6 project cards → 6). */
   instances: number;
+  /** Which of those this one is (0-based), for instance-scoped changes. */
+  instanceIndex: number;
+  /** Lowercase tag and component, to find the element again if an edit moves its line. */
+  tag: string;
+  component?: string;
+  /** The component that renders this element (its parent in the chain), where instance-only edits belong. */
+  usedIn?: { component: string; file: string; line: number };
+  /** "request": a free-form /agent request with no preview. */
+  kind?: "change" | "request";
   scope: "component" | "instance";
-  /** "applied": written to source by Apply to code. */
-  status: "previewing" | "kept" | "applied" | "discarded" | "undone";
+  /** "applied": in source (Apply to code, or an agent's edit the page check confirmed). "sent": with a coding agent. */
+  status: "previewing" | "kept" | "sent" | "applied" | "discarded" | "undone";
+  /** Coding agent progress, from the dev server. */
+  agent?: { status: import("@point-edit/core").AgentTaskStatus; summary?: string; missing?: string[]; extra?: string[] };
   /** Set by Apply to code: the write it was part of, and whether the reloaded page shows it. */
   applyId?: string;
   verified?: boolean;

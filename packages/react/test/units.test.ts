@@ -101,6 +101,15 @@ describe("applyPatch", () => {
     expect(el.innerHTML).toBe("Old title<span>child</span>");
   });
 
+  it("puts classes back in their original order", () => {
+    document.body.innerHTML = `<div class="a b c d"></div>`;
+    const el = document.body.firstElementChild as HTMLElement;
+    const applied = applyPatch({ summary: "x", note: "", ops: [{ op: "removeClass", classes: ["b"] }, { op: "addClass", classes: ["e"] }] }, [el]);
+    expect(el.className).toBe("a c d e");
+    applied.revert();
+    expect(el.className).toBe("a b c d");
+  });
+
   it("toggles before and after", () => {
     const el = make();
     const applied = applyPatch(patch, [el]);

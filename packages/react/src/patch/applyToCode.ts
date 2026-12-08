@@ -1,6 +1,6 @@
 import type { ApplyRequest, ApplyResponse, SourceEdit, SourceOp } from "@point-edit/core";
 import { runtimeConfig } from "../config";
-import { POINT_EDIT } from "../config";
+import { locate } from "./locate";
 import { describeOp, type ChangeRecord } from "./changes";
 
 /**
@@ -56,20 +56,18 @@ export const undoApply = (applyId: string) => call({ action: "undo", applyId });
 
 type Expected = { add: Set<string>; remove: Set<string>; text?: string };
 
-/** What each element should look like once every change to it is in source, folding ops in order. */
-function expectations(changes: ChangeRecord[]): Map<string, Expected> {
-  const out = new Map<string, Expected>();
-  for (const change of changes) {
-    if (!change.peId) continue;
-    const e = out.get(change.peId) ?? { add: new Set(), remove: new Set() };
-    for (const op of change.patch.ops) {
-      if (op.op === "addClass") op.classes.forEach((c) => (e.add.add(c), e.remove.delete(c)));
-      else if (op.op === "removeClass") op.classes.forEach((c) => (e.remove.add(c), e.add.delete(c)));
+/** What an element should look like once these changes are in source, folding ops in order. */
+function expectationFor(changes: ChangeRecord[], change: ChangeRecord): Expected {
+  const e: Expected = { add: new Set(), remove: new Set() };
+  for (const c of changes) {
+    if (c.peId !== change.peId || c.at > change.at) continue;
+    for (const op of c.patch.ops) {
+      if (op.op === "addClass") op.classes.forEach((x) => (e.add.add(x), e.remove.delete(x)));
+      else if (op.op === "removeClass") op.classes.forEach((x) => (e.remove.add(x), e.add.delete(x)));
       else if (op.op === "setText") e.text = op.text;
     }
-    out.set(change.peId, e);
   }
-  return out;
+  return e;
 }
 
 const ownText = (el: Element) =>
@@ -79,32 +77,57 @@ const ownText = (el: Element) =>
     .join("")
     .trim();
 
-function matches(peId: string, e: Expected): boolean {
-  const elements = document.querySelectorAll(`[${POINT_EDIT.attr}="${CSS.escape(peId)}"]`);
-  if (elements.length === 0) return false;
-  return Array.from(elements).every(
-    (el) =>
-      [...e.add].every((c) => el.classList.contains(c)) &&
-      [...e.remove].every((c) => !el.classList.contains(c)) &&
-      (e.text === undefined || ownText(el) === e.text.trim()),
-  );
+function differences(el: Element, e: Expected): string[] {
+  return [
+    ...[...e.add].filter((c) => !el.classList.contains(c)).map((c) => `+${c}`),
+    ...[...e.remove].filter((c) => el.classList.contains(c)).map((c) => `−${c}`),
+    ...(e.text !== undefined && ownText(el) !== e.text.trim() ? [`text "${e.text}"`] : []),
+  ];
 }
 
+export type PageCheck = { ok: boolean; missing: string[]; extra: string[] };
+
 /**
- * Waits for the dev server's hot reload, then reports which changes the page
- * shows. The previews were reverted before writing, so a match means the
- * source, not the preview, produced it.
+ * Does the page show this change? For an instance-scoped change, the other
+ * instances must not have it (a common agent slip: editing the shared component).
+ * `batch` is every change made together, so later ops on the same element count.
  */
-export async function verifyApplied(changes: ChangeRecord[], timeoutMs = 5000): Promise<Map<string, boolean>> {
-  const expected = expectations(changes);
+export function checkChange(change: ChangeRecord, batch: ChangeRecord[] = [change]): PageCheck {
+  const elements = locate(change);
+  if (elements.length === 0) return { ok: false, missing: [`the element (${change.target}) isn't on the page`], extra: [] };
+  const expected = expectationFor(batch, change);
+  const one = change.scope === "instance" && change.instances > 1;
+  const targets = one ? [elements[Math.min(change.instanceIndex, elements.length - 1)]] : elements;
+  const missing = [
+    ...new Set(
+      targets.flatMap((el) =>
+        differences(el, expected).map((d) => (targets.length > 1 ? `${d} on ${elements.length > 1 ? `instance ${elements.indexOf(el) + 1}` : change.target}` : d)),
+      ),
+    ),
+  ];
+  const extra = one
+    ? elements
+        .filter((el) => !targets.includes(el) && [...expected.add].some((c) => el.classList.contains(c)) && expected.add.size > 0)
+        .map((el) => `instance ${elements.indexOf(el) + 1} of ${elements.length}`)
+    : [];
+  return { ok: missing.length === 0 && extra.length === 0, missing, extra };
+}
+
+/** Waits for the hot reload until every change shows, or the timeout. Returns each change's last check. */
+export async function waitForChecks(changes: ChangeRecord[], batch = changes, timeoutMs = 5000): Promise<Map<string, PageCheck>> {
   const deadline = Date.now() + timeoutMs;
-  let ok = new Map<string, boolean>();
-  while (Date.now() < deadline) {
-    ok = new Map([...expected].map(([peId, e]) => [peId, matches(peId, e)]));
-    if ([...ok.values()].every(Boolean)) break;
+  let checks = new Map<string, PageCheck>();
+  for (;;) {
+    checks = new Map(changes.map((c) => [c.id, checkChange(c, batch)]));
+    if ([...checks.values()].every((c) => c.ok) || Date.now() >= deadline) return checks;
     await new Promise((r) => setTimeout(r, 150));
   }
-  return new Map(changes.map((c) => [c.id, c.peId ? ok.get(c.peId) === true : false]));
+}
+
+/** Apply to code's check: true per change when the reloaded page shows it. */
+export async function verifyApplied(changes: ChangeRecord[], timeoutMs = 5000): Promise<Map<string, boolean>> {
+  const checks = await waitForChecks(changes, changes, timeoutMs);
+  return new Map([...checks].map(([id, c]) => [id, c.ok]));
 }
 
 // ── Send to editor ───────────────────────────────────────────────────────────

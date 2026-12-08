@@ -10,6 +10,8 @@ vi.mock("@point-edit/server", () => ({
   suggestPatch: (...args: unknown[]) => suggestPatch(...args),
   compileUtilities: async () => ".x{}",
   createApplyService: () => ({ handle: () => ({ ok: false, error: "mocked" }) }),
+  createAgentHub: () => ({ handle: () => ({ ok: true, tasks: [] }) }),
+  createMcpHandler: () => async () => {},
 }));
 
 const { default: pointEdit, pointEditBabelPlugin } = await import("../src/index");
@@ -150,6 +152,7 @@ describe("runtime config", () => {
       aiEndpoint: "/__point-edit/ai",
       cssEndpoint: "/__point-edit/css",
       applyEndpoint: "/__point-edit/apply",
+      agentEndpoint: "/__point-edit/agent",
     });
   });
 
