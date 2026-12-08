@@ -1,0 +1,162 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { transformAsync } from "@babel/core";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const suggestPatch = vi.fn();
+vi.mock("@point-edit/server", () => ({
+  suggestPatch: (...args: unknown[]) => suggestPatch(...args),
+  compileUtilities: async () => ".x{}",
+}));
+
+const { default: pointEdit, pointEditBabelPlugin } = await import("../src/index");
+
+const ROOT = "/project";
+
+async function tag(code: string, filename = `${ROOT}/src/Card.tsx`) {
+  const result = await transformAsync(code, {
+    filename,
+    babelrc: false,
+    configFile: false,
+    parserOpts: { plugins: ["jsx", "typescript"] },
+    plugins: [pointEditBabelPlugin(ROOT)],
+  });
+  return result!.code!;
+}
+
+describe("Babel tagging", () => {
+  it("tags HTML elements with file, line, column and component", async () => {
+    const out = await tag(`export function Card() {\n  return <div className="p-4">\n    <h2>Hi</h2>\n  </div>;\n}`);
+    expect(out).toContain('data-pe-id="src/Card.tsx:2:10:Card"');
+    expect(out).toContain('data-pe-id="src/Card.tsx:3:5:Card"');
+  });
+
+  it("names arrow components and prefers the PascalCase one", async () => {
+    const out = await tag(`const List = () => items.map(function render(i) { return <li>{i}</li>; });`);
+    expect(out).toContain(":List\"");
+  });
+
+  it("leaves components, Three.js intrinsics and tagged elements alone", async () => {
+    const out = await tag(`function S() { return <Canvas><mesh><boxGeometry /></mesh><Button /><p data-pe-id="kept" /></Canvas>; }`);
+    expect(out.match(/data-pe-id/g)).toHaveLength(1);
+    expect(out).toContain('data-pe-id="kept"');
+  });
+
+  it("skips files outside the project root", async () => {
+    const out = await tag(`function A() { return <div />; }`, "/elsewhere/packages/ui/A.tsx");
+    expect(out).not.toContain("data-pe-id");
+  });
+
+  it("skips files in node_modules", async () => {
+    const out = await tag(`function A() { return <div />; }`, `${ROOT}/node_modules/lib/A.tsx`);
+    expect(out).not.toContain("data-pe-id");
+  });
+});
+
+type Middleware = (req: PassThrough & Record<string, unknown>, res: FakeResponse) => Promise<void> | void;
+type FakeResponse = { statusCode: number; body: string; setHeader: () => void; end: (b: string) => void };
+
+let tmp: string;
+const routes = new Map<string, Middleware>();
+
+function startPlugin(options: Parameters<typeof pointEdit>[0] = {}) {
+  routes.clear();
+  const plugin = pointEdit(options);
+  const server = {
+    config: { root: tmp, mode: "development", envDir: tmp },
+    middlewares: { use: (route: string, fn: Middleware) => routes.set(route, fn) },
+  };
+  (plugin.configureServer as (s: unknown) => void)(server);
+}
+
+async function call(route: string, body: unknown, headers: Record<string, string> = {}, method = "POST") {
+  const req = Object.assign(new PassThrough(), { method, headers: { host: "localhost:5180", ...headers } });
+  const res: FakeResponse = { statusCode: 0, body: "", setHeader() {}, end(b) { this.body = b; } };
+  const done = routes.get(route)!(req, res);
+  req.end(typeof body === "string" ? body : JSON.stringify(body));
+  await done;
+  return { status: res.statusCode, json: JSON.parse(res.body) };
+}
+
+beforeAll(() => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pe-plugin-")));
+  fs.mkdirSync(path.join(tmp, "src"));
+  fs.writeFileSync(path.join(tmp, "src/Card.tsx"), Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n"));
+  fs.writeFileSync(path.join(path.dirname(tmp), "pe-secret.txt"), "secret");
+});
+afterAll(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(path.join(path.dirname(tmp), "pe-secret.txt"), { force: true });
+});
+beforeEach(() => {
+  suggestPatch.mockReset();
+  suggestPatch.mockResolvedValue({ ok: true, patch: { summary: "x", ops: [], note: "" }, model: "m" });
+});
+
+describe("dev AI endpoint", () => {
+  const context = { request: "x", tag: "div", classes: [], file: "src/Card.tsx", line: 50 };
+
+  it("adds a numbered source snippet read from disk", async () => {
+    startPlugin({ ai: { apiKey: "k" } });
+    const { status } = await call("/__point-edit/ai", { context });
+    expect(status).toBe(200);
+    const sent = suggestPatch.mock.calls[0][0];
+    expect(sent.sourceSnippet).toContain("  50| line 50");
+    expect(sent.sourceSnippet.split("\n")).toHaveLength(81);
+    expect(suggestPatch.mock.calls[0][1]).toMatchObject({ apiKey: "k" });
+  });
+
+  it("never reads files outside the project", async () => {
+    startPlugin({ ai: { apiKey: "k" } });
+    await call("/__point-edit/ai", { context: { ...context, file: "../pe-secret.txt", line: 1 } });
+    await call("/__point-edit/ai", { context: { ...context, file: path.join(path.dirname(tmp), "pe-secret.txt"), line: 1 } });
+    for (const [sent] of suggestPatch.mock.calls) expect(sent.sourceSnippet).toBeUndefined();
+  });
+
+  it("refuses cross-origin requests but allows the app and tools without an Origin", async () => {
+    startPlugin({ ai: { apiKey: "k" } });
+    expect((await call("/__point-edit/ai", { context }, { origin: "https://evil.test" })).status).toBe(403);
+    expect((await call("/__point-edit/css", { classes: ["p-4"] }, { origin: "https://evil.test" })).status).toBe(403);
+    expect((await call("/__point-edit/ai", { context }, { origin: "http://localhost:5180" })).status).toBe(200);
+    expect(suggestPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 404 when AI is turned off, 405 for GET and 400 for bad JSON", async () => {
+    startPlugin({ ai: false });
+    expect((await call("/__point-edit/ai", { context })).status).toBe(404);
+    startPlugin({ ai: { apiKey: "k" } });
+    expect((await call("/__point-edit/ai", "", {}, "GET")).status).toBe(405);
+    expect((await call("/__point-edit/ai", "{oops")).status).toBe(400);
+  });
+});
+
+describe("runtime config", () => {
+  const html = (command: "serve" | "build", options = {}) => {
+    const plugin = pointEdit({ repoUrl: "https://github.com/me/app", ...options });
+    (plugin.configResolved as (c: unknown) => void)({ command, root: "/secret/path" });
+    const [script] = (plugin.transformIndexHtml as () => { children: string }[])();
+    return JSON.parse(script.children.replace(/^window.__POINT_EDIT__=|;$/g, ""));
+  };
+
+  it("never ships the local path or dev endpoints in a build", () => {
+    expect(html("build")).toEqual({ root: "", repoUrl: "https://github.com/me/app", branch: "main" });
+    expect(html("build", { aiEndpoint: "/api/point-edit" }).aiEndpoint).toBe("/api/point-edit");
+    expect(html("serve")).toMatchObject({ root: "/secret/path", aiEndpoint: "/__point-edit/ai", cssEndpoint: "/__point-edit/css" });
+  });
+
+  it("escapes < so the inline script can't be broken out of", () => {
+    const plugin = pointEdit({ repoUrl: "</script><script>alert(1)</script>" });
+    (plugin.configResolved as (c: unknown) => void)({ command: "build", root: "/" });
+    const [script] = (plugin.transformIndexHtml as () => { children: string }[])();
+    expect(script.children).not.toContain("</script>");
+  });
+
+  it("does not tag production builds unless asked", async () => {
+    const plugin = pointEdit();
+    (plugin.configResolved as (c: unknown) => void)({ command: "build", root: ROOT });
+    const transform = plugin.transform as (code: string, id: string) => Promise<unknown>;
+    expect(await transform("const A = () => <div />;", `${ROOT}/src/A.tsx`)).toBeNull();
+  });
+});

@@ -30,7 +30,8 @@ export type CssIndex = {
 export function selectorClasses(selector: string): string[] {
   const out: string[] = [];
   for (let i = 0; i < selector.length; i++) {
-    if (selector[i] !== ".") continue;
+    // A "." before a bare digit is a decimal (`[x='1.5']`, `0.5s`), not a class. Escaped digits (`.\32 xl`) are classes.
+    if (selector[i] !== "." || /\d/.test(selector[i + 1] ?? "")) continue;
     let name = "";
     let j = i + 1;
     while (j < selector.length) {
@@ -50,7 +51,7 @@ export function selectorClasses(selector: string): string[] {
       name += ch;
       j++;
     }
-    if (name && !/^\d/.test(name)) out.push(name);
+    if (name) out.push(name);
     i = j - 1;
   }
   return out;

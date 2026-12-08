@@ -76,7 +76,12 @@ npm install
 npm run dev        # playground on http://localhost:5180
 npm run build      # build all packages
 npm run typecheck
+npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, page map, CSS Detective parsing
+npm run test:e2e   # browser tests (Playwright) on the playground: selection, page map, Detective, fixes, AI preview
+npm run size       # overlay chunk budget: 40 KB minified and gzipped
 ```
+
+CI runs all of these on every pull request. Browser tests mock the AI endpoint, so no API key is needed.
 
 ## Status
 
@@ -85,6 +90,7 @@ npm run typecheck
 - [x] v0.1 day 3: command bar, Freeze, push-to-talk
 - [x] v0.1 days 4–5: AI preview (validated patches, live apply, undo, before/after, on-the-fly Tailwind CSS)
 - [x] v0.1 day 6: CSS Detective v1 (conflicting and missing classes, overridden and inactive styles, covered or trapped z-index, flex truncation, overflow clipping, contrast) with one-click fix previews
+- [x] v0.1 day 7: unit and browser tests, CI, size budget, dev endpoints refuse cross-origin requests
 - [ ] Phase 1 remainder: setMotion
 - [ ] Phase 2: patch export (Apply to code, Send to editor)
 - [ ] Phase 3: Workshop mode, MCP agent handoff with verification, 3D picking
