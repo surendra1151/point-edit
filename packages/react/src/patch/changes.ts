@@ -19,6 +19,9 @@ export type ChangeRecord = {
   at: number;
 };
 
+/** `model` of changes made by a CSS Detective fix rather than the AI. */
+export const DETECTIVE_MODEL = "CSS Detective";
+
 let counter = 0;
 export const newChangeId = () => `chg_${Date.now().toString(36)}_${(counter++).toString(36)}`;
 

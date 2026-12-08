@@ -84,8 +84,9 @@ npm run typecheck
 - [x] v0.1 days 1–2: page map, action bar, inspector dock, entry points
 - [x] v0.1 day 3: command bar, Freeze, push-to-talk
 - [x] v0.1 days 4–5: AI preview (validated patches, live apply, undo, before/after, on-the-fly Tailwind CSS)
+- [x] v0.1 day 6: CSS Detective v1 (conflicting and missing classes, overridden and inactive styles, covered or trapped z-index, flex truncation, overflow clipping, contrast) with one-click fix previews
 - [ ] Phase 1 remainder: setMotion
-- [ ] Phase 2: CSS Detective and patch export
+- [ ] Phase 2: patch export (Apply to code, Send to editor)
 - [ ] Phase 3: Workshop mode, MCP agent handoff with verification, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 

@@ -1,3 +1,4 @@
+import { DETECTIVE_MODEL } from "../patch/changes";
 import { Check, Eye, EyeOff, RotateCcw, Sparkles, X } from "lucide-react";
 import { POINT_EDIT } from "../config";
 import { describeOp, type ChangeRecord } from "../patch/changes";
@@ -80,13 +81,15 @@ export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, 
         >
           {showingBefore ? <Eye size={13} /> : <EyeOff size={13} />} Before / after <Key>B</Key>
         </button>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="inline-flex items-center gap-1.5 rounded-md border border-white/20 px-2.5 py-1 hover:bg-white/10"
-        >
-          <RotateCcw size={13} /> Try again
-        </button>
+        {change.model !== DETECTIVE_MODEL && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/20 px-2.5 py-1 hover:bg-white/10"
+          >
+            <RotateCcw size={13} /> Try again
+          </button>
+        )}
         <button
           type="button"
           onClick={onDiscard}
