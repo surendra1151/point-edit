@@ -8,8 +8,10 @@ This is **Phase 0** of a larger tool. Later phases add AI-suggested edits with l
 
 | Package | What it does |
 | --- | --- |
-| [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` at build time. React production builds strip component names and source info; this keeps them. |
-| [`@point-edit/react`](packages/react) | The Dev Mode overlay: hover outlines, inspector panel, component breadcrumbs, open in editor / GitHub, contrast check, props, instance highlighting. Renders in a Shadow DOM so it never clashes with your styles. |
+| [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` at build time, and serves the AI and CSS endpoints on the dev server. |
+| [`@point-edit/react`](packages/react) | The Dev Mode overlay: page map, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
+| [`@point-edit/core`](packages/core) | Framework-neutral pieces: the patch schema (validated on both sides) and the AI context format. |
+| [`@point-edit/server`](packages/server) | The AI handler: element + request in, validated patch out. Use it as a serverless function for production. |
 | [`apps/playground`](apps/playground) | Demo app used for development, with deliberate contrast and layout bugs. |
 
 ## Usage
@@ -38,13 +40,24 @@ import { PointEdit } from "@point-edit/react";
 </>
 ```
 
-Press **Shift+D** (or click the "Dev Mode" pill) and click any element.
+Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
+
+Pick a part from the **page map** (grouped by UI elements or by components) or click it on the page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
 
 | Key | Action |
 | --- | --- |
 | `Shift+D` | Toggle Dev Mode |
+| `Cmd/Ctrl+K` | Focus the command bar (type `/` for commands) |
 | `↑` / `↓` | Select parent / first child |
 | `Esc` | Deselect |
+| `K` / `B` / `X` | Keep / before-after / discard the AI preview |
+| Hold `V` | Talk (fills the command bar) |
+
+### AI setup
+
+Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_API_KEY`. The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs); set `POINT_EDIT_MODEL` / `POINT_EDIT_BASE_URL` for another OpenAI-compatible provider.
+
+The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
 
 ### Open in editor
 
@@ -53,7 +66,7 @@ In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launche
 ### Notes
 
 - Only real HTML tags are tagged. Lowercase JSX inside a React Three Fiber `<Canvas>` (`mesh`, `group`, …) is left alone.
-- The production build carries one `data-pe-id` attribute per element and no local file paths. Pass `tagInProduction: false` to the plugin to skip tagging in builds.
+- The production build carries one `data-pe-id` attribute per element and no local file paths. Production builds are untagged by default; pass `tagInProduction: true` for staging or preview builds that only your team can reach.
 - Component props are shown in dev builds only (production minifies component names).
 
 ## Development
@@ -61,14 +74,17 @@ In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launche
 ```bash
 npm install
 npm run dev        # playground on http://localhost:5180
-npm run build      # build both packages
+npm run build      # build all packages
 npm run typecheck
 ```
 
 ## Status
 
 - [x] Phase 0: inspector and navigation
-- [ ] Phase 1: AI preview (constrained patches, undo, before/after, Freeze)
+- [x] v0.1 days 1–2: page map, action bar, inspector dock, entry points
+- [x] v0.1 day 3: command bar, Freeze, push-to-talk
+- [x] v0.1 days 4–5: AI preview (validated patches, live apply, undo, before/after, on-the-fly Tailwind CSS)
+- [ ] Phase 1 remainder: setMotion
 - [ ] Phase 2: CSS Detective and patch export
 - [ ] Phase 3: Workshop mode, MCP agent handoff with verification, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release

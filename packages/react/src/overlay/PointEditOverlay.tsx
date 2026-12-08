@@ -1,38 +1,117 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { POINT_EDIT } from "../config";
-import { childTarget, instancesOf, isOverlayNode, parentTarget, sourceOf } from "../inspect/componentInfo";
+import {
+  childTarget,
+  fileName,
+  instancesOf,
+  isOverlayNode,
+  nearestSource,
+  parentTarget,
+  sourceOf,
+} from "../inspect/componentInfo";
 import { isTyping } from "../inspect/events";
+import { openInEditor } from "../inspect/openSource";
+import { isFrozen, setFrozen } from "../inspect/freeze";
+import { buildComponentTree, type MapNode } from "../inspect/pageMap";
+import { addedClasses, applyPatch } from "../patch/apply";
+import { newChangeId, type ChangeRecord } from "../patch/changes";
+import { buildContext } from "../patch/context";
+import { ensureCss } from "../patch/css";
+import { requestPatch } from "../patch/request";
+import ActionBar from "./ActionBar";
 import { describe } from "./describe";
+import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
-import Panel from "./Panel";
-import Toolbar from "./Toolbar";
+import PageMap from "./PageMap";
+import CommandBar, { type BarCommand } from "./CommandBar";
+import PreviewCard from "./PreviewCard";
 
 type Props = { onExit: () => void };
 
+type Selection = {
+  el: Element;
+  /** Every instance from the same JSX line, `el` included. */
+  group: Element[];
+  scope: Scope;
+};
+
 const ACTIVE_ATTR = "data-pe-active";
+// Panel widths (Tailwind w-[272px] and w-[360px]) plus their 16px inset.
+const MAP_WIDTH = 272;
+const DOCK_WIDTH = 360;
 
 // While Dev Mode is on, the host page shows a crosshair. The overlay lives in a
 // shadow root behind the [data-pe-overlay] host, so it keeps its own cursors.
 const PAGE_STYLE = `html[${ACTIVE_ATTR}] body *:not([${POINT_EDIT.overlayAttr}]) { cursor: crosshair !important; }`;
 
+function groupOf(el: Element): Element[] {
+  const source = sourceOf(el);
+  if (!source) return [el];
+  const all = instancesOf(source.id);
+  return all.includes(el) ? all : [el];
+}
+
+/** Label for the selection, e.g. `ProjectCard · 2 of 6 · ProjectGrid.tsx:19` or `ProjectCard (all 6)`. */
+function selectionLabel({ el, group, scope }: Selection): string {
+  const { source, own } = nearestSource(el);
+  if (!source) return describe(el);
+  const where = `${fileName(source.file)}:${source.line}`;
+  const name = own ? source.component : `<${el.tagName.toLowerCase()}> in ${source.component}`;
+  if (group.length < 2) return `${name} · ${where}`;
+  return scope === "component"
+    ? `${name} (all ${group.length}) · ${where}`
+    : `${name} · ${group.indexOf(el) + 1} of ${group.length} · ${where}`;
+}
+
 /**
- * Phase 0: hover to outline any element, click to inspect its component,
- * source location, classes, contrast and props. While active, page clicks are
- * captured so links, buttons and 3D controls don't fire.
+ * Dev Mode: the page map on the left, the selection with its action bar on the
+ * page, the inspector dock on the right. While active, page clicks select
+ * instead of navigating, so links, buttons and 3D controls don't fire.
  *
  * Rendered inside the shadow root set up by <PointEdit>.
  */
 export default function PointEditOverlay({ onExit }: Props) {
   const [hovered, setHovered] = useState<Element | null>(null);
-  const [selected, setSelected] = useState<Element | null>(null);
-  const [showInstances, setShowInstances] = useState(false);
+  const [mapHover, setMapHover] = useState<MapNode | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [tab, setTab] = useState<DockTab>("inspect");
   const [announcement, setAnnouncement] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [mapCollapsed, setMapCollapsed] = useState(false);
+  const [mapQuery, setMapQuery] = useState("");
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [frozen, setFrozenState] = useState(isFrozen);
+  const [changes, setChanges] = useState<ChangeRecord[]>([]);
+  const [showingBefore, setShowingBefore] = useState(false);
+  const [thinking, setThinking] = useState<Element[] | null>(null);
+  const inFlight = useRef<AbortController | null>(null);
+  const preview = changes.find((c) => c.status === "previewing") ?? null;
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+  const selected = selection?.el ?? null;
 
-  const select = useCallback((el: Element | null) => {
-    setSelected(el);
-    setShowInstances(false);
-    if (el) setAnnouncement(`Selected ${describe(el)}`);
+  const select = useCallback((el: Element | null, opts: { group?: Element[]; scope?: Scope } = {}) => {
+    if (!el) {
+      setSelection(null);
+      return;
+    }
+    const group = opts.group && opts.group.includes(el) ? opts.group : groupOf(el);
+    const next: Selection = { el, group, scope: opts.scope ?? "instance" };
+    setSelection(next);
+    setAnnouncement(`Selected ${selectionLabel(next)}`);
   }, []);
+
+  const pickFromMap = useCallback(
+    (node: MapNode, index?: number) => {
+      const el = node.elements[index ?? 0];
+      if (!el) return;
+      // A repeated row means the component; a numbered instance means just that one.
+      const scope: Scope = index === undefined && node.elements.length > 1 ? "component" : "instance";
+      select(el, { group: node.elements, scope });
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    },
+    [select],
+  );
 
   // Pointer capture. Events from inside the shadow root are retargeted to the
   // shadow host, which carries [data-pe-overlay], so isOverlayNode() skips them.
@@ -84,6 +163,11 @@ export default function PointEditOverlay({ onExit }: Props) {
     };
   }, [select]);
 
+  const goToParent = useCallback(() => {
+    const parent = selected && parentTarget(selected);
+    if (parent) select(parent);
+  }, [selected, select]);
+
   // Keyboard: Esc deselects, ↑/↓ walk the tree. (Shift+D is handled by <PointEdit>.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,8 +177,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         select(null);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        const parent = parentTarget(selected);
-        if (parent) select(parent);
+        goToParent();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
         const child = childTarget(selected);
@@ -103,7 +186,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [selected, select]);
+  }, [selected, select, goToParent]);
 
   // Drop a selection whose element was unmounted (route change, conditional render).
   useEffect(() => {
@@ -114,32 +197,337 @@ export default function PointEditOverlay({ onExit }: Props) {
     return () => window.clearInterval(timer);
   }, [selected, select]);
 
-  const hoveredList = useMemo(() => (hovered && hovered !== selected ? [hovered] : []), [hovered, selected]);
+  // Short messages in the toolbar (also read out by screen readers).
+  const notify = useCallback((message: string) => {
+    setNotice(message);
+    setAnnouncement(message);
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const openSelected = useCallback(async () => {
+    const source = selected ? nearestSource(selected).source : null;
+    if (!source) return;
+    const error = await openInEditor(source);
+    notify(error ?? `Opened ${fileName(source.file)}:${source.line}`);
+  }, [selected, notify]);
+
+  const setStatus = useCallback((id: string, status: ChangeRecord["status"]) => {
+    setChanges((list) => list.map((c) => (c.id === id ? { ...c, status } : c)));
+  }, []);
+
+  const discardPreview = useCallback(() => {
+    const current = previewRef.current;
+    if (!current) return;
+    current.applied.revert();
+    setStatus(current.id, "discarded");
+    setShowingBefore(false);
+  }, [setStatus]);
+
+  const keepPreview = useCallback(() => {
+    const current = previewRef.current;
+    if (!current) return;
+    current.applied.reapply(); // In case "before" was showing.
+    setStatus(current.id, "kept");
+    setShowingBefore(false);
+    notify(`Kept: ${current.patch.summary}`);
+  }, [setStatus, notify]);
+
+  const toggleBefore = useCallback(() => {
+    const current = previewRef.current;
+    if (!current) return;
+    if (current.applied.applied) current.applied.revert();
+    else current.applied.reapply();
+    setShowingBefore(!current.applied.applied);
+  }, []);
+
+  const changesRef = useRef(changes);
+  changesRef.current = changes;
+  const undoChange = useCallback(
+    (id: string) => {
+      changesRef.current.find((c) => c.id === id)?.applied.revert();
+      setStatus(id, "undone");
+    },
+    [setStatus],
+  );
+
+  const askAI = useCallback(
+    async (request: string) => {
+      if (!selection) return;
+      discardPreview();
+      const targets = selection.scope === "component" ? selection.group : [selection.el];
+      const label = selectionLabel(selection).split(" · ");
+      const targetLabel = label.length === 3 ? `${label[0]} (${label[1]})` : label[0];
+      const context = buildContext(selection.el, request, selection.scope, selection.group.length);
+
+      inFlight.current?.abort();
+      const controller = new AbortController();
+      inFlight.current = controller;
+      setThinking(targets);
+      setAnnouncement("Thinking…");
+
+      const result = await requestPatch(context, controller.signal);
+      if (controller.signal.aborted) return;
+      inFlight.current = null;
+      setThinking(null);
+      if (!result.ok) {
+        notify(result.error);
+        return;
+      }
+      if (result.patch.ops.length === 0) {
+        notify(result.patch.note || "The AI suggested no change for that.");
+        return;
+      }
+      const missingCss = await ensureCss(addedClasses(result.patch));
+      const applied = applyPatch(result.patch, targets);
+      const record: ChangeRecord = {
+        id: newChangeId(),
+        request,
+        patch: result.patch,
+        target: targetLabel,
+        file: context.file,
+        line: context.line,
+        scope: selection.scope,
+        status: "previewing",
+        applied,
+        missingCss,
+        model: result.model,
+        at: Date.now(),
+      };
+      setChanges((list) => [...list, record]);
+      setShowingBefore(false);
+      setAnnouncement(`Preview: ${result.patch.summary}. K to keep, B for before and after, X to discard.`);
+    },
+    [selection, discardPreview, notify],
+  );
+
+  const retry = useCallback(() => {
+    const current = previewRef.current;
+    if (current) void askAI(current.request);
+  }, [askAI]);
+
+  // Preview keys: K keep, B before/after, X discard (not while typing).
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "k") keepPreview();
+      else if (key === "b") toggleBefore();
+      else if (key === "x") discardPreview();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [preview, keepPreview, toggleBefore, discardPreview]);
+
+  // Leaving Dev Mode drops an undecided preview and cancels a pending request; kept changes stay.
+  useEffect(
+    () => () => {
+      inFlight.current?.abort();
+      previewRef.current?.applied.revert();
+    },
+    [],
+  );
+
+  const toggleFreeze = useCallback(() => {
+    const next = !isFrozen();
+    setFrozen(next);
+    setFrozenState(next);
+    notify(next ? "Page frozen: CSS and Web Animations are paused." : "Page unfrozen.");
+  }, [notify]);
+
+  // Leaving Dev Mode always unfreezes the page.
+  useEffect(() => () => setFrozen(false), []);
+
+  // Cmd/Ctrl+K focuses the command bar, from anywhere on the page.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setFocusSignal((n) => n + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  // Component names for `/go`, refreshed whenever the bar is focused or the selection changes.
+  const componentNames = useMemo(() => {
+    const names = new Set<string>();
+    const visit = (nodes: MapNode[]) =>
+      nodes.forEach((n) => {
+        names.add(n.label);
+        visit(n.children);
+      });
+    visit(buildComponentTree());
+    return Array.from(names).sort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSignal, selection]);
+
+  const goToComponent = useCallback(
+    (name: string) => {
+      const wanted = name.trim().toLowerCase();
+      let found: MapNode | null = null;
+      const visit = (nodes: MapNode[]) => {
+        for (const n of nodes) {
+          if (found) return;
+          if (n.label.toLowerCase() === wanted) found = n;
+          else visit(n.children);
+        }
+      };
+      const tree = buildComponentTree();
+      visit(tree);
+      if (!found) {
+        // Fall back to a partial match: "card" finds ProjectCard.
+        const partial = (nodes: MapNode[]): MapNode | null => {
+          for (const n of nodes) {
+            if (n.label.toLowerCase().includes(wanted)) return n;
+            const inner = partial(n.children);
+            if (inner) return inner;
+          }
+          return null;
+        };
+        found = partial(tree);
+      }
+      if (found) pickFromMap(found);
+      else notify(`No component named "${name}" on this page.`);
+    },
+    [pickFromMap, notify],
+  );
+
+  const commands = useMemo<BarCommand[]>(
+    () => [
+      { name: "diagnose", hint: "Why does this look wrong?", needsSelection: true, run: () => setTab("diagnose") },
+      { name: "open", hint: "Open the source in your editor", needsSelection: true, run: () => void openSelected() },
+      { name: "go", hint: "Select a component by name", arg: "component", run: goToComponent },
+      {
+        name: "find",
+        hint: "Search the page map",
+        arg: "text",
+        run: (text) => {
+          setMapCollapsed(false);
+          setMapQuery(text);
+        },
+      },
+      { name: "parent", hint: "Select the parent element", needsSelection: true, run: goToParent },
+      {
+        name: "all",
+        hint: "Edit every instance of this component",
+        needsSelection: true,
+        run: () => setSelection((s) => (s ? { ...s, scope: "component" } : s)),
+      },
+      {
+        name: "one",
+        hint: "Edit only this instance",
+        needsSelection: true,
+        run: () => setSelection((s) => (s ? { ...s, scope: "instance" } : s)),
+      },
+      { name: "freeze", hint: frozen ? "Resume animations" : "Pause animations", run: toggleFreeze },
+      { name: "send", hint: "Send kept changes to your coding agent", run: () => setTab("changes") },
+      { name: "map", hint: mapCollapsed ? "Show the page map" : "Hide the page map", run: () => setMapCollapsed((v) => !v) },
+      { name: "exit", hint: "Leave Dev Mode", run: onExit },
+    ],
+    [frozen, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit],
+  );
+
+  // "ProjectCard (all 6)", "ProjectCard (2 of 6)" or "ProjectCard": what a request would change.
+  const target = useMemo(() => {
+    if (!selection) return null;
+    const parts = selectionLabel(selection).split(" · ");
+    return parts.length === 3 ? `${parts[0]} (${parts[1]})` : parts[0];
+  }, [selection]);
+
+  const hoveredList = useMemo(
+    () => (!mapHover && hovered && hovered !== selected ? [hovered] : []),
+    [hovered, selected, mapHover],
+  );
+  const mapHoverList = useMemo(() => mapHover?.elements ?? [], [mapHover]);
   const selectedList = useMemo(() => (selected ? [selected] : []), [selected]);
-  const instanceList = useMemo(() => {
-    const source = selected ? sourceOf(selected) : null;
-    if (!showInstances || !source) return [];
-    return instancesOf(source.id).filter((el) => el !== selected);
-  }, [selected, showInstances]);
+  const instanceList = useMemo(
+    () => (selection && selection.scope === "component" ? selection.group.filter((el) => el !== selection.el) : []),
+    [selection],
+  );
 
   return (
     <>
       <Highlighter elements={instanceList} variant="instance" />
       <Highlighter elements={hoveredList} variant="hover" label={hovered ? describe(hovered) : undefined} />
-      <Highlighter elements={selectedList} variant="selected" label={selected ? describe(selected) : undefined} />
+      <Highlighter
+        elements={mapHoverList}
+        variant="hover"
+        label={mapHover ? `${mapHover.label}${mapHover.elements.length > 1 ? ` ×${mapHover.elements.length}` : ""}` : undefined}
+      />
+      <Highlighter elements={selectedList} variant="selected" />
+      {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
 
-      {selected && (
-        <Panel
-          key={selected.getAttribute(POINT_EDIT.attr) ?? selected.tagName}
-          selected={selected}
-          showInstances={showInstances}
-          onToggleInstances={() => setShowInstances((v) => !v)}
-          onSelect={select}
-          onClose={() => select(null)}
+      <PageMap
+        selected={selected}
+        onHover={setMapHover}
+        onPick={pickFromMap}
+        collapsed={mapCollapsed}
+        onCollapsedChange={setMapCollapsed}
+        query={mapQuery}
+        onQueryChange={setMapQuery}
+      />
+
+      {selection && (
+        <ActionBar
+          element={selection.el}
+          label={selectionLabel(selection)}
+          canOpen={nearestSource(selection.el).source !== null}
+          canGoUp={parentTarget(selection.el) !== null}
+          onAskAI={() => setFocusSignal((n) => n + 1)}
+          onDiagnose={() => setTab("diagnose")}
+          onOpen={openSelected}
+          onParent={goToParent}
+          minLeft={mapCollapsed ? 8 : MAP_WIDTH + 24}
+          maxRight={window.innerWidth - DOCK_WIDTH - 24}
         />
       )}
 
-      <Toolbar hasSelection={selected !== null} onExit={onExit} />
+      {selection && (
+        <Dock
+          key={selection.el.getAttribute(POINT_EDIT.attr) ?? selection.el.tagName}
+          selected={selection.el}
+          group={selection.group}
+          scope={selection.scope}
+          onScope={(scope) => setSelection((s) => (s ? { ...s, scope } : s))}
+          tab={tab}
+          onTab={setTab}
+          onSelect={(el) => select(el)}
+          onClose={() => select(null)}
+          changes={changes}
+          onUndo={undoChange}
+        />
+      )}
+
+      {preview && (
+        <PreviewCard
+          change={preview}
+          showingBefore={showingBefore}
+          onKeep={keepPreview}
+          onDiscard={discardPreview}
+          onToggleBefore={toggleBefore}
+          onRetry={retry}
+        />
+      )}
+
+      <CommandBar
+        target={target}
+        commands={commands}
+        componentNames={componentNames}
+        onPrompt={(text) => void askAI(text)}
+        busy={thinking !== null}
+        focusSignal={focusSignal}
+        frozen={frozen}
+        message={notice}
+        onExit={onExit}
+      />
 
       <p className="sr-only" aria-live="polite">
         {announcement}

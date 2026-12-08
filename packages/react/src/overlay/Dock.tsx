@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { ChevronRight, Copy, ExternalLink, Layers, X } from "lucide-react";
+import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
 import { POINT_EDIT } from "../config";
 import {
   componentChain,
   componentProps,
-  instancesOf,
+  fileName,
   nearestSource,
   previewValue,
   type SourceLocation,
@@ -21,15 +21,79 @@ import {
   setEditorChoice,
   type EditorChoice,
 } from "../inspect/openSource";
+import { describeOp, type ChangeRecord } from "../patch/changes";
 import { isCanvas } from "./describe";
+
+export type DockTab = "inspect" | "diagnose" | "changes" | "history";
+/** "component": edits change the component's source, so every instance changes. "instance": just this one. */
+export type Scope = "component" | "instance";
 
 type Props = {
   selected: Element;
-  showInstances: boolean;
-  onToggleInstances: () => void;
+  /** Every instance rendered from the same JSX line (just `selected` when it isn't repeated). */
+  group: Element[];
+  scope: Scope;
+  onScope: (scope: Scope) => void;
+  tab: DockTab;
+  onTab: (tab: DockTab) => void;
   onSelect: (el: Element) => void;
   onClose: () => void;
+  changes: ChangeRecord[];
+  onUndo: (id: string) => void;
 };
+
+const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
+  previewing: "bg-amber-400/20 text-amber-200",
+  kept: "bg-emerald-500/20 text-emerald-300",
+  discarded: "bg-white/10 text-white/50",
+  undone: "bg-white/10 text-white/50",
+};
+
+function ChangeItem({ change, onUndo }: { change: ChangeRecord; onUndo?: () => void }) {
+  return (
+    <li className="border-t border-white/10 px-4 py-3 first:border-t-0">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-xs font-semibold text-white/90">{change.patch.summary}</p>
+        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[change.status]}`}>
+          {change.status}
+        </span>
+      </div>
+      <p className="mt-0.5 text-[11px] text-white/50">
+        “{change.request}” · {change.target}
+        {change.file && ` · ${change.file.split("/").pop()}:${change.line}`}
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {change.patch.ops.flatMap(describeOp).map((op, i) => (
+          <code key={`${op}-${i}`} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
+            {op}
+          </code>
+        ))}
+      </div>
+      {onUndo && (
+        <button type="button" onClick={onUndo} className="mt-2 rounded border border-white/20 px-2 py-0.5 text-[11px] hover:bg-white/10">
+          Undo
+        </button>
+      )}
+    </li>
+  );
+}
+
+const TABS: { value: DockTab; label: string }[] = [
+  { value: "inspect", label: "Inspect" },
+  { value: "diagnose", label: "Diagnose" },
+  { value: "changes", label: "Changes" },
+  { value: "history", label: "History" },
+];
+
+/** Placeholder for tabs whose engines land later in v0.1. */
+function Upcoming({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="px-4 py-6 text-xs text-white/60">
+      <p className="mb-1 text-sm font-semibold text-white/85">{title}</p>
+      {children}
+    </div>
+  );
+}
 
 const MAX_PROPS = 20;
 
@@ -129,7 +193,7 @@ function SourceActions({ source }: { source: SourceLocation }) {
   );
 }
 
-export default function Panel({ selected, showInstances, onToggleInstances, onSelect, onClose }: Props) {
+export default function Dock({ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo }: Props) {
   const info = useMemo(() => {
     const { source, own } = nearestSource(selected);
     const rect = selected.getBoundingClientRect();
@@ -140,14 +204,18 @@ export default function Panel({ selected, showInstances, onToggleInstances, onSe
       size: `${Math.round(rect.width)} × ${Math.round(rect.height)}`,
       classes: (selected.getAttribute("class") ?? "").split(/\s+/).filter(Boolean),
       chain: componentChain(selected),
-      instanceCount: own && source ? instancesOf(source.id).length : 0,
       // Only for elements with their own text; a wrapper's text belongs to its children.
       contrast: Array.from(selected.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())
         ? contrastOf(selected)
         : null,
       props: source ? componentProps(selected, source.component) : null,
     };
-  }, [selected]);
+    // Re-read after AI changes so classes and contrast reflect the page as it is now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, changes]);
+
+  const kept = changes.filter((c) => c.status === "kept");
+  const history = changes.filter((c) => c.status !== "previewing").slice().reverse();
 
   const propEntries = info.props
     ? Object.entries(info.props).filter(([key]) => key !== "children")
@@ -158,7 +226,7 @@ export default function Panel({ selected, showInstances, onToggleInstances, onSe
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       role="dialog"
       aria-label="Point and Edit inspector"
-      className="fixed right-4 top-4 bottom-20 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-neutral-950/95 text-white shadow-2xl backdrop-blur"
+      className="fixed right-4 top-4 bottom-32 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-neutral-950/95 text-white shadow-2xl backdrop-blur"
       style={{ zIndex: POINT_EDIT.zIndex + 1 }}
     >
       <header className="flex items-start justify-between gap-2 px-4 py-3">
@@ -179,7 +247,93 @@ export default function Panel({ selected, showInstances, onToggleInstances, onSe
         </button>
       </header>
 
+      {group.length > 1 && (
+        <div className="px-4 pb-3">
+          <div role="radiogroup" aria-label="What edits change" className="flex rounded-md bg-white/5 p-0.5 text-[11px]">
+            {(
+              [
+                ["instance", "This one"],
+                ["component", `All ${group.length}`],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={scope === value}
+                onClick={() => onScope(value)}
+                className={`flex-1 rounded px-2 py-1 ${scope === value ? "bg-white/15 font-semibold text-white" : "text-white/55 hover:text-white"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-white/50">
+            {scope === "component"
+              ? `Edits change ${info.source ? fileName(info.source.file) : "the component"}, so all ${group.length} instances change.`
+              : "Edits apply to this instance only, through its props or a className passed in."}
+          </p>
+        </div>
+      )}
+
+      <div role="tablist" aria-label="Inspector sections" className="flex gap-1 border-b border-white/10 px-3">
+        {TABS.map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.value}
+            onClick={() => onTab(t.value)}
+            className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${tab === t.value ? "border-amber-400 font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
+          >
+            {t.label}
+            {t.value === "changes" && kept.length > 0 && (
+              <span className="ml-1 rounded-full bg-amber-400 px-1.5 text-[10px] font-semibold text-black">{kept.length}</span>
+            )}
+          </button>
+        ))}
+      </div>
+
       <div className="flex-1 overflow-y-auto pb-2">
+        {tab === "diagnose" && (
+          <Upcoming title="CSS Detective">
+            Checks for overridden styles, conflicting Tailwind classes, trapped z-index, flex text that won't truncate and
+            overflow clipping are being built next. Contrast is already checked under Inspect.
+          </Upcoming>
+        )}
+        {tab === "changes" &&
+          (kept.length === 0 ? (
+            <Upcoming title="No changes yet">
+              Changes you keep from AI previews collect here, ready for Apply to code or Send to editor.
+            </Upcoming>
+          ) : (
+            <>
+              <ul>
+                {kept.map((c) => (
+                  <ChangeItem key={c.id} change={c} onUndo={() => onUndo(c.id)} />
+                ))}
+              </ul>
+              <div className="flex gap-2 border-t border-white/10 px-4 py-3">
+                <button type="button" disabled title="Arrives in the next build step" className="rounded bg-amber-400 px-2.5 py-1 text-xs font-semibold text-black opacity-40">
+                  Apply to code
+                </button>
+                <button type="button" disabled title="Arrives in the next build step" className="rounded border border-white/20 px-2.5 py-1 text-xs opacity-40">
+                  Send to editor
+                </button>
+              </div>
+            </>
+          ))}
+        {tab === "history" &&
+          (history.length === 0 ? (
+            <Upcoming title="No history yet">Every AI change this session is listed here: kept, discarded or undone.</Upcoming>
+          ) : (
+            <ul>
+              {history.map((c) => (
+                <ChangeItem key={c.id} change={c} />
+              ))}
+            </ul>
+          ))}
+        {tab === "inspect" && (<>
         {info.chain.length > 0 && (
           <Section title="Component chain">
             <nav aria-label="Component chain" className="flex flex-wrap items-center gap-0.5 text-xs">
@@ -206,7 +360,7 @@ export default function Panel({ selected, showInstances, onToggleInstances, onSe
         <Section title="Source">
           {isCanvas(selected) && (
             <p className="mb-2 text-xs text-white/60">
-              This is a 3D canvas. Picking individual meshes arrives in Phase 3; for now this points to the component that renders the canvas.
+              This is a 3D canvas. Picking individual meshes arrives in v0.2; for now this points to the component that renders the canvas.
             </p>
           )}
           {!info.own && info.source && !isCanvas(selected) && (
@@ -221,19 +375,6 @@ export default function Panel({ selected, showInstances, onToggleInstances, onSe
           )}
         </Section>
 
-        {info.own && info.instanceCount > 1 && (
-          <Section title="Instances">
-            <button
-              type="button"
-              onClick={onToggleInstances}
-              aria-pressed={showInstances}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs ${showInstances ? "bg-fuchsia-500 text-white" : "border border-white/20 hover:bg-white/10"}`}
-            >
-              <Layers size={13} />
-              {showInstances ? "Hide" : "Show"} all {info.instanceCount} from this JSX line
-            </button>
-          </Section>
-        )}
 
         {info.classes.length > 0 && (
           <Section title={`Classes (${info.classes.length})`}>
@@ -308,6 +449,7 @@ export default function Panel({ selected, showInstances, onToggleInstances, onSe
             )}
           </Section>
         )}
+        </>)}
       </div>
     </aside>
   );

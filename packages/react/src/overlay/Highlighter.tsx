@@ -1,18 +1,20 @@
 import { POINT_EDIT } from "../config";
 import { useTrackedRects } from "./useTrackedRects";
 
-type Variant = "hover" | "selected" | "instance";
+type Variant = "hover" | "selected" | "instance" | "thinking";
 
 const STYLES: Record<Variant, string> = {
   hover: "border-sky-400 bg-sky-400/10",
   selected: "border-amber-400 bg-amber-400/10 border-2",
   instance: "border-fuchsia-400 border-dashed bg-fuchsia-400/5",
+  thinking: "border-amber-300 border-2 bg-amber-300/25 animate-pulse",
 };
 
 const LABEL_STYLES: Record<Variant, string> = {
   hover: "bg-sky-500 text-white",
   selected: "bg-amber-400 text-black",
   instance: "bg-fuchsia-500 text-white",
+  thinking: "bg-amber-300 text-black",
 };
 
 type Props = {

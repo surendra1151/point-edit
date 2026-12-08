@@ -1,0 +1,144 @@
+import { PATCH_JSON_SCHEMA, parsePatch, type AiResponse, type ElementContext } from "@point-edit/core";
+import { SYSTEM_PROMPT, userMessage } from "./prompt.js";
+
+export type ProviderConfig = {
+  /** Provider API key. Never sent to the browser. */
+  apiKey?: string;
+  /** Any OpenAI-compatible chat completions base URL. Default: Groq. */
+  baseUrl?: string;
+  /** Default: openai/gpt-oss-120b on Groq (supports strict structured outputs). */
+  model?: string;
+  timeoutMs?: number;
+};
+
+export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+export const DEFAULT_MODEL = "openai/gpt-oss-120b";
+
+const MAX_REQUEST_CHARS = 500;
+
+type ChatResponse = { choices?: { message?: { content?: string | null } }[]; error?: { message?: string } };
+
+function validateContext(context: unknown): string | null {
+  if (!context || typeof context !== "object") return "Missing element context.";
+  const c = context as Partial<ElementContext>;
+  if (typeof c.request !== "string" || !c.request.trim()) return "The request is empty.";
+  if (c.request.length > MAX_REQUEST_CHARS) return `Keep requests under ${MAX_REQUEST_CHARS} characters.`;
+  if (typeof c.tag !== "string" || !Array.isArray(c.classes)) return "Malformed element context.";
+  return null;
+}
+
+async function chat(
+  config: Required<Pick<ProviderConfig, "apiKey" | "baseUrl" | "model" | "timeoutMs">>,
+  messages: { role: "system" | "user" | "assistant"; content: string }[],
+  structured: boolean,
+): Promise<{ ok: true; content: string } | { ok: false; status: number; error: string }> {
+  const body: Record<string, unknown> = {
+    model: config.model,
+    messages,
+    temperature: 0.3,
+    max_completion_tokens: 2000,
+    response_format: structured
+      ? { type: "json_schema", json_schema: { name: "patch", strict: true, schema: PATCH_JSON_SCHEMA } }
+      : { type: "json_object" },
+  };
+  // Reasoning models spend tokens thinking; a light touch is enough for style edits.
+  if (config.model.startsWith("openai/gpt-oss")) body.reasoning_effort = "low";
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+  try {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => ({}))) as ChatResponse;
+    if (!res.ok) {
+      const detail = json.error?.message ?? res.statusText;
+      if (res.status === 401) return { ok: false, status: 401, error: "The provider rejected the API key." };
+      if (res.status === 429) return { ok: false, status: 429, error: "Rate limit reached. Try again in a minute." };
+      return { ok: false, status: res.status, error: `Provider error (${res.status}): ${detail}` };
+    }
+    const content = json.choices?.[0]?.message?.content;
+    if (!content) return { ok: false, status: 502, error: "The model returned an empty answer." };
+    return { ok: true, content };
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === "AbortError";
+    return { ok: false, status: 504, error: aborted ? "The model took too long to answer." : `Network error: ${String(err)}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Turn an element and a request into a validated patch. Runs on a server
+ * (dev middleware, serverless function), never in the browser.
+ */
+export async function suggestPatch(context: ElementContext, config: ProviderConfig): Promise<AiResponse> {
+  const invalid = validateContext(context);
+  if (invalid) return { ok: false, error: invalid };
+  if (!config.apiKey) {
+    return { ok: false, error: "No API key. Add GROQ_API_KEY to your .env.local and restart the dev server." };
+  }
+  const resolved = {
+    apiKey: config.apiKey,
+    baseUrl: (config.baseUrl ?? GROQ_BASE_URL).replace(/\/$/, ""),
+    model: config.model ?? DEFAULT_MODEL,
+    timeoutMs: config.timeoutMs ?? 20000,
+  };
+  const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "user", content: userMessage(context) },
+  ];
+
+  let answer = await chat(resolved, messages, true);
+  // Models without strict structured outputs reject json_schema; fall back to plain JSON mode.
+  if (!answer.ok && answer.status === 400 && /response_format|json_schema|strict/i.test(answer.error)) {
+    answer = await chat(resolved, messages, false);
+  }
+  if (!answer.ok) return { ok: false, error: answer.error };
+
+  let parsed = parsePatch(answer.content);
+  if (!parsed.ok) {
+    // One repair attempt: show the model its own output and the validation error.
+    const retry = await chat(
+      resolved,
+      [
+        ...messages,
+        { role: "assistant", content: answer.content },
+        { role: "user", content: `${parsed.error} Return a corrected JSON patch only.` },
+      ],
+      false,
+    );
+    if (!retry.ok) return { ok: false, error: retry.error };
+    parsed = parsePatch(retry.content);
+    if (!parsed.ok) return { ok: false, error: `I couldn't make a safe change for that; try rephrasing. (${parsed.error})` };
+  }
+  return { ok: true, patch: parsed.patch, model: resolved.model };
+}
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+/**
+ * A fetch-style handler for serverless platforms (Vercel, Netlify Functions,
+ * Cloudflare Workers, Deno, Bun): `export default createPointEditHandler({ apiKey })`.
+ * Add your own auth and rate limiting in front of it before exposing it publicly.
+ */
+export function createPointEditHandler(config: ProviderConfig): (req: Request) => Promise<Response> {
+  return async (req) => {
+    const json = (status: number, body: AiResponse) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    if (req.method !== "POST") return json(405, { ok: false, error: "Use POST." });
+    const text = await req.text();
+    if (text.length > MAX_BODY_BYTES) return json(413, { ok: false, error: "Request too large." });
+    let body: { context?: ElementContext };
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return json(400, { ok: false, error: "Body must be JSON." });
+    }
+    const result = await suggestPatch(body.context as ElementContext, config);
+    return json(result.ok ? 200 : 422, result);
+  };
+}

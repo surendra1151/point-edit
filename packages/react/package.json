@@ -11,14 +11,17 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "sideEffects": false,
   "scripts": {
     "build": "vite build && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "lucide-react": "^0.474.0"
+    "lucide-react": "^0.474.0",
+    "@point-edit/core": "0.1.0"
   },
   "peerDependencies": {
     "react": ">=18",

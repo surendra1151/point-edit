@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "npm run build -w @point-edit/vite-plugin && vite",
+    "dev": "npm run build -w @point-edit/core && npm run build -w @point-edit/server && npm run build -w @point-edit/vite-plugin && vite",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit"

@@ -13,6 +13,10 @@ export type RuntimeConfig = {
   root: string;
   repoUrl?: string;
   branch: string;
+  /** Where AI requests go: the Vite plugin's dev endpoint, or your own function in production. */
+  aiEndpoint?: string;
+  /** Dev only: compiles CSS for utilities the app's stylesheet lacks. */
+  cssEndpoint?: string;
 };
 
 declare global {
@@ -34,5 +38,7 @@ export function runtimeConfig(): RuntimeConfig {
     root: overrides.root ?? injected.root ?? "",
     repoUrl: overrides.repoUrl ?? injected.repoUrl,
     branch: overrides.branch ?? injected.branch ?? "main",
+    aiEndpoint: overrides.aiEndpoint ?? injected.aiEndpoint,
+    cssEndpoint: overrides.cssEndpoint ?? injected.cssEndpoint,
   };
 }

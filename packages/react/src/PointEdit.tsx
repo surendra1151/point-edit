@@ -13,6 +13,11 @@ export type PointEditProps = {
   repoUrl?: string;
   /** Branch for GitHub links. Defaults to the Vite plugin's `branch`, then "main". */
   branch?: string;
+  /**
+   * AI endpoint for production builds (in dev the Vite plugin provides one).
+   * Point it at a function built with createPointEditHandler from @point-edit/server.
+   */
+  aiEndpoint?: string;
   /** Render the floating "Dev Mode" pill. Shift+D works either way. Default: true. */
   showLauncher?: boolean;
   /** Turn the whole thing off, e.g. `enabled={import.meta.env.DEV}`. Default: true. */
@@ -20,6 +25,15 @@ export type PointEditProps = {
 };
 
 const PROPERTIES_STYLE_ID = "point-edit-properties";
+const COMMAND_EVENT = "point-edit:command";
+const URL_PARAM = "pointedit";
+
+type Command = "open" | "close" | "toggle";
+
+const send = (command: Command) => window.dispatchEvent(new CustomEvent<Command>(COMMAND_EVENT, { detail: command }));
+
+/** `?pointedit` in the URL opens Dev Mode on load, handy for sharing a staging link. */
+const openedByUrl = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has(URL_PARAM);
 
 /**
  * Tailwind v4 relies on @property, which browsers ignore inside shadow roots.
@@ -77,14 +91,25 @@ function useShadowMount(enabled: boolean): HTMLElement | null {
  *
  * Pair with `@point-edit/vite-plugin` so elements carry their source location.
  */
-export function PointEdit({ repoUrl, branch, showLauncher = true, enabled = true }: PointEditProps) {
-  const [active, setActive] = useState(false);
+export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, enabled = true }: PointEditProps) {
+  const [active, setActive] = useState(openedByUrl);
   const mount = useShadowMount(enabled);
   const toggle = useCallback(() => setActive((v) => !v), []);
 
   useEffect(() => {
-    configure({ repoUrl, branch });
-  }, [repoUrl, branch]);
+    configure({ repoUrl, branch, aiEndpoint });
+  }, [repoUrl, branch, aiEndpoint]);
+
+  // Programmatic control: PointEdit.open(), .close(), .toggle().
+  useEffect(() => {
+    if (!enabled) return;
+    const onCommand = (e: Event) => {
+      const command = (e as CustomEvent<Command>).detail;
+      setActive((v) => (command === "toggle" ? !v : command === "open"));
+    };
+    window.addEventListener(COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(COMMAND_EVENT, onCommand);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -124,5 +149,10 @@ export function PointEdit({ repoUrl, branch, showLauncher = true, enabled = true
     mount,
   );
 }
+
+/** Open, close or toggle Dev Mode from your own UI, e.g. a debug menu. */
+PointEdit.open = () => send("open");
+PointEdit.close = () => send("close");
+PointEdit.toggle = () => send("toggle");
 
 export default PointEdit;

@@ -3,3 +3,8 @@ dist
 *.tsbuildinfo
 .DS_Store
 *.log
+
+# Local secrets (API keys)
+.env
+.env.*
+!.env.example

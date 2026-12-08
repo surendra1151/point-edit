@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { transformAsync, type NodePath, type PluginObj, type types as BabelTypes } from "@babel/core";
-import type { Plugin, ResolvedConfig } from "vite";
+import { DEV_AI_ENDPOINT, DEV_CSS_ENDPOINT, type AiResponse, type ElementContext } from "@point-edit/core";
+import { compileUtilities, suggestPatch } from "@point-edit/server";
+import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
 /**
  * @point-edit/vite-plugin
@@ -20,8 +24,24 @@ export type PointEditOptions = {
   repoUrl?: string;
   /** Branch for GitHub links. Default: "main". */
   branch?: string;
-  /** Tag elements in production builds too. Default: true. */
+  /**
+   * Tag elements in production builds too. Default: false, because readable
+   * tags expose file paths and component names to anyone who opens DevTools.
+   * Turn it on for staging or preview builds that only your team can reach.
+   */
   tagInProduction?: boolean;
+  /**
+   * AI in dev. By default the dev server reads GROQ_API_KEY (and optionally
+   * POINT_EDIT_MODEL, POINT_EDIT_BASE_URL for any OpenAI-compatible provider)
+   * from your .env files and serves the AI endpoint. The key never reaches the
+   * browser. Pass `false` to turn AI off.
+   */
+  ai?: false | { apiKey?: string; model?: string; baseUrl?: string };
+  /**
+   * AI endpoint for production builds, e.g. a serverless function built with
+   * createPointEditHandler from @point-edit/server. Unset means no AI there.
+   */
+  aiEndpoint?: string;
 };
 
 /** Shape of `window.__POINT_EDIT__`, read by @point-edit/react. */
@@ -30,6 +50,10 @@ export type PointEditRuntimeConfig = {
   root: string;
   repoUrl?: string;
   branch: string;
+  /** Where the overlay sends AI requests; absent when AI is off. */
+  aiEndpoint?: string;
+  /** Dev only: compiles CSS for utilities the app's stylesheet lacks. */
+  cssEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -102,11 +126,53 @@ export function pointEditBabelPlugin(root: string) {
   });
 }
 
+const SNIPPET_RADIUS = 40;
+const MAX_BODY = 64 * 1024;
+
+/** Numbered source lines around the element, read from disk. Only for files inside the project. */
+function sourceSnippet(root: string, file: string | undefined, line: number | undefined): string | undefined {
+  if (!file || !line) return undefined;
+  const absolute = path.resolve(root, file);
+  if (!absolute.startsWith(root + path.sep) || absolute.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
+  try {
+    const lines = fs.readFileSync(absolute, "utf8").split("\n");
+    const start = Math.max(0, line - 1 - SNIPPET_RADIUS);
+    const end = Math.min(lines.length, line + SNIPPET_RADIUS);
+    return lines
+      .slice(start, end)
+      .map((text, i) => `${String(start + i + 1).padStart(4)}| ${text}`)
+      .join("\n");
+  } catch {
+    return undefined;
+  }
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk: Buffer) => {
+      data += chunk.toString("utf8");
+      if (data.length > MAX_BODY) {
+        reject(new Error("Request too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => resolve(data));
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(body));
+}
+
 /** Safe to embed in an inline <script>. */
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 export default function pointEdit(options: PointEditOptions = {}): Plugin {
-  const { repoUrl, branch = "main", tagInProduction = true } = options;
+  const { repoUrl, branch = "main", tagInProduction = false, ai = {}, aiEndpoint } = options;
   let config: ResolvedConfig;
 
   return {
@@ -115,6 +181,45 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
     configResolved(resolved) {
       config = resolved;
+    },
+
+    // Dev-only endpoints. They exist only on the local dev server, never in a build.
+    configureServer(server) {
+      const root = server.config.root;
+      const env = loadEnv(server.config.mode, server.config.envDir || root, "");
+      const provider =
+        ai === false
+          ? null
+          : {
+              apiKey: ai.apiKey ?? env.GROQ_API_KEY ?? process.env.GROQ_API_KEY,
+              model: ai.model ?? env.POINT_EDIT_MODEL ?? process.env.POINT_EDIT_MODEL,
+              baseUrl: ai.baseUrl ?? env.POINT_EDIT_BASE_URL ?? process.env.POINT_EDIT_BASE_URL,
+            };
+
+      server.middlewares.use(DEV_AI_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
+        try {
+          const { context } = JSON.parse(await readBody(req)) as { context: ElementContext };
+          // The browser never sends file contents; the dev server adds them from disk.
+          const enriched: ElementContext = { ...context, sourceSnippet: sourceSnippet(root, context?.file, context?.line) };
+          const result: AiResponse = await suggestPatch(enriched, provider);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
+      server.middlewares.use(DEV_CSS_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST." });
+        try {
+          const { classes } = JSON.parse(await readBody(req)) as { classes: string[] };
+          const css = Array.isArray(classes) ? await compileUtilities(classes.slice(0, 100), root) : null;
+          sendJson(res, 200, { css });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
     },
 
     async transform(code, id) {
@@ -141,6 +246,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         root: config.command === "serve" ? config.root : "",
         repoUrl,
         branch,
+        aiEndpoint: config.command === "serve" ? (ai === false ? undefined : DEV_AI_ENDPOINT) : aiEndpoint,
+        cssEndpoint: config.command === "serve" ? DEV_CSS_ENDPOINT : undefined,
       };
       return [
         {

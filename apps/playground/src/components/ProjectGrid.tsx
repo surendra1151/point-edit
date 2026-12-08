@@ -25,7 +25,19 @@ function ProjectCard({ project, featured }: { project: Project; featured?: boole
 export default function ProjectGrid() {
   return (
     <section>
-      <h2 className="mb-6 text-2xl font-bold">Projects</h2>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl font-bold">Projects</h2>
+        <div className="flex gap-2">
+          <input
+            type="search"
+            placeholder="Search projects"
+            className="w-56 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm"
+          />
+          <button type="button" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700">
+            Filter
+          </button>
+        </div>
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {PROJECTS.map((project, i) => (
           <ProjectCard key={project.name} project={project} featured={i === 0} />
