@@ -2,8 +2,8 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { transformAsync, type NodePath, type PluginObj, type types as BabelTypes } from "@babel/core";
-import { DEV_AI_ENDPOINT, DEV_CSS_ENDPOINT, type AiResponse, type ElementContext } from "@point-edit/core";
-import { compileUtilities, suggestPatch } from "@point-edit/server";
+import { DEV_AI_ENDPOINT, DEV_APPLY_ENDPOINT, DEV_CSS_ENDPOINT, type AiResponse, type ApplyRequest, type ElementContext } from "@point-edit/core";
+import { compileUtilities, createApplyService, suggestPatch } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
 /**
@@ -54,6 +54,8 @@ export type PointEditRuntimeConfig = {
   aiEndpoint?: string;
   /** Dev only: compiles CSS for utilities the app's stylesheet lacks. */
   cssEndpoint?: string;
+  /** Dev only: plans, writes and undoes Apply to code. */
+  applyEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -228,6 +230,19 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
+      // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
+      const apply = createApplyService(root);
+      server.middlewares.use(DEV_APPLY_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const result = apply.handle(JSON.parse(await readBody(req)) as ApplyRequest);
+          sendJson(res, result.ok ? 200 : 409, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
       server.middlewares.use(DEV_CSS_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
@@ -267,6 +282,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         branch,
         aiEndpoint: config.command === "serve" ? (ai === false ? undefined : DEV_AI_ENDPOINT) : aiEndpoint,
         cssEndpoint: config.command === "serve" ? DEV_CSS_ENDPOINT : undefined,
+        applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
       };
       return [
         {

@@ -10,8 +10,21 @@ export type ChangeRecord = {
   target: string;
   file?: string;
   line?: number;
+  column?: number;
+  /** The element's data-pe-id, to find it again after the page reloads. */
+  peId?: string;
+  /** False when the element is library markup and `file` is the nearest component that renders it. */
+  own: boolean;
+  /** How many elements share this JSX line (6 project cards → 6). */
+  instances: number;
   scope: "component" | "instance";
-  status: "previewing" | "kept" | "discarded" | "undone";
+  /** "applied": written to source by Apply to code. */
+  status: "previewing" | "kept" | "applied" | "discarded" | "undone";
+  /** Set by Apply to code: the write it was part of, and whether the reloaded page shows it. */
+  applyId?: string;
+  verified?: boolean;
+  /** Why Apply to code can't write it; it goes to Send to editor instead. */
+  writeIssue?: string;
   applied: AppliedPatch;
   /** Added classes the page has no CSS for (they render once written to source). */
   missingCss: string[];

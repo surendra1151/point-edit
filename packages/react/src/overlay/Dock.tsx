@@ -21,7 +21,8 @@ import {
   setEditorChoice,
   type EditorChoice,
 } from "../inspect/openSource";
-import { describeOp, type ChangeRecord } from "../patch/changes";
+import type { ChangeRecord } from "../patch/changes";
+import ChangesPanel, { ChangeItem, type ApplyActions } from "./ChangesPanel";
 import { isCanvas } from "./describe";
 import { diagnose, type Fix } from "../inspect/diagnose";
 import Diagnose from "./Diagnose";
@@ -31,7 +32,8 @@ export type DockTab = "inspect" | "diagnose" | "changes" | "history";
 export type Scope = "component" | "instance";
 
 type Props = {
-  selected: Element;
+  /** Null when the dock is open just for Changes and History. */
+  selected: Element | null;
   /** Every instance rendered from the same JSX line (just `selected` when it isn't repeated). */
   group: Element[];
   scope: Scope;
@@ -45,43 +47,8 @@ type Props = {
   onHoverElement: (el: Element | null) => void;
   onFix: (fix: Fix) => void;
   busy: boolean;
+  apply: ApplyActions;
 };
-
-const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
-  previewing: "bg-amber-400/20 text-amber-200",
-  kept: "bg-emerald-500/20 text-emerald-300",
-  discarded: "bg-white/10 text-white/50",
-  undone: "bg-white/10 text-white/50",
-};
-
-function ChangeItem({ change, onUndo }: { change: ChangeRecord; onUndo?: () => void }) {
-  return (
-    <li className="border-t border-white/10 px-4 py-3 first:border-t-0">
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-xs font-semibold text-white/90">{change.patch.summary}</p>
-        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[change.status]}`}>
-          {change.status}
-        </span>
-      </div>
-      <p className="mt-0.5 text-[11px] text-white/50">
-        “{change.request}” · {change.target}
-        {change.file && ` · ${change.file.split("/").pop()}:${change.line}`}
-      </p>
-      <div className="mt-1.5 flex flex-wrap gap-1">
-        {change.patch.ops.flatMap(describeOp).map((op, i) => (
-          <code key={`${op}-${i}`} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white/70">
-            {op}
-          </code>
-        ))}
-      </div>
-      {onUndo && (
-        <button type="button" onClick={onUndo} className="mt-2 rounded border border-white/20 px-2 py-0.5 text-[11px] hover:bg-white/10">
-          Undo
-        </button>
-      )}
-    </li>
-  );
-}
 
 const TABS: { value: DockTab; label: string }[] = [
   { value: "inspect", label: "Inspect" },
@@ -212,7 +179,28 @@ export default function Dock({
   onHoverElement,
   onFix,
   busy,
+  apply,
 }: Props) {
+  if (!selected) return <ChangesOnly {...{ tab, onTab, onClose, changes, onUndo, apply }} />;
+  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo, onHoverElement, onFix, busy, apply }} />;
+}
+
+function ElementDock({
+  selected,
+  group,
+  scope,
+  onScope,
+  tab,
+  onTab,
+  onSelect,
+  onClose,
+  changes,
+  onUndo,
+  onHoverElement,
+  onFix,
+  busy,
+  apply,
+}: Props & { selected: Element }) {
   const info = useMemo(() => {
     const { source, own } = nearestSource(selected);
     const rect = selected.getBoundingClientRect();
@@ -325,31 +313,10 @@ export default function Dock({
         {tab === "diagnose" && (
           <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
         )}
-        {tab === "changes" &&
-          (kept.length === 0 ? (
-            <Upcoming title="No changes yet">
-              Changes you keep from AI previews collect here, ready for Apply to code or Send to editor.
-            </Upcoming>
-          ) : (
-            <>
-              <ul>
-                {kept.map((c) => (
-                  <ChangeItem key={c.id} change={c} onUndo={() => onUndo(c.id)} />
-                ))}
-              </ul>
-              <div className="flex gap-2 border-t border-white/10 px-4 py-3">
-                <button type="button" disabled title="Arrives in the next build step" className="rounded bg-amber-400 px-2.5 py-1 text-xs font-semibold text-black opacity-40">
-                  Apply to code
-                </button>
-                <button type="button" disabled title="Arrives in the next build step" className="rounded border border-white/20 px-2.5 py-1 text-xs opacity-40">
-                  Send to editor
-                </button>
-              </div>
-            </>
-          ))}
+        {tab === "changes" && <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />}
         {tab === "history" &&
           (history.length === 0 ? (
-            <Upcoming title="No history yet">Every AI change this session is listed here: kept, discarded or undone.</Upcoming>
+            <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
           ) : (
             <ul>
               {history.map((c) => (
@@ -474,6 +441,66 @@ export default function Dock({
           </Section>
         )}
         </>)}
+      </div>
+    </aside>
+  );
+}
+
+/** The dock with nothing selected: just Changes and History, so kept changes can be applied any time. */
+function ChangesOnly({
+  tab,
+  onTab,
+  onClose,
+  changes,
+  onUndo,
+  apply,
+}: Pick<Props, "tab" | "onTab" | "onClose" | "changes" | "onUndo" | "apply">) {
+  const current = tab === "history" ? "history" : "changes";
+  const kept = changes.filter((c) => c.status === "kept");
+  const history = changes.filter((c) => c.status !== "previewing").slice().reverse();
+  return (
+    <aside
+      {...{ [POINT_EDIT.overlayAttr]: "" }}
+      role="dialog"
+      aria-label="Point and Edit changes"
+      className="fixed right-4 top-4 bottom-32 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-neutral-950/95 text-white shadow-2xl backdrop-blur"
+      style={{ zIndex: POINT_EDIT.zIndex + 1 }}
+    >
+      <header className="flex items-center justify-between gap-2 px-4 py-3">
+        <p className="text-sm font-semibold">Changes</p>
+        <button type="button" onClick={onClose} aria-label="Close changes" className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white">
+          <X size={16} />
+        </button>
+      </header>
+      <div role="tablist" aria-label="Changes sections" className="flex gap-1 border-b border-white/10 px-3">
+        {TABS.filter((t) => t.value === "changes" || t.value === "history").map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            role="tab"
+            aria-selected={current === t.value}
+            onClick={() => onTab(t.value)}
+            className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${current === t.value ? "border-amber-400 font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
+          >
+            {t.label}
+            {t.value === "changes" && kept.length > 0 && (
+              <span className="ml-1 rounded-full bg-amber-400 px-1.5 text-[10px] font-semibold text-black">{kept.length}</span>
+            )}
+          </button>
+        ))}
+      </div>
+      <div className="flex-1 overflow-y-auto pb-2">
+        {current === "changes" ? (
+          <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
+        ) : history.length === 0 ? (
+          <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
+        ) : (
+          <ul>
+            {history.map((c) => (
+              <ChangeItem key={c.id} change={c} />
+            ))}
+          </ul>
+        )}
       </div>
     </aside>
   );

@@ -3,6 +3,7 @@ import { POINT_EDIT } from "../config";
 import {
   childTarget,
   fileName,
+  parsePeId,
   instancesOf,
   isOverlayNode,
   nearestSource,
@@ -17,6 +18,8 @@ import type { Fix } from "../inspect/diagnose";
 import type { Patch } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
+import { handoffPrompt, planApply, sourceEditOf, undoApply, verifyApplied, writeApply, writeIssueOf } from "../patch/applyToCode";
+import type { ApplyStage } from "./ChangesPanel";
 import { buildContext } from "../patch/context";
 import { ensureCss } from "../patch/css";
 import { requestPatch } from "../patch/request";
@@ -87,6 +90,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [showingBefore, setShowingBefore] = useState(false);
   const [thinking, setThinking] = useState<Element[] | null>(null);
   const [diagHover, setDiagHover] = useState<Element | null>(null);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   const inFlight = useRef<AbortController | null>(null);
   const preview = changes.find((c) => c.status === "previewing") ?? null;
   const previewRef = useRef(preview);
@@ -264,7 +269,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     async (request: string, patch: Patch, sel: Selection, model: string) => {
       const targets = sel.scope === "component" ? sel.group : [sel.el];
       const label = selectionLabel(sel).split(" · ");
-      const source = nearestSource(sel.el).source;
+      const { source, own } = nearestSource(sel.el);
       const missingCss = await ensureCss(addedClasses(patch));
       const applied = applyPatch(patch, targets);
       const record: ChangeRecord = {
@@ -274,6 +279,10 @@ export default function PointEditOverlay({ onExit }: Props) {
         target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
         file: source?.file,
         line: source?.line,
+        column: source?.column,
+        peId: source?.id,
+        own,
+        instances: sel.group.length,
         scope: sel.scope,
         status: "previewing",
         applied,
@@ -431,6 +440,123 @@ export default function PointEditOverlay({ onExit }: Props) {
     [pickFromMap, notify],
   );
 
+  // ── Apply to code and Send to editor ───────────────────────────────────
+
+  const openChanges = useCallback(() => {
+    setTab("changes");
+    setChangesOpen(true);
+  }, []);
+
+  const patchChanges = useCallback((update: (c: ChangeRecord) => Partial<ChangeRecord> | null) => {
+    setChanges((list) =>
+      list.map((c) => {
+        const next = update(c);
+        return next ? { ...c, ...next } : c;
+      }),
+    );
+  }, []);
+
+  const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
+
+  /** Step 1: ask the dev server for the diffs. Nothing is written yet. */
+  const planChanges = useCallback(async () => {
+    const kept = changesRef.current.filter((c) => c.status === "kept");
+    const issues = new Map(kept.map((c) => [c.id, c.writeIssue ?? writeIssueOf(c)]));
+    patchChanges((c) => (issues.get(c.id) ? { writeIssue: issues.get(c.id)! } : null));
+    const writable = kept.filter((c) => !issues.get(c.id));
+    if (writable.length === 0) {
+      notify("None of these can be written exactly. Use Send to editor.");
+      return;
+    }
+    setApplyState({ stage: "busy", label: "Preparing the diff…" });
+    const result = await planApply(writable.map(sourceEditOf));
+    if (!result.ok || result.action !== "plan") {
+      setApplyState({ stage: "idle" });
+      notify(result.ok ? "Unexpected answer from the dev server." : result.error);
+      return;
+    }
+    const failed = new Map(result.outcomes.flatMap((o) => (o.ok ? [] : [[o.id, o.reason] as const])));
+    patchChanges((c) => (failed.has(c.id) ? { writeIssue: failed.get(c.id)! } : null));
+    const ids = result.outcomes.filter((o) => o.ok).map((o) => o.id);
+    if (result.files.length === 0 || ids.length === 0) {
+      setApplyState({ stage: "idle" });
+      notify(failed.size ? "None of these can be written exactly. Use Send to editor." : "The source already matches.");
+      return;
+    }
+    setApplyState({ stage: "review", plan: result, ids });
+  }, [patchChanges, notify]);
+
+  /** Step 2: write the reviewed plan, then check the reloaded page shows it. */
+  const writeChanges = useCallback(async () => {
+    if (applyState.stage !== "review") return;
+    const { plan, ids } = applyState;
+    const targets = changesRef.current.filter((c) => ids.includes(c.id));
+    // Take the previews off first, so what the page shows after the reload comes from source.
+    targets.forEach((c) => c.applied.revert());
+    setApplyState({ stage: "busy", label: "Writing and waiting for the page to reload…" });
+    const result = await writeApply(plan.planId);
+    if (!result.ok || result.action !== "write") {
+      targets.forEach((c) => c.applied.reapply());
+      setApplyState({ stage: "idle" });
+      notify(result.ok ? "Unexpected answer from the dev server." : result.error);
+      return;
+    }
+    patchChanges((c) => (ids.includes(c.id) ? { status: "applied", applyId: result.applyId } : null));
+    const verified = await verifyApplied(targets);
+    patchChanges((c) => (verified.has(c.id) ? { verified: verified.get(c.id)! } : null));
+    const count = [...verified.values()].filter(Boolean).length;
+    setApplyState({ stage: "done", applyId: result.applyId, files: result.files, ids, verified: count });
+    notify(`Wrote ${result.files.length} file${result.files.length === 1 ? "" : "s"}; the page shows ${count} of ${ids.length} changes.`);
+  }, [applyState, patchChanges, notify]);
+
+  const undoApplied = useCallback(
+    async (applyId: string) => {
+      setApplyState({ stage: "busy", label: "Restoring the files…" });
+      const result = await undoApply(applyId);
+      if (!result.ok) {
+        setApplyState({ stage: "idle" });
+        notify(result.error);
+        return;
+      }
+      patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
+      setApplyState({ stage: "idle" });
+      notify(`Restored ${result.files.join(", ")}.`);
+    },
+    [patchChanges, notify],
+  );
+
+  /** Copies a prompt for every kept change and opens the first one's file in the editor. */
+  const sendChanges = useCallback(async () => {
+    const kept = changesRef.current.filter((c) => c.status === "kept");
+    if (kept.length === 0) {
+      notify("Keep a change first, then send it to your editor.");
+      return;
+    }
+    const prompt = handoffPrompt(kept);
+    const copied = await navigator.clipboard?.writeText(prompt).then(
+      () => true,
+      () => false,
+    );
+    const first = kept.find((c) => c.peId);
+    const source = first?.peId ? parsePeId(first.peId) : null;
+    const error = source ? await openInEditor(source) : null;
+    notify(
+      copied
+        ? `Copied a prompt for ${kept.length} change${kept.length === 1 ? "" : "s"}. Paste it into your coding agent.${error ? "" : source ? ` Opened ${fileName(source.file)}.` : ""}`
+        : "Couldn't copy to the clipboard. The browser may need the page focused.",
+    );
+  }, [notify]);
+
+  const openChange = useCallback(
+    async (change: ChangeRecord) => {
+      const source = change.peId ? parsePeId(change.peId) : null;
+      if (!source) return;
+      const error = await openInEditor(source);
+      notify(error ?? `Opened ${fileName(source.file)}:${source.line}`);
+    },
+    [notify],
+  );
+
   const commands = useMemo<BarCommand[]>(
     () => [
       { name: "diagnose", hint: "Why does this look wrong?", needsSelection: true, run: () => setTab("diagnose") },
@@ -459,11 +585,27 @@ export default function PointEditOverlay({ onExit }: Props) {
         run: () => setSelection((s) => (s ? { ...s, scope: "instance" } : s)),
       },
       { name: "freeze", hint: frozen ? "Resume animations" : "Pause animations", run: toggleFreeze },
-      { name: "send", hint: "Send kept changes to your coding agent", run: () => setTab("changes") },
+      { name: "changes", hint: "Show kept changes", run: openChanges },
+      {
+        name: "apply",
+        hint: "Write kept changes to source (shows the diff first)",
+        run: () => {
+          openChanges();
+          void planChanges();
+        },
+      },
+      {
+        name: "send",
+        hint: "Copy a prompt for your coding agent and open the file",
+        run: () => {
+          openChanges();
+          void sendChanges();
+        },
+      },
       { name: "map", hint: mapCollapsed ? "Show the page map" : "Hide the page map", run: () => setMapCollapsed((v) => !v) },
       { name: "exit", hint: "Leave Dev Mode", run: onExit },
     ],
-    [frozen, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit],
+    [frozen, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges],
   );
 
   // "ProjectCard (all 6)", "ProjectCard (2 of 6)" or "ProjectCard": what a request would change.
@@ -523,22 +665,35 @@ export default function PointEditOverlay({ onExit }: Props) {
         />
       )}
 
-      {selection && (
+      {(selection || changesOpen) && (
         <Dock
-          key={selection.el.getAttribute(POINT_EDIT.attr) ?? selection.el.tagName}
-          selected={selection.el}
-          group={selection.group}
-          scope={selection.scope}
+          key={selection ? (selection.el.getAttribute(POINT_EDIT.attr) ?? selection.el.tagName) : "changes"}
+          selected={selection?.el ?? null}
+          group={selection?.group ?? []}
+          scope={selection?.scope ?? "instance"}
           onScope={(scope) => setSelection((s) => (s ? { ...s, scope } : s))}
           tab={tab}
           onTab={setTab}
           onSelect={(el) => select(el)}
-          onClose={() => select(null)}
+          onClose={() => {
+            select(null);
+            setChangesOpen(false);
+          }}
           changes={changes}
           onUndo={undoChange}
           onHoverElement={setDiagHover}
           onFix={runFix}
           busy={thinking !== null}
+          apply={{
+            state: applyState,
+            writable: keptWritable,
+            onPlan: () => void planChanges(),
+            onWrite: () => void writeChanges(),
+            onCancel: () => setApplyState({ stage: "idle" }),
+            onUndoApply: (id) => void undoApplied(id),
+            onSend: () => void sendChanges(),
+            onOpen: (c) => void openChange(c),
+          }}
         />
       )}
 
