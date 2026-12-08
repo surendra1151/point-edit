@@ -12,6 +12,15 @@
   "scripts": {
     "dev": "npm run dev -w playground",
     "build": "npm run build -w @point-edit/core && npm run build -w @point-edit/server && npm run build -w @point-edit/vite-plugin && npm run build -w @point-edit/react",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "size": "node scripts/size.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "vitest": "^5.1.2"
   }
 }

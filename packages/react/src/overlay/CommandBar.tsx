@@ -119,6 +119,8 @@ export default function CommandBar({ target, commands, componentNames, onPrompt,
       }
       onPrompt(text);
       setValue("");
+      // Hand the keyboard back so the preview's K / B / X work straight away. Cmd+K returns here.
+      input.current?.blur();
       return;
     }
     const [rawName, ...rest] = text.slice(1).split(" ");

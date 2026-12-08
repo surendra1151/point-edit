@@ -1,0 +1,145 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+/**
+ * Selects a page element the way a click in Dev Mode does. The overlay's
+ * panels sit over parts of the page, so the click is dispatched on the
+ * element itself rather than at screen coordinates.
+ */
+async function pick(target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  await target.dispatchEvent("click");
+}
+
+const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit inspector" });
+const findings = (page: Page) => dock(page).getByRole("list", { name: "Findings" });
+
+async function open(page: Page) {
+  await page.goto("/?pointedit");
+  await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+}
+
+async function diagnose(page: Page, target: Locator) {
+  await pick(target);
+  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+}
+
+test.describe("Dev Mode", () => {
+  test("Shift+D toggles Dev Mode and a click selects with its source", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("complementary", { name: "Page map" })).toHaveCount(0);
+    await page.keyboard.press("Shift+D");
+    await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+
+    await pick(page.getByRole("heading", { name: "Ship interfaces faster" }));
+    await expect(dock(page)).toContainText("Hero");
+    await expect(dock(page)).toContainText(/Hero\.tsx:\d+:\d+/);
+    await expect(page.getByRole("toolbar", { name: "Actions for the selected element" })).toBeVisible();
+
+    await page.keyboard.press("Shift+D");
+    await expect(page.getByRole("complementary", { name: "Page map" })).toHaveCount(0);
+  });
+
+  test("page map row for a repeated card selects all six", async ({ page }) => {
+    await open(page);
+    await page.getByRole("treeitem").filter({ hasText: "Project card" }).first().getByRole("button").filter({ hasText: "Project card" }).click();
+    await expect(dock(page).getByRole("radio", { name: "All 6" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("command bar: /go selects a component by name", async ({ page }) => {
+    await open(page);
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await page.keyboard.press("ControlOrMeta+K");
+    await expect(bar).toBeFocused();
+    await bar.fill("/go ProjectGrid");
+    await bar.press("Enter");
+    await expect(dock(page)).toContainText("ProjectGrid");
+  });
+});
+
+test.describe("CSS Detective", () => {
+  test("finds each deliberate bug in the playground", async ({ page }) => {
+    await open(page);
+    const cases: [Locator, RegExp][] = [
+      [page.locator("p", { hasText: "RevenueChartWithFilters" }), /won't truncate|instead of truncating/],
+      [page.getByRole("button", { name: "Conflicting padding", exact: true }), /Conflicting padding classes/],
+      [page.getByRole("link", { name: "Why isn't this link indigo?" }), /text-indigo-600 is overridden/],
+      [page.getByText("Status badge with no background"), /No CSS for bg-emerald-450/],
+      [page.getByText("Should be on the right").locator(".."), /justify-between does nothing/],
+      [page.getByRole("list").filter({ hasText: "Rename" }), /cut off by a parent/],
+      [page.getByText("Tooltip (z-50)"), /z-index 50 is local to a parent/],
+    ];
+    for (const [target, title] of cases) {
+      await diagnose(page, target);
+      await expect(findings(page)).toContainText(title);
+    }
+  });
+
+  test("a clean element passes every check", async ({ page }) => {
+    await open(page);
+    await diagnose(page, page.getByRole("heading", { name: "Projects", exact: true }));
+    await expect(dock(page)).toContainText("Nothing looks wrong with this element.");
+  });
+
+  test("one-click fix previews, keeps and undoes", async ({ page }) => {
+    await open(page);
+    const path = page.locator("p", { hasText: "RevenueChartWithFilters" });
+    const item = path.locator("..");
+    await diagnose(page, path);
+    await findings(page).getByRole("button", { name: "Add min-w-0" }).click();
+
+    const preview = page.getByLabel("AI preview");
+    await expect(preview).toContainText("Let the flex item shrink");
+    await expect(preview.getByRole("button", { name: /Try again/ })).toHaveCount(0);
+    await expect(item).toHaveClass(/min-w-0/);
+    expect(await path.evaluate((p) => p.scrollWidth > p.clientWidth)).toBe(true); // now truncates
+
+    await page.keyboard.press("k");
+    await expect(preview).toHaveCount(0);
+    await dock(page).getByRole("tab", { name: /Changes/ }).click();
+    await dock(page).getByRole("button", { name: "Undo" }).click();
+    await expect(item).not.toHaveClass(/min-w-0/);
+  });
+});
+
+test.describe("AI preview", () => {
+  test("applies a mocked patch, compares before/after and discards", async ({ page }) => {
+    await page.route("**/__point-edit/ai", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          model: "test-model",
+          patch: { summary: "Ring and bigger shadow", note: "", ops: [{ op: "addClass", classes: ["ring-2", "shadow-xl"] }] },
+        },
+      }),
+    );
+    await open(page);
+    const button = page.getByRole("button", { name: "Get started", exact: true });
+    await pick(button);
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("make it pop");
+    await bar.press("Enter");
+
+    const preview = page.getByLabel("AI preview");
+    await expect(preview).toContainText("Ring and bigger shadow");
+    await expect(bar).not.toBeFocused(); // so the preview keys work at once
+    await expect(button).toHaveClass(/ring-2/);
+
+    await page.keyboard.press("b");
+    await expect(button).not.toHaveClass(/ring-2/);
+    await page.keyboard.press("b");
+    await expect(button).toHaveClass(/ring-2/);
+
+    await page.keyboard.press("x");
+    await expect(preview).toHaveCount(0);
+    await expect(button).not.toHaveClass(/ring-2/);
+  });
+
+  test("shows the server's error when no key is set", async ({ page }) => {
+    await open(page);
+    await pick(page.getByRole("button", { name: "Get started", exact: true }));
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("make it pop");
+    await bar.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "GROQ_API_KEY" })).toBeVisible();
+  });
+});

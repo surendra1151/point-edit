@@ -111,6 +111,8 @@ export function pointEditBabelPlugin(root: string) {
         if (alreadyTagged || !p.node.loc) return;
 
         const file = path.relative(root, filename).split(path.sep).join("/");
+        // Only the project's own files: linked packages and monorepo siblings outside the root aren't the app's source.
+        if (file.startsWith("../") || path.isAbsolute(file)) return;
         const component =
           enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
         const { line, column } = p.node.loc.start;
@@ -162,6 +164,21 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/**
+ * Dev endpoints answer only the app itself. A page on another site can still
+ * send a "simple" POST to localhost, which would spend your AI quota, so a
+ * cross-origin Origin header is refused. (Tools like curl send no Origin.)
+ */
+function isSameOrigin(req: IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
@@ -198,6 +215,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       server.middlewares.use(DEV_AI_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
           const { context } = JSON.parse(await readBody(req)) as { context: ElementContext };
@@ -212,6 +230,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       server.middlewares.use(DEV_CSS_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
         try {
           const { classes } = JSON.parse(await readBody(req)) as { classes: string[] };
           const css = Array.isArray(classes) ? await compileUtilities(classes.slice(0, 100), root) : null;
