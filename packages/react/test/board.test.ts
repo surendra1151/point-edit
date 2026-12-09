@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_H, CARD_W, connector, layoutBoard } from "../src/inspect/board";
+import { CARD_H, CARD_W, columnsFor, connector, layoutBoard } from "../src/inspect/board";
 import type { MapNode } from "../src/inspect/pageMap";
 
 const node = (key: string, children: MapNode[] = []): MapNode => ({
@@ -38,5 +38,34 @@ describe("layoutBoard", () => {
     const { cards } = layoutBoard(tree, () => true);
     const [app, a] = cards;
     expect(connector(app, a)).toMatch(/^M[\d.]+,\d+V[\d.]+H[\d.]+V\d+$/);
+  });
+
+  it("wraps a long row of children into a grid fed by a trunk line", () => {
+    const wide = node(
+      "app",
+      Array.from({ length: 12 }, (_, i) => node(`c${i}`)),
+    );
+    const { cards, width } = layoutBoard(wide, () => true);
+    const kids = cards.filter((c) => c.depth === 1);
+    const rows = [...new Set(kids.map((c) => c.y))];
+    expect(columnsFor(12)).toBe(5);
+    expect(rows).toHaveLength(3);
+    expect(kids.filter((c) => c.y === rows[0])).toHaveLength(5);
+    expect(width).toBeLessThan(6 * CARD_W);
+    // No two cards overlap.
+    for (const a of cards)
+      for (const b of cards) if (a !== b) expect(Math.abs(a.x - b.x) >= CARD_W || Math.abs(a.y - b.y) >= CARD_H).toBe(true);
+    // The first row hangs straight off the parent; later rows come down the trunk, left of the grid.
+    const [app] = cards;
+    expect(kids[0].via).toBeUndefined();
+    const later = kids[kids.length - 1];
+    expect(later.via!.trunkX).toBeLessThan(Math.min(...kids.map((c) => c.x)));
+    expect(connector(app, later)).toContain(`H${later.via!.trunkX}V${later.via!.laneY}`);
+  });
+
+  it("keeps a few children on one row", () => {
+    const few = node("app", [node("a"), node("b"), node("c"), node("d")]);
+    const { cards } = layoutBoard(few, () => true);
+    expect(new Set(cards.filter((c) => c.depth === 1).map((c) => c.y)).size).toBe(1);
   });
 });

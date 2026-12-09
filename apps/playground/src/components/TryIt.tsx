@@ -11,7 +11,7 @@ const STEPS: { done: PointEditEventType[]; title: string; how: string }[] = [
   {
     done: ["select"],
     title: "Pick a part",
-    how: "Press Shift+D, then click anything or a row in the page map.",
+    how: "Press Shift+D, then click a card on the canvas (or press C and click the page).",
   },
   {
     done: ["diagnose"],

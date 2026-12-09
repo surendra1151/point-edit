@@ -32,7 +32,7 @@ const MIN_ZOOM = 0.08;
 const MAX_ZOOM = 2.5;
 // Room for the toolbar above and the command bar below.
 const TOP = 72;
-const BOTTOM = 104;
+const BOTTOM = 136;
 const SIDE = 24;
 
 const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));

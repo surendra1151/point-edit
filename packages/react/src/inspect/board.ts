@@ -2,9 +2,11 @@ import type { MapNode } from "./pageMap";
 
 /**
  * Lays a page tree out as a hierarchy board (an org chart): each node is a
- * fixed-size card, its children sit in a row beneath it, and every parent is
- * centred over its children. Pure geometry, so it's cheap to redo on every
- * page change and easy to test.
+ * fixed-size card with its children beneath it, and every parent centred
+ * over them. A long row of children wraps into a grid, fed by a trunk line
+ * down its left side, so a wide page stays readable instead of shrinking to
+ * fit. Pure geometry, so it's cheap to redo on every page change and easy to
+ * test.
  */
 
 export const CARD_W = 248;
@@ -12,6 +14,11 @@ export const THUMB_H = 156;
 export const CARD_H = THUMB_H + 34;
 const GAP_X = 32;
 const GAP_Y = 72;
+/** Room on the left of a wrapped grid for its trunk line. */
+const TRUNK = GAP_X;
+/** Up to this many children stay in one row. */
+const ONE_ROW = 4;
+const MAX_COLS = 6;
 
 export type PlacedCard = {
   node: MapNode;
@@ -23,58 +30,107 @@ export type PlacedCard = {
   /** Children exist but are folded away. */
   folded: boolean;
   parentKey?: string;
+  /** For a card below the first row of a wrapped grid: the trunk it hangs off. */
+  via?: { trunkX: number; laneY: number };
 };
 
 export type Board = { cards: PlacedCard[]; width: number; height: number };
 
+type Box = { w: number; h: number; rows: { kids: MapNode[]; w: number; h: number }[]; wrapped: boolean };
+
+/** How many cards wide a wrapped row may be: roughly twice as wide as tall. */
+export function columnsFor(count: number): number {
+  return count <= ONE_ROW ? count : Math.min(MAX_COLS, Math.ceil(Math.sqrt(count * 2)));
+}
+
 /** `isOpen` decides whether a node's children are shown. */
 export function layoutBoard(root: MapNode, isOpen: (node: MapNode, depth: number) => boolean): Board {
-  const widths = new Map<string, number>();
+  const boxes = new Map<string, Box>();
   const shown = (node: MapNode, depth: number) => (node.children.length > 0 && isOpen(node, depth) ? node.children : []);
 
-  const measure = (node: MapNode, depth: number): number => {
+  const measure = (node: MapNode, depth: number): Box => {
     const kids = shown(node, depth);
-    const row = kids.reduce((sum, child) => sum + measure(child, depth + 1), 0) + GAP_X * Math.max(0, kids.length - 1);
-    const width = Math.max(CARD_W, row);
-    widths.set(node.key, width);
-    return width;
+    const sizes = kids.map((child) => measure(child, depth + 1));
+    // A few children always share a row; more wrap at a grid's width (or the widest child's).
+    const limit =
+      kids.length <= ONE_ROW ? Infinity : Math.max(columnsFor(kids.length) * (CARD_W + GAP_X) - GAP_X, ...sizes.map((b) => b.w));
+    // Greedy rows: a child goes on the current row while it fits under the limit.
+    const rows: Box["rows"] = [];
+    kids.forEach((child, i) => {
+      const size = sizes[i];
+      const row = rows[rows.length - 1];
+      if (row && row.w + GAP_X + size.w <= limit) {
+        row.kids.push(child);
+        row.w += GAP_X + size.w;
+        row.h = Math.max(row.h, size.h);
+      } else {
+        rows.push({ kids: [child], w: size.w, h: size.h });
+      }
+    });
+    const wrapped = rows.length > 1;
+    const block = Math.max(0, ...rows.map((r) => r.w)) + (wrapped ? TRUNK : 0);
+    const box: Box = {
+      w: Math.max(CARD_W, block),
+      h: CARD_H + rows.reduce((sum, r) => sum + GAP_Y + r.h, 0),
+      rows,
+      wrapped,
+    };
+    boxes.set(node.key, box);
+    return box;
   };
 
   const cards: PlacedCard[] = [];
-  let maxDepth = 0;
-  const place = (node: MapNode, left: number, depth: number, path: string[], parentKey?: string) => {
-    const width = widths.get(node.key) ?? CARD_W;
-    const kids = shown(node, depth);
+  const place = (
+    node: MapNode,
+    left: number,
+    top: number,
+    depth: number,
+    path: string[],
+    parentKey?: string,
+    via?: PlacedCard["via"],
+  ) => {
+    const box = boxes.get(node.key)!;
     const here = [...path, node.key];
-    maxDepth = Math.max(maxDepth, depth);
     cards.push({
       node,
-      x: left + (width - CARD_W) / 2,
-      y: depth * (CARD_H + GAP_Y),
+      x: left + (box.w - CARD_W) / 2,
+      y: top,
       depth,
       path: here,
-      folded: node.children.length > 0 && kids.length === 0,
+      folded: node.children.length > 0 && box.rows.length === 0,
       parentKey,
+      via,
     });
-    const row = kids.reduce((sum, child) => sum + (widths.get(child.key) ?? CARD_W), 0) + GAP_X * Math.max(0, kids.length - 1);
-    let x = left + (width - row) / 2;
-    for (const child of kids) {
-      place(child, x, depth + 1, here, node.key);
-      x += (widths.get(child.key) ?? CARD_W) + GAP_X;
-    }
+    const block = Math.max(0, ...box.rows.map((r) => r.w));
+    // One row is centred under the card; a wrapped grid is left-aligned after its trunk.
+    const blockLeft = left + (box.w - block - (box.wrapped ? TRUNK : 0)) / 2 + (box.wrapped ? TRUNK : 0);
+    let y = top + CARD_H + GAP_Y;
+    box.rows.forEach((row, r) => {
+      let x = box.wrapped ? blockLeft : left + (box.w - row.w) / 2;
+      const lane = r > 0 ? { trunkX: blockLeft - TRUNK / 2, laneY: y - GAP_Y / 2 } : undefined;
+      for (const child of row.kids) {
+        place(child, x, y, depth + 1, here, node.key, lane);
+        x += boxes.get(child.key)!.w + GAP_X;
+      }
+      y += row.h + GAP_Y;
+    });
   };
 
-  const width = measure(root, 0);
-  place(root, 0, 0, []);
-  return { cards, width, height: (maxDepth + 1) * CARD_H + maxDepth * GAP_Y };
+  const { w, h } = measure(root, 0);
+  place(root, 0, 0, 0, []);
+  return { cards, width: w, height: h };
 }
 
-/** An elbow from the bottom of a parent card to the top of a child card. */
+/**
+ * The line from the bottom of a parent card to the top of a child card: an
+ * elbow, or for a later row of a wrapped grid, down the trunk to that row's lane.
+ */
 export function connector(parent: PlacedCard, child: PlacedCard): string {
   const px = parent.x + CARD_W / 2;
   const py = parent.y + CARD_H;
   const cx = child.x + CARD_W / 2;
   const cy = child.y;
-  const mid = py + (cy - py) / 2;
-  return `M${px},${py}V${mid}H${cx}V${cy}`;
+  const first = py + GAP_Y / 2;
+  if (child.via) return `M${px},${py}V${first}H${child.via.trunkX}V${child.via.laneY}H${cx}V${cy}`;
+  return `M${px},${py}V${first}H${cx}V${cy}`;
 }
