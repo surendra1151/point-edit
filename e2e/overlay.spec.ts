@@ -230,6 +230,9 @@ test.describe("Canvas", () => {
         .first()
         .evaluate((el) => el.getBoundingClientRect().height),
     ).toBeGreaterThan(200);
+    // Its elements are outlined and tagged by type.
+    await expect(full.locator("[data-marker=element]").filter({ hasText: "Button" })).toHaveCount(2);
+    await expect(full.locator("[data-marker=element]").filter({ hasText: "Heading" })).toHaveCount(1);
     await full.getByRole("button", { name: "Open Welcome to see its elements" }).click();
     await expect(full).toHaveCount(0);
     const inside = page.getByRole("tree", { name: "Elements of Welcome" });
@@ -242,6 +245,37 @@ test.describe("Canvas", () => {
 
     await page.getByRole("navigation", { name: "Where you are" }).getByRole("button", { name: "App" }).click();
     await expect(board).toBeVisible();
+  });
+
+  test("inside a full-size screen, components and elements are outlined and a click selects that part", async ({ page }) => {
+    await page.goto("/?pointedit");
+    await page.getByRole("treeitem", { name: "Stats", exact: true }).getByRole("button", { name: "Select Stats" }).click();
+    const full = page.getByRole("region", { name: "Stats, full size" });
+    const components = full.locator("[data-marker=component]");
+    await expect(components).toHaveCount(4);
+    await expect(components.first()).toContainText("StatCard");
+
+    // Click the second card's middle: the exact element there is selected, and the screen stays open.
+    const box = (await components.nth(1).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(dock(page)).toContainText("StatCard");
+    await expect(page.getByText("StatCard (2 of 4)")).toBeVisible();
+    await expect(full).toBeVisible();
+
+    await full.getByRole("button", { name: "Components" }).click();
+    await expect(components).toHaveCount(0);
+  });
+
+  test("the Elements view shows every element as its own card, grouped by type", async ({ page }) => {
+    await page.goto("/?pointedit");
+    await page.getByRole("tab", { name: "Elements" }).click();
+    const board = page.getByRole("tree", { name: "Elements by type" });
+    await expect(board.getByRole("heading", { name: /^Buttons · \d+$/ })).toBeVisible();
+    await expect(board.getByRole("heading", { name: /^Headings · \d+$/ })).toBeVisible();
+    const button = board.getByRole("treeitem", { name: "Button" }).filter({ hasText: "New project" });
+    await button.getByRole("button", { name: "Select Button" }).click();
+    await expect(page.getByRole("region", { name: "Button, full size" })).toBeVisible();
+    await expect(dock(page)).toContainText("Welcome");
   });
 
   test("searching the canvas finds a repeated card, which selects all six", async ({ page }) => {

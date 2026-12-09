@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, EyeOff, Maximize, Minus, MonitorPlay, Plus, Search, SquareArrowOutUpRight, X } from "lucide-react";
+import { ChevronRight, EyeOff, Maximize, Minus, MonitorPlay, Plus, Search, SquareArrowOutUpRight } from "lucide-react";
 import { POINT_EDIT } from "../config";
-import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, type PlacedCard } from "../inspect/board";
+import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
+import { flattenUi } from "../inspect/markers";
+import FocusView from "./FocusView";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { isTyping } from "../inspect/events";
@@ -17,6 +19,8 @@ import { isTyping } from "../inspect/events";
 type Props = {
   selected: Element | null;
   onPick: (node: MapNode) => void;
+  /** A part picked inside a full-size screen: select exactly that element. */
+  onSelectElement: (el: Element) => void;
   query: string;
   onQueryChange: (query: string) => void;
   onShowPage: () => void;
@@ -210,106 +214,44 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
   );
 }
 
-type Area = { left: number; top: number; width: number; height: number };
-
-const FOCUS_HEADER = 44;
-const FOCUS_PAD = 24;
-/** Long enough for a double-click to enter the card instead. */
+/** Long enough for a double-click to enter the card instead of opening it full size. */
 const FOCUS_DELAY = 260;
+const MODE_KEY = "pe:board";
+type Mode = "components" | "elements";
 
-/** The selected component at its real size (scaled down only if it doesn't fit), over the board. */
-function FocusView(props: {
-  node: MapNode;
-  el: Element;
-  version: number;
-  background: string;
-  area: Area;
-  canEnter: boolean;
-  onEnter: () => void;
-  onShowPage: () => void;
-  onClose: () => void;
-}) {
-  const { node, el, version, background, area, canEnter, onEnter, onShowPage, onClose } = props;
-  const host = useRef<HTMLDivElement | null>(null);
-  const [result, setResult] = useState<SnapshotResult>("ok");
-  const [scale, setScale] = useState(1);
-  const bodyW = area.width - FOCUS_PAD * 2;
-  const bodyH = area.height - FOCUS_HEADER - FOCUS_PAD * 2;
+/** What the Elements view groups by, in this order. Regions (header, main, sections) are layout, not elements. */
+const ELEMENT_GROUPS: [string, string[]][] = [
+  ["Buttons", ["button"]],
+  ["Headings", ["heading"]],
+  ["Inputs and controls", ["input", "search", "control"]],
+  ["Links", ["link"]],
+  ["Images and media", ["media"]],
+  ["Cards and list items", ["block"]],
+  ["Tables", ["table"]],
+];
 
-  useLayoutEffect(() => {
-    const node = host.current;
-    if (!node) return;
-    setResult(drawSnapshot(node, el, bodyW, bodyH));
-    const rect = el.getBoundingClientRect();
-    setScale(Math.min(1, bodyW / Math.max(1, rect.width), bodyH / Math.max(1, rect.height)));
-  }, [el, version, bodyW, bodyH]);
-
-  const count = node.elements.length;
-  return (
-    <div className="absolute inset-0" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="pointer-events-none absolute inset-0 bg-black/55" />
-      <section
-        aria-label={`${node.label}, full size`}
-        className="absolute flex flex-col overflow-hidden rounded-xl border border-white/15 bg-neutral-900 shadow-2xl"
-        style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
-      >
-        <header
-          className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs"
-          style={{ height: FOCUS_HEADER }}
-        >
-          <span className="truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
-          {node.detail && <span className="truncate text-white/45">{node.detail}</span>}
-          {count > 1 && (
-            <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
-          )}
-          <span className="shrink-0 font-mono text-[11px] text-white/40">
-            {scale < 1 ? `${Math.round(scale * 100)}%` : "actual size"}
-          </span>
-          <span className="flex-1" />
-          {canEnter && (
-            <button
-              type="button"
-              onClick={onEnter}
-              aria-label={`Open ${node.label} to see its elements`}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
-            >
-              <SquareArrowOutUpRight size={12} /> See its elements
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onShowPage}
-            className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
-          >
-            <MonitorPlay size={12} /> On the page
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close full size view"
-            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
-          >
-            <X size={15} />
-          </button>
-        </header>
-        <div className="flex flex-1 items-center justify-center overflow-hidden" style={{ background, padding: FOCUS_PAD }}>
-          <div ref={host} aria-hidden="true" {...{ inert: "" }} />
-          {result !== "ok" && (
-            <span className="text-sm text-slate-500">
-              {result === "hidden" ? "Not visible on the page right now" : "Too large to preview"}
-            </span>
-          )}
-        </div>
-      </section>
-    </div>
-  );
-}
-
-export default function Canvas({ selected, onPick, query, onQueryChange, onShowPage, rightInset }: Props) {
+export default function Canvas({ selected, onPick, onSelectElement, query, onQueryChange, onShowPage, rightInset }: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
   const [background] = useState(pageBackground);
   const [entered, setEntered] = useState<string | null>(null);
+  // Components: the component tree. Elements: every UI element as its own card, grouped by type.
+  const [mode, setModeState] = useState<Mode>(() => {
+    try {
+      return localStorage.getItem(MODE_KEY) === "elements" ? "elements" : "components";
+    } catch {
+      return "components";
+    }
+  });
+  const setMode = (next: Mode) => {
+    setModeState(next);
+    setEntered(null);
+    try {
+      localStorage.setItem(MODE_KEY, next);
+    } catch {
+      // Storage can be blocked; the choice just won't persist.
+    }
+  };
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const viewRef = useRef(view);
@@ -323,6 +265,7 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
   }, [entered, enteredNode]);
 
   const root = useMemo<MapNode | null>(() => {
+    if (mode === "elements") return null;
     if (enteredNode) {
       const el = enteredNode.elements[0];
       return { ...enteredNode, children: el ? filterTree(buildUiTree(el), query) : [] };
@@ -333,9 +276,24 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
     return { key: "page", label: "Page", kind: "page", elements: [document.body], source: null, hidden: false, children: top };
     // `version` re-reads the elements of an entered component as the page changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes, enteredNode, query, version]);
+  }, [mode, nodes, enteredNode, query, version]);
 
-  const selectedPath = useMemo(() => (root && selected ? findPath([root], selected) : []), [root, selected]);
+  const groups = useMemo(() => {
+    if (mode !== "elements") return null;
+    // Each element is its own card here: no nesting, no "parts inside".
+    const all = flattenUi(filterTree(buildUiTree(), query)).map((n) => ({ ...n, children: [] }));
+    return ELEMENT_GROUPS.map(([title, kinds]) => ({ title, nodes: all.filter((n) => kinds.includes(n.kind)) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, nodes, query, version]);
+
+  const selectedPath = useMemo(() => {
+    if (!selected) return [];
+    if (groups) {
+      const hit = groups.flatMap((g) => g.nodes).find((n) => n.elements.includes(selected));
+      return hit ? [hit.key] : [];
+    }
+    return root ? findPath([root], selected) : [];
+  }, [root, groups, selected]);
   const selectedKey = selectedPath[selectedPath.length - 1];
 
   const isOpen = useCallback(
@@ -343,7 +301,11 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
       query.trim() !== "" || (toggled.get(node.key) ?? (depth < 2 || selectedPath.includes(node.key))),
     [query, toggled, selectedPath],
   );
-  const board = useMemo(() => (root ? layoutBoard(root, isOpen) : null), [root, isOpen]);
+  const board = useMemo(() => {
+    if (groups) return groups.some((g) => g.nodes.length) ? layoutGroups(groups) : null;
+    return root ? layoutBoard(root, isOpen) : null;
+  }, [root, groups, isOpen]);
+  const viewId = mode === "elements" ? "@elements" : (entered ?? "@top");
   const byKey = useMemo(() => new Map(board?.cards.map((c) => [c.node.key, c]) ?? []), [board]);
 
   const area = useCallback(
@@ -364,14 +326,14 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
   const touched = useRef(false);
   useLayoutEffect(() => {
     if (!board) return;
-    const sameView = fittedFor.current?.split(":")[0] === String(entered);
+    const sameView = fittedFor.current?.split(":")[0] === viewId;
     if (sameView && touched.current) return;
-    const key = `${entered}:${board.width}x${board.height}`;
+    const key = `${viewId}:${board.width}x${board.height}`;
     if (fittedFor.current === key) return;
     touched.current = false;
     fittedFor.current = key;
     fit();
-  }, [board, entered, fit]);
+  }, [board, viewId, fit]);
 
   // Bring the selected card into view when the selection changes (from the page, /go or the dock).
   useEffect(() => {
@@ -463,31 +425,34 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
   };
 
   // Picking a card selects it, then opens it full size (unless the click was the start of a double-click).
-  const [focusOpen, setFocusOpen] = useState(false);
+  // The full-size screen stays on that card while you select parts inside it.
+  const [focus, setFocus] = useState<{ key: string; el: Element } | null>(null);
   const focusTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(focusTimer.current), []);
   useEffect(() => {
-    if (!selected) setFocusOpen(false);
+    if (!selected) setFocus(null);
   }, [selected]);
+  useEffect(() => setFocus(null), [viewId]);
   const pick = useCallback(
     (node: MapNode) => {
       onPick(node);
       window.clearTimeout(focusTimer.current);
-      focusTimer.current = window.setTimeout(() => setFocusOpen(true), FOCUS_DELAY);
+      const el = node.elements[0];
+      if (el) focusTimer.current = window.setTimeout(() => setFocus({ key: node.key, el }), FOCUS_DELAY);
     },
     [onPick],
   );
   const enter = useCallback(
     (node: MapNode) => {
       window.clearTimeout(focusTimer.current);
-      setFocusOpen(false);
+      setFocus(null);
       setEntered(node.key);
       onPick(node);
     },
     [onPick],
   );
-  const focusCard = focusOpen && selectedKey ? byKey.get(selectedKey) : undefined;
-  const focusEl = focusCard && (selected && focusCard.node.elements.includes(selected) ? selected : focusCard.node.elements[0]);
+  const focusCard = focus ? byKey.get(focus.key) : undefined;
+  const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
 
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
@@ -513,7 +478,15 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
         {board ? (
           <div
             role="tree"
-            aria-label={enteredNode ? `Elements of ${enteredNode.label}` : tagged ? "Components" : "UI elements"}
+            aria-label={
+              groups
+                ? "Elements by type"
+                : enteredNode
+                  ? `Elements of ${enteredNode.label}`
+                  : tagged
+                    ? "Components"
+                    : "UI elements"
+            }
             className="absolute left-0 top-0 origin-top-left"
             style={{
               transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`,
@@ -540,6 +513,15 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
                 ) : null;
               })}
             </svg>
+            {board.labels?.map((label) => (
+              <h3
+                key={label.text}
+                className="absolute whitespace-nowrap text-[22px] font-semibold text-white/80"
+                style={{ left: label.x, top: label.y }}
+              >
+                {label.text}
+              </h3>
+            ))}
             {board.cards.map((card) => (
               <Card
                 key={card.node.key}
@@ -547,8 +529,8 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
                 active={card.node.key === selectedKey}
                 version={version}
                 background={background}
-                mono={tagged && !enteredNode}
-                canEnter={!enteredNode && card.node.kind === "component"}
+                mono={tagged && !enteredNode && !groups}
+                canEnter={!enteredNode && !groups && card.node.kind === "component"}
                 onPick={pick}
                 onEnter={enter}
                 onToggle={toggle}
@@ -566,13 +548,15 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
         <FocusView
           node={focusCard.node}
           el={focusEl}
+          selected={selected}
           version={version}
           background={background}
           area={area()}
-          canEnter={!enteredNode && focusCard.node.kind === "component"}
+          canEnter={!enteredNode && !groups && focusCard.node.kind === "component"}
           onEnter={() => enter(focusCard.node)}
+          onSelectElement={onSelectElement}
           onShowPage={onShowPage}
-          onClose={() => setFocusOpen(false)}
+          onClose={() => setFocus(null)}
         />
       )}
 
@@ -582,7 +566,7 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
         className="absolute left-4 top-4 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur"
       >
         <nav aria-label="Where you are" className="flex items-center gap-1 pl-1 font-semibold">
-          {topLabel ? (
+          {topLabel && !groups ? (
             <>
               <button
                 type="button"
@@ -595,7 +579,25 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
               <span className="text-amber-200">{enteredNode?.label}</span>
             </>
           ) : (
-            <span>{tagged ? "Components" : "UI elements"}</span>
+            <div role="tablist" aria-label="Show the page as" className="flex rounded-md bg-white/5 p-0.5">
+              {(
+                [
+                  ["components", tagged ? "Components" : "Parts"],
+                  ["elements", "Elements"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === value}
+                  onClick={() => setMode(value)}
+                  className={`rounded px-2 py-0.5 ${mode === value ? "bg-white/15 text-white" : "text-white/55 hover:text-white"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
         </nav>
         <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">

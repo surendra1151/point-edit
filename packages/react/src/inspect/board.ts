@@ -34,7 +34,7 @@ export type PlacedCard = {
   via?: { trunkX: number; laneY: number };
 };
 
-export type Board = { cards: PlacedCard[]; width: number; height: number };
+export type Board = { cards: PlacedCard[]; width: number; height: number; labels?: { text: string; x: number; y: number }[] };
 
 type Box = { w: number; h: number; rows: { kids: MapNode[]; w: number; h: number }[]; wrapped: boolean };
 
@@ -133,4 +133,30 @@ export function connector(parent: PlacedCard, child: PlacedCard): string {
   const first = py + GAP_Y / 2;
   if (child.via) return `M${px},${py}V${first}H${child.via.trunkX}V${child.via.laneY}H${cx}V${cy}`;
   return `M${px},${py}V${first}H${cx}V${cy}`;
+}
+
+const LABEL_H = 44;
+const ROW_GAP = 32;
+const SECTION_GAP = 56;
+
+/** Sections of cards under a heading each (Buttons, Headings…), in rows of up to `cols`. No connectors. */
+export function layoutGroups(groups: { title: string; nodes: MapNode[] }[], cols = 6): Board {
+  const cards: PlacedCard[] = [];
+  const labels: NonNullable<Board["labels"]> = [];
+  let y = 0;
+  let width = 0;
+  for (const { title, nodes } of groups) {
+    if (nodes.length === 0) continue;
+    labels.push({ text: `${title} · ${nodes.length}`, x: 0, y });
+    y += LABEL_H;
+    nodes.forEach((node, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      cards.push({ node, x: col * (CARD_W + GAP_X), y: y + row * (CARD_H + ROW_GAP), depth: 0, path: [node.key], folded: false });
+    });
+    const rows = Math.ceil(nodes.length / cols);
+    width = Math.max(width, Math.min(cols, nodes.length) * (CARD_W + GAP_X) - GAP_X);
+    y += rows * CARD_H + (rows - 1) * ROW_GAP + SECTION_GAP;
+  }
+  return { cards, labels, width: Math.max(width, CARD_W), height: Math.max(0, y - SECTION_GAP) };
 }

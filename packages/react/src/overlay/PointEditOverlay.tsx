@@ -904,6 +904,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           <Canvas
             selected={selected}
             onPick={pickFromMap}
+            onSelectElement={(el) => select(el)}
             query={mapQuery}
             onQueryChange={setMapQuery}
             onShowPage={() => setOnCanvas(false)}

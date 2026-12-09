@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_H, CARD_W, columnsFor, connector, layoutBoard } from "../src/inspect/board";
+import { CARD_H, CARD_W, columnsFor, connector, layoutBoard, layoutGroups } from "../src/inspect/board";
 import type { MapNode } from "../src/inspect/pageMap";
 
 const node = (key: string, children: MapNode[] = []): MapNode => ({
@@ -67,5 +67,23 @@ describe("layoutBoard", () => {
     const few = node("app", [node("a"), node("b"), node("c"), node("d")]);
     const { cards } = layoutBoard(few, () => true);
     expect(new Set(cards.filter((c) => c.depth === 1).map((c) => c.y)).size).toBe(1);
+  });
+});
+
+describe("layoutGroups", () => {
+  it("puts each group under its heading in rows, skipping empty groups", () => {
+    const nodes = Array.from({ length: 8 }, (_, i) => node(`b${i}`));
+    const board = layoutGroups(
+      [
+        { title: "Buttons", nodes },
+        { title: "Links", nodes: [] },
+        { title: "Headings", nodes: [node("h")] },
+      ],
+      6,
+    );
+    expect(board.labels?.map((l) => l.text)).toEqual(["Buttons · 8", "Headings · 1"]);
+    expect(new Set(board.cards.slice(0, 8).map((c) => c.y)).size).toBe(2);
+    expect(board.cards[8].y).toBeGreaterThan(board.labels![1].y);
+    expect(board.cards.every((c) => c.parentKey === undefined)).toBe(true);
   });
 });
