@@ -197,7 +197,9 @@ test.describe("Freeze, canvas and voice", () => {
 });
 
 test.describe("Canvas", () => {
-  test("components are cards on a board; a card selects, opens to its elements and shows code", async ({ page }) => {
+  test("components are cards on a board; a card selects, shows full size, opens to its elements and shows code", async ({
+    page,
+  }) => {
     await page.goto("/?pointedit");
     const board = page.getByRole("tree", { name: "Components" });
     const welcome = board.getByRole("treeitem", { name: "Welcome", exact: true });
@@ -219,12 +221,24 @@ test.describe("Canvas", () => {
     await expect(code).toContainText("export default function Welcome()");
     await expect(code).toContainText("src/components/Welcome.tsx");
 
-    await welcome.getByRole("button", { name: "Open Welcome to see its elements" }).click();
+    // Selecting opens the component at its real size over the board.
+    const full = page.getByRole("region", { name: "Welcome, full size" });
+    await expect(full).toContainText(/actual size|\d+%/);
+    expect(
+      await full
+        .locator("[aria-hidden=true]")
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThan(200);
+    await full.getByRole("button", { name: "Open Welcome to see its elements" }).click();
+    await expect(full).toHaveCount(0);
     const inside = page.getByRole("tree", { name: "Elements of Welcome" });
     const button = inside.getByRole("treeitem", { name: "Button" }).filter({ hasText: "New project" });
     await button.getByRole("button", { name: "Select Button" }).click();
     await expect(code).toContainText(/lines \d+–\d+/);
     await expect(code.locator("[data-marked]").filter({ hasText: "New project" })).toHaveCount(1);
+    await page.getByRole("button", { name: "Close full size view" }).click();
+    await expect(page.getByRole("region", { name: /full size$/ })).toHaveCount(0);
 
     await page.getByRole("navigation", { name: "Where you are" }).getByRole("button", { name: "App" }).click();
     await expect(board).toBeVisible();

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, EyeOff, Maximize, Minus, MonitorPlay, Plus, Search, SquareArrowOutUpRight } from "lucide-react";
+import { ChevronRight, EyeOff, Maximize, Minus, MonitorPlay, Plus, Search, SquareArrowOutUpRight, X } from "lucide-react";
 import { POINT_EDIT } from "../config";
 import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, type PlacedCard } from "../inspect/board";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
@@ -210,6 +210,101 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
   );
 }
 
+type Area = { left: number; top: number; width: number; height: number };
+
+const FOCUS_HEADER = 44;
+const FOCUS_PAD = 24;
+/** Long enough for a double-click to enter the card instead. */
+const FOCUS_DELAY = 260;
+
+/** The selected component at its real size (scaled down only if it doesn't fit), over the board. */
+function FocusView(props: {
+  node: MapNode;
+  el: Element;
+  version: number;
+  background: string;
+  area: Area;
+  canEnter: boolean;
+  onEnter: () => void;
+  onShowPage: () => void;
+  onClose: () => void;
+}) {
+  const { node, el, version, background, area, canEnter, onEnter, onShowPage, onClose } = props;
+  const host = useRef<HTMLDivElement | null>(null);
+  const [result, setResult] = useState<SnapshotResult>("ok");
+  const [scale, setScale] = useState(1);
+  const bodyW = area.width - FOCUS_PAD * 2;
+  const bodyH = area.height - FOCUS_HEADER - FOCUS_PAD * 2;
+
+  useLayoutEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    setResult(drawSnapshot(node, el, bodyW, bodyH));
+    const rect = el.getBoundingClientRect();
+    setScale(Math.min(1, bodyW / Math.max(1, rect.width), bodyH / Math.max(1, rect.height)));
+  }, [el, version, bodyW, bodyH]);
+
+  const count = node.elements.length;
+  return (
+    <div className="absolute inset-0" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="pointer-events-none absolute inset-0 bg-black/55" />
+      <section
+        aria-label={`${node.label}, full size`}
+        className="absolute flex flex-col overflow-hidden rounded-xl border border-white/15 bg-neutral-900 shadow-2xl"
+        style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
+      >
+        <header
+          className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs"
+          style={{ height: FOCUS_HEADER }}
+        >
+          <span className="truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
+          {node.detail && <span className="truncate text-white/45">{node.detail}</span>}
+          {count > 1 && (
+            <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
+          )}
+          <span className="shrink-0 font-mono text-[11px] text-white/40">
+            {scale < 1 ? `${Math.round(scale * 100)}%` : "actual size"}
+          </span>
+          <span className="flex-1" />
+          {canEnter && (
+            <button
+              type="button"
+              onClick={onEnter}
+              aria-label={`Open ${node.label} to see its elements`}
+              className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
+            >
+              <SquareArrowOutUpRight size={12} /> See its elements
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onShowPage}
+            className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
+          >
+            <MonitorPlay size={12} /> On the page
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close full size view"
+            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+          >
+            <X size={15} />
+          </button>
+        </header>
+        <div className="flex flex-1 items-center justify-center overflow-hidden" style={{ background, padding: FOCUS_PAD }}>
+          <div ref={host} aria-hidden="true" {...{ inert: "" }} />
+          {result !== "ok" && (
+            <span className="text-sm text-slate-500">
+              {result === "hidden" ? "Not visible on the page right now" : "Too large to preview"}
+            </span>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export default function Canvas({ selected, onPick, query, onQueryChange, onShowPage, rightInset }: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
@@ -367,13 +462,32 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
     setPanning(false);
   };
 
+  // Picking a card selects it, then opens it full size (unless the click was the start of a double-click).
+  const [focusOpen, setFocusOpen] = useState(false);
+  const focusTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
+  useEffect(() => {
+    if (!selected) setFocusOpen(false);
+  }, [selected]);
+  const pick = useCallback(
+    (node: MapNode) => {
+      onPick(node);
+      window.clearTimeout(focusTimer.current);
+      focusTimer.current = window.setTimeout(() => setFocusOpen(true), FOCUS_DELAY);
+    },
+    [onPick],
+  );
   const enter = useCallback(
     (node: MapNode) => {
+      window.clearTimeout(focusTimer.current);
+      setFocusOpen(false);
       setEntered(node.key);
       onPick(node);
     },
     [onPick],
   );
+  const focusCard = focusOpen && selectedKey ? byKey.get(selectedKey) : undefined;
+  const focusEl = focusCard && (selected && focusCard.node.elements.includes(selected) ? selected : focusCard.node.elements[0]);
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
 
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
@@ -435,7 +549,7 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
                 background={background}
                 mono={tagged && !enteredNode}
                 canEnter={!enteredNode && card.node.kind === "component"}
-                onPick={onPick}
+                onPick={pick}
                 onEnter={enter}
                 onToggle={toggle}
               />
@@ -447,6 +561,20 @@ export default function Canvas({ selected, onPick, query, onQueryChange, onShowP
           </p>
         )}
       </div>
+
+      {focusCard && focusEl && (
+        <FocusView
+          node={focusCard.node}
+          el={focusEl}
+          version={version}
+          background={background}
+          area={area()}
+          canEnter={!enteredNode && focusCard.node.kind === "component"}
+          onEnter={() => enter(focusCard.node)}
+          onShowPage={onShowPage}
+          onClose={() => setFocusOpen(false)}
+        />
+      )}
 
       <div
         role="toolbar"
