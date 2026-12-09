@@ -30,9 +30,9 @@ test.describe("Dev Mode", () => {
     await page.keyboard.press("Shift+D");
     await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
 
-    await pick(page.getByRole("heading", { name: "Ship interfaces faster" }));
-    await expect(dock(page)).toContainText("Hero");
-    await expect(dock(page)).toContainText(/Hero\.tsx:\d+:\d+/);
+    await pick(page.getByRole("heading", { name: "Welcome back, Sam" }));
+    await expect(dock(page)).toContainText("Welcome");
+    await expect(dock(page)).toContainText(/Welcome\.tsx:\d+:\d+/);
     await expect(page.getByRole("toolbar", { name: "Actions for the selected element" })).toBeVisible();
 
     await page.keyboard.press("Shift+D");
@@ -61,15 +61,20 @@ test.describe("CSS Detective", () => {
     await open(page);
     const cases: [Locator, RegExp][] = [
       [page.locator("p", { hasText: "RevenueChartWithFilters" }), /won't truncate|instead of truncating/],
-      [page.getByRole("button", { name: "Conflicting padding", exact: true }), /Conflicting padding classes/],
-      [page.getByRole("link", { name: "Why isn't this link indigo?" }), /text-indigo-600 is overridden/],
-      [page.getByText("Status badge with no background"), /No CSS for bg-emerald-450/],
-      [page.getByText("Should be on the right").locator(".."), /justify-between does nothing/],
-      [page.getByRole("list").filter({ hasText: "Rename" }), /cut off by a parent/],
-      [page.getByText("Tooltip (z-50)"), /z-index 50 is local to a parent/],
+      [page.getByRole("button", { name: "Save changes", exact: true }), /Conflicting padding classes/],
+      [page.getByRole("link", { name: "Manage billing" }), /text-indigo-600 is overridden/],
+      [page.getByText("+12%"), /No CSS for bg-emerald-450/],
+      [page.getByText("Weekly summary email").locator(".."), /justify-between does nothing/],
+      [page.getByRole("list").filter({ hasText: "Redeploy" }).filter({ hasNotText: "Atlas" }), /cut off by a parent/],
+      [page.getByText("Deployed by Priya"), /z-index (50 is local to a parent|\(50\) only orders it)/],
     ];
     for (const [target, title] of cases) {
-      await diagnose(page, target);
+      if (title.source.includes("cut off")) {
+        // Scrolling the menu itself into view would scroll the overflow-hidden card and hide the bug.
+        await page.getByRole("heading", { name: "Recent deploys" }).scrollIntoViewIfNeeded();
+        await target.dispatchEvent("click");
+        await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+      } else await diagnose(page, target);
       await expect(findings(page)).toContainText(title);
     }
   });
@@ -113,7 +118,7 @@ test.describe("AI preview", () => {
       }),
     );
     await open(page);
-    const button = page.getByRole("button", { name: "Get started", exact: true });
+    const button = page.getByRole("button", { name: "New project", exact: true });
     await pick(button);
     const bar = page.getByRole("combobox", { name: "Command bar" });
     await bar.fill("make it pop");
@@ -134,13 +139,15 @@ test.describe("AI preview", () => {
     await expect(button).not.toHaveClass(/ring-2/);
   });
 
-  test("shows the server's error when no key is set", async ({ page }) => {
+  test("without a key, other requests explain how to add one and list the demo requests", async ({ page }) => {
     await open(page);
-    await pick(page.getByRole("button", { name: "Get started", exact: true }));
+    await pick(page.getByRole("button", { name: "New project", exact: true }));
     const bar = page.getByRole("combobox", { name: "Command bar" });
-    await bar.fill("make it pop");
+    await bar.fill("add a subtle noise texture");
     await bar.press("Enter");
-    await expect(page.getByRole("status").filter({ hasText: "GROQ_API_KEY" })).toBeVisible();
+    const status = page.getByRole("status").filter({ hasText: "GROQ_API_KEY" });
+    await expect(status).toBeVisible();
+    await expect(status).toContainText('"make it stand out"');
   });
 });
 
@@ -181,5 +188,29 @@ test.describe("Freeze, canvas and voice", () => {
     await bar.fill("make the line red");
     await bar.press("Enter");
     await expect(page.getByRole("status")).toContainText("can't change what a canvas draws");
+  });
+});
+
+test.describe("Demo dashboard", () => {
+  test("a demo answer previews without a key, and the checklist ticks itself off", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => localStorage.removeItem("acme:try-it"));
+    await page.reload();
+    await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+    const checklist = page.getByRole("region", { name: "Try Point-and-Edit" });
+    await expect(checklist).toContainText("0 of 6");
+
+    await pick(page.getByRole("button", { name: "Read the docs", exact: true }));
+    await expect(checklist).toContainText("1 of 6");
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("make it a pill");
+    await bar.press("Enter");
+    const preview = page.getByLabel("AI preview");
+    await expect(preview).toContainText("Fully rounded corners");
+    await expect(preview).toContainText("demo answer (no API key)");
+    await expect(preview).toContainText("−rounded-lg");
+    await page.keyboard.press("k");
+    await expect(checklist).toContainText("3 of 6");
+    await expect(page.getByRole("button", { name: "Read the docs", exact: true })).toHaveClass(/rounded-full/);
   });
 });

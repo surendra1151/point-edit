@@ -34,16 +34,14 @@ export default function LiveTraffic() {
   }, []);
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-2xl font-bold">Live traffic</h2>
-        <span className="inline-flex items-center gap-2 text-sm text-slate-500">
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="font-semibold">Live traffic</h2>
+        <span className="inline-flex items-center gap-2 text-xs text-slate-500">
           <span className="h-2 w-2 animate-ping rounded-full bg-indigo-500" /> Streaming
         </span>
       </div>
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <canvas ref={canvas} width={640} height={120} role="img" aria-label="Requests per second" className="h-30 w-full" />
-      </div>
+      <canvas ref={canvas} width={640} height={120} role="img" aria-label="Requests per second" className="h-30 w-full" />
     </section>
   );
 }

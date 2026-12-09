@@ -12,7 +12,7 @@ This is **Phase 0** of a larger tool. Later phases add AI-suggested edits with l
 | [`@point-edit/react`](packages/react) | The Dev Mode overlay: page map, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
 | [`@point-edit/core`](packages/core) | Framework-neutral pieces: the patch schema (validated on both sides) and the AI context format. |
 | [`@point-edit/server`](packages/server) | The AI handler: element + request in, validated patch out. Use it as a serverless function for production. |
-| [`apps/playground`](apps/playground) | Demo app used for development, with deliberate contrast and layout bugs. |
+| [`apps/playground`](apps/playground) | Acme Console, a demo dashboard with a self-ticking "Try Point-and-Edit" checklist, a live canvas chart, and deliberate CSS bugs where they'd really happen. |
 
 ## Usage
 
@@ -59,6 +59,8 @@ Pick a part from the **page map** (grouped by UI elements or by components) or c
 
 ### AI setup
 
+No key yet? The dev server answers a few requests with built-in demo patches, so the whole flow works after cloning: "make it stand out", "make it a pill", "make the text bigger" and "use a dark style". The preview is labelled "demo answer"; any other request explains how to add a key. Pass `ai: { demo: false }` to turn this off.
+
 Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_API_KEY`. The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs); set `POINT_EDIT_MODEL` / `POINT_EDIT_BASE_URL` for another OpenAI-compatible provider.
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
@@ -69,6 +71,14 @@ Kept changes collect in the **Changes** tab (or type `/changes`).
 
 - **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
 - **Send to editor** (`/send`) copies a prompt for Cursor, Claude Code, Codex or any agent, and opens the file at the line. Changes that can't be written exactly go here: inline style values, class names computed in code, library markup, and a change to one instance of a repeated component (its JSX line is shared, so the change belongs where that instance is used).
+
+### Page events
+
+The overlay fires a `point-edit` event on `window` as you go (`select`, `diagnose`, `preview`, `keep`, `apply`, `send`, `verified`), so a page can follow along; the playground's checklist uses them:
+
+```ts
+window.addEventListener("point-edit", (e) => console.log((e as CustomEvent).detail.type));
+```
 
 ### Questions, voice and canvases
 
@@ -124,6 +134,7 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [ ] Phase 1 remainder: setMotion
 - [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
 - [x] v0.1 day 11: spoken questions and answers, Freeze for frame loops and videos (`F`), canvas detection
+- [x] v0.1 day 12: Acme Console demo dashboard, self-ticking checklist, demo answers without a key, page events
 - [ ] Phase 3: Workshop mode, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 

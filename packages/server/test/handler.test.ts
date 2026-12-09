@@ -56,7 +56,7 @@ describe("suggestPatch", () => {
 
   it("explains a missing key without calling the provider", async () => {
     const fetch = mockFetch();
-    const result = await suggestPatch(context, {});
+    const result = await suggestPatch(context, { demo: false });
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining("GROQ_API_KEY") });
     expect(fetch).not.toHaveBeenCalled();
   });

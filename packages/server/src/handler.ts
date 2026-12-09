@@ -1,5 +1,6 @@
 import { PATCH_JSON_SCHEMA, parsePatch, type AiResponse, type ElementContext } from "@point-edit/core";
 import { SYSTEM_PROMPT, userMessage } from "./prompt.js";
+import { DEMO_PROMPTS, demoPatch } from "./demo.js";
 
 export type ProviderConfig = {
   /** Provider API key. Never sent to the browser. */
@@ -9,6 +10,8 @@ export type ProviderConfig = {
   /** Default: openai/gpt-oss-120b on Groq (supports strict structured outputs). */
   model?: string;
   timeoutMs?: number;
+  /** Without an API key, answer a few common requests with built-in patches. Default true. */
+  demo?: boolean;
 };
 
 export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
@@ -79,7 +82,11 @@ export async function suggestPatch(context: ElementContext, config: ProviderConf
   const invalid = validateContext(context);
   if (invalid) return { ok: false, error: invalid };
   if (!config.apiKey) {
-    return { ok: false, error: "No API key. Add GROQ_API_KEY to your .env.local and restart the dev server." };
+    // Demo answers let the flow be tried without a key; anything else explains how to add one.
+    const demo = config.demo === false ? null : demoPatch(context);
+    if (demo) return { ok: true, ...demo };
+    const tryThese = config.demo === false ? "" : ` Until then, try a demo request: ${DEMO_PROMPTS.map((p) => `"${p}"`).join(", ")}.`;
+    return { ok: false, error: `No API key. Add GROQ_API_KEY to your .env.local and restart the dev server.${tryThese}` };
   }
   const resolved = {
     apiKey: config.apiKey,

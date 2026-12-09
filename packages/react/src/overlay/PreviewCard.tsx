@@ -1,4 +1,5 @@
 import { DETECTIVE_MODEL } from "../patch/changes";
+import { DEMO_MODEL } from "@point-edit/core";
 import { Check, Eye, EyeOff, RotateCcw, Sparkles, X } from "lucide-react";
 import { POINT_EDIT } from "../config";
 import { describeOp, type ChangeRecord } from "../patch/changes";
@@ -36,6 +37,7 @@ export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, 
           </p>
           <p className="mt-0.5 truncate text-[11px] text-white/50">
             “{change.request}” · {change.target}
+            {change.model === DEMO_MODEL && " · demo answer (no API key)"}
           </p>
         </div>
         <span
@@ -81,7 +83,7 @@ export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, 
         >
           {showingBefore ? <Eye size={13} /> : <EyeOff size={13} />} Before / after <Key>B</Key>
         </button>
-        {change.model !== DETECTIVE_MODEL && (
+        {change.model !== DETECTIVE_MODEL && change.model !== DEMO_MODEL && (
           <button
             type="button"
             onClick={onRetry}
