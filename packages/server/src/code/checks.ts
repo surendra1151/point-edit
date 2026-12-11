@@ -25,6 +25,8 @@ export type CheckInput = {
   after: string;
   /** Package names the project can import. */
   packages: Set<string>;
+  /** Files that will exist once this change is written (absolute path → code), such as a new component it imports. */
+  extraFiles?: Map<string, string>;
 };
 
 const LABELS: Record<CheckId, string> = {
@@ -295,11 +297,11 @@ function exportsOf(ast: t.File): Set<string> {
 
 const packageName = (source: string) => (source.startsWith("@") ? source.split("/").slice(0, 2).join("/") : source.split("/")[0]);
 
-function resolvesLocally(fromFile: string, source: string): boolean {
+function resolvesLocally(fromFile: string, source: string, extra?: Map<string, string>): boolean {
   const base = path.resolve(path.dirname(fromFile), source);
   const candidates = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".json", ".svg", ".png"].map((e) => base + e)];
   candidates.push(...[".ts", ".tsx", ".js", ".jsx"].map((e) => path.join(base, `index${e}`)));
-  return candidates.some((c) => fs.existsSync(c) && fs.statSync(c).isFile());
+  return candidates.some((c) => extra?.has(path.normalize(c)) || (fs.existsSync(c) && fs.statSync(c).isFile()));
 }
 
 function changedLines(before: string, after: string): number {
@@ -398,12 +400,17 @@ function typeCheck(input: CheckInput): Check {
   const diagnose = (content: string, old?: TS.Program) => {
     const host = ts.createCompilerHost(options, true);
     const getSourceFile = host.getSourceFile.bind(host);
-    host.getSourceFile = (name, language, onError, shouldCreate) =>
-      path.normalize(name) === target
-        ? ts.createSourceFile(name, content, language, true)
+    const virtual = (name: string) => (path.normalize(name) === target ? content : input.extraFiles?.get(path.normalize(name)));
+    host.getSourceFile = (name, language, onError, shouldCreate) => {
+      const text = virtual(name);
+      return text !== undefined
+        ? ts.createSourceFile(name, text, language, true)
         : getSourceFile(name, language, onError, shouldCreate);
+    };
     const readFile = host.readFile.bind(host);
-    host.readFile = (name) => (path.normalize(name) === target ? content : readFile(name));
+    host.readFile = (name) => virtual(name) ?? readFile(name);
+    const fileExists = host.fileExists.bind(host);
+    host.fileExists = (name) => virtual(name) !== undefined || fileExists(name);
     const program = ts.createProgram({ rootNames: [target], options, host, oldProgram: old });
     const sf = program.getSourceFile(target);
     const diags = sf ? [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)] : [];
@@ -487,7 +494,8 @@ export async function runChecks(input: CheckInput): Promise<Check[]> {
   for (const { source, line } of importsOf(afterAst)) {
     if (known.has(source)) continue;
     if (source.startsWith(".")) {
-      if (!resolvesLocally(input.absolute, source)) safety.push(`imports "${source}", which doesn't exist (line ${line})`);
+      if (!resolvesLocally(input.absolute, source, input.extraFiles))
+        safety.push(`imports "${source}", which doesn't exist (line ${line})`);
     } else if (!input.packages.has(packageName(source))) {
       safety.push(`imports "${source}", which isn't installed in this project (line ${line})`);
     }

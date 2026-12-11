@@ -1,12 +1,36 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, EyeOff, Maximize, Minus, MonitorPlay, Plus, Search, SquareArrowOutUpRight } from "lucide-react";
-import { POINT_EDIT } from "../config";
+import {
+  ChevronRight,
+  EyeOff,
+  Link2,
+  Maximize,
+  Minus,
+  MonitorPlay,
+  Plus,
+  Search,
+  SquarePlus,
+  SquareArrowOutUpRight,
+} from "lucide-react";
+import { POINT_EDIT, runtimeConfig } from "../config";
 import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
 import FocusView from "./FocusView";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { isTyping } from "../inspect/events";
+import { nearestSource } from "../inspect/componentInfo";
+import type { CodeJob } from "./CodeChangeCard";
+import {
+  compose,
+  ComposerPanel,
+  DRAFT_GAP,
+  DRAFT_W,
+  DraftCard,
+  LinkMenu,
+  useDrafts,
+  type End,
+  type LinkChoice,
+} from "./compose/Compose";
 
 /**
  * Dev Mode's canvas: the page laid out as cards on a pan-and-zoom board, like
@@ -26,6 +50,12 @@ type Props = {
   onShowPage: () => void;
   /** Space the inspector dock takes on the right, so fitting avoids it. */
   rightInset: number;
+  /** Shows a plan (placing, wiring or creating a draft) in the overlay's review card. `ids` fill in with the drafts it writes. */
+  onReview: (job: CodeJob, ids: string[]) => void;
+  /** Drafts already written by an open review; not shown. */
+  hiddenDrafts: string[];
+  /** Bumps when drafts changed outside the canvas (a review closed). */
+  draftsVersion: number;
 };
 
 type View = { x: number; y: number; k: number };
@@ -150,9 +180,11 @@ type CardProps = {
   onPick: (node: MapNode) => void;
   onEnter: (node: MapNode) => void;
   onToggle: (key: string, open: boolean) => void;
+  /** Start dragging a link from this component to another card. */
+  onStartLink?: (e: React.PointerEvent, node: MapNode) => void;
 };
 
-function Card({ card, active, version, background, mono, canEnter, onPick, onEnter, onToggle }: CardProps) {
+function Card({ card, active, version, background, mono, canEnter, onPick, onEnter, onToggle, onStartLink }: CardProps) {
   const { node, folded } = card;
   const count = node.elements.length;
   const inside = node.children.length;
@@ -164,7 +196,7 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
       aria-expanded={inside ? !folded : undefined}
       aria-label={node.label}
       data-card={node.key}
-      className={`absolute flex flex-col overflow-hidden rounded-xl border bg-neutral-900 shadow-xl ${active ? "border-amber-400 ring-2 ring-amber-400/60" : "border-white/10 hover:border-white/40"} ${node.hidden ? "opacity-50" : ""}`}
+      className={`group absolute flex flex-col overflow-visible rounded-xl border bg-neutral-900 shadow-xl ${active ? "border-amber-400 ring-2 ring-amber-400/60" : "border-white/10 hover:border-white/40"} ${node.hidden ? "opacity-50" : ""}`}
       style={{ left: card.x, top: card.y, width: CARD_W, height: CARD_H }}
       onDoubleClick={() => canEnter && onEnter(node)}
     >
@@ -174,7 +206,7 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
         title={node.source ? `${node.source.file}:${node.source.line}` : undefined}
         aria-label={`Select ${node.label}`}
         tabIndex={-1}
-        className="block w-full text-left"
+        className="block w-full overflow-hidden rounded-t-[11px] text-left"
       >
         {node.elements[0] && <Thumbnail el={node.elements[0]} version={version} background={background} />}
       </button>
@@ -210,6 +242,17 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
           </button>
         )}
       </div>
+      {onStartLink && (
+        <button
+          type="button"
+          aria-label={`Drag to link ${node.label}`}
+          title="Drag onto another card to use this component there"
+          onPointerDown={(e) => onStartLink(e, node)}
+          className="absolute -right-2.5 top-[70px] flex h-5 w-5 items-center justify-center rounded-full border border-white/30 bg-neutral-900 text-white/60 opacity-0 transition-opacity hover:border-amber-300 hover:text-amber-300 group-hover:opacity-100"
+        >
+          <Link2 size={10} />
+        </button>
+      )}
     </div>
   );
 }
@@ -230,7 +273,18 @@ const ELEMENT_GROUPS: [string, string[]][] = [
   ["Tables", ["table"]],
 ];
 
-export default function Canvas({ selected, onPick, onSelectElement, query, onQueryChange, onShowPage, rightInset }: Props) {
+export default function Canvas({
+  selected,
+  onPick,
+  onSelectElement,
+  query,
+  onQueryChange,
+  onShowPage,
+  rightInset,
+  onReview,
+  hiddenDrafts,
+  draftsVersion,
+}: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
   const [background] = useState(pageBackground);
@@ -308,6 +362,138 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
   const viewId = mode === "elements" ? "@elements" : (entered ?? "@top");
   const byKey = useMemo(() => new Map(board?.cards.map((c) => [c.node.key, c]) ?? []), [board]);
 
+  // ── Compose: drafts on the canvas and links between cards ──────────────────
+  const composeOn = Boolean(runtimeConfig().composeEndpoint);
+  const { drafts, upsert, remove } = useDrafts(draftsVersion);
+  const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
+  const [composer, setComposer] = useState<{ into: End | null; near?: string } | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ source: End; target: End; at: { x: number; y: number } } | null>(null);
+  const [linkDrag, setLinkDrag] = useState<{ source: End; from: { x: number; y: number }; to: { x: number; y: number } } | null>(
+    null,
+  );
+  const [note, setNote] = useState<string | null>(null);
+  const laneX = (board?.width ?? 0) + 120;
+  const DRAFT_SLOT = 520;
+  const draftPos = (i: number) => ({ x: laneX, y: i * (DRAFT_SLOT + DRAFT_GAP) });
+
+  /** The selected element as a link target, when it has a source tag. */
+  const selectedEnd = useMemo<End | null>(() => {
+    if (!selected) return null;
+    const { source } = nearestSource(selected);
+    if (!source) return null;
+    const node = selectedKey ? byKey.get(selectedKey)?.node : undefined;
+    return {
+      file: source.file,
+      line: source.line,
+      column: source.column,
+      component: source.component,
+      label: node?.label ?? source.component ?? selected.tagName.toLowerCase(),
+      element: node ? node.kind !== "component" : true,
+    };
+  }, [selected, selectedKey, byKey]);
+
+  const endForCard = useCallback(
+    (key: string): End | null => {
+      if (key.startsWith("draft:")) {
+        const d = drafts.find((x) => x.id === key.slice(6));
+        return d ? { draftId: d.id, label: d.name, draft: true } : null;
+      }
+      const node = byKey.get(key)?.node;
+      if (!node?.source) return null;
+      const { file, line, column, component } = node.source;
+      const element = node.kind !== "component";
+      const label = element && node.detail ? `${node.label} “${node.detail.slice(0, 24)}”` : node.label;
+      return { file, line, column, component, label, element };
+    },
+    [byKey, drafts],
+  );
+
+  const toBoard = (clientX: number, clientY: number) => {
+    const v = viewRef.current;
+    return { x: (clientX - v.x) / v.k, y: (clientY - v.y) / v.k };
+  };
+  const startLink = (e: React.PointerEvent, source: End) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const at = toBoard(e.clientX, e.clientY);
+    setLinkDrag({ source, from: at, to: at });
+  };
+  useEffect(() => {
+    if (!linkDrag) return;
+    const move = (e: PointerEvent) => setLinkDrag((d) => (d ? { ...d, to: toBoard(e.clientX, e.clientY) } : d));
+    const up = (e: PointerEvent) => {
+      const source = linkDrag.source;
+      setLinkDrag(null);
+      const shadow = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
+      const hits = (shadow && "elementsFromPoint" in shadow ? shadow : document).elementsFromPoint(e.clientX, e.clientY);
+      const card = hits.map((h) => h.closest("[data-card]")).find(Boolean);
+      const key = card?.getAttribute("data-card");
+      if (!key) return;
+      const target = endForCard(key);
+      if (!target) return setNote("That card has no source tag to link to.");
+      if ("draftId" in source && "draftId" in target && source.draftId === target.draftId) return;
+      setLinkMenu({ source, target, at: { x: e.clientX + 8, y: e.clientY + 8 } });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    // The drag's source is fixed once it starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(linkDrag), endForCard]);
+
+  const strip = ({ label: _l, draft: _d, element: _e, ...end }: End) => end;
+  /** Runs a compose request that returns a reviewable plan through the review card. */
+  const review = (file: string, run: () => ReturnType<typeof compose>) => {
+    const ids: string[] = [];
+    onReview(
+      {
+        file,
+        run: async () => {
+          const r = await run();
+          if (r.ok && r.action === "plan") {
+            ids.push(...r.drafts);
+            return r;
+          }
+          return r.ok ? { ok: false as const, error: "Unexpected answer from the dev server." } : r;
+        },
+      },
+      ids,
+    );
+  };
+  const link = async (source: End, target: End, choice: LinkChoice) => {
+    setLinkMenu(null);
+    if ("draftId" in target) {
+      setNote(`Placing ${source.label} inside ${target.label}…`);
+      const r = await compose({
+        action: "place",
+        source: strip(source),
+        target: strip(target),
+        position: choice.mode === "place" ? choice.position : "inside-end",
+      });
+      if (r.ok && r.action === "draft-updated") {
+        upsert(r.draft);
+        setNote(`${target.label} now renders ${source.label}. It's written with ${target.label}.`);
+      } else setNote(r.ok ? null : r.error);
+      return;
+    }
+    review(target.file, () =>
+      compose(
+        choice.mode === "place"
+          ? { action: "place", source: strip(source), target: strip(target), position: choice.position }
+          : {
+              action: "wire",
+              source: strip(source),
+              target: strip(target),
+              behaviour: choice.behaviour,
+              request: choice.request,
+            },
+      ),
+    );
+  };
+
   const area = useCallback(
     () => ({ left: SIDE, top: TOP, width: window.innerWidth - SIDE * 2 - rightInset, height: window.innerHeight - TOP - BOTTOM }),
     [rightInset],
@@ -316,9 +502,11 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
   const fit = useCallback(() => {
     if (!board) return;
     const a = area();
-    const k = clamp(Math.min(1, a.width / board.width, a.height / board.height));
-    setView({ k, x: a.left + (a.width - board.width * k) / 2, y: a.top + Math.max(0, (a.height - board.height * k) / 2) });
-  }, [board, area]);
+    const w = shownDrafts.length ? laneX + DRAFT_W : board.width;
+    const h = Math.max(board.height, shownDrafts.length * (DRAFT_SLOT + DRAFT_GAP));
+    const k = clamp(Math.min(1, a.width / w, a.height / h));
+    setView({ k, x: a.left + (a.width - w * k) / 2, y: a.top + Math.max(0, (a.height - h * k) / 2) });
+  }, [board, area, shownDrafts.length, laneX]);
 
   // Fit when the canvas opens and whenever you enter or leave a component. Until you pan or
   // zoom yourself, keep fitting as the page finishes rendering and the board grows.
@@ -328,12 +516,12 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
     if (!board) return;
     const sameView = fittedFor.current?.split(":")[0] === viewId;
     if (sameView && touched.current) return;
-    const key = `${viewId}:${board.width}x${board.height}`;
+    const key = `${viewId}:${board.width}x${board.height}:${shownDrafts.length}`;
     if (fittedFor.current === key) return;
     touched.current = false;
     fittedFor.current = key;
     fit();
-  }, [board, viewId, fit]);
+  }, [board, viewId, fit, shownDrafts.length]);
 
   // Bring the selected card into view when the selection changes (from the page, /go or the dock).
   useEffect(() => {
@@ -451,6 +639,21 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
     },
     [onPick],
   );
+  // Bring a new draft into view, beside the dock if it's open.
+  const [reveal, setReveal] = useState<string | null>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    const i = shownDrafts.findIndex((d) => d.id === reveal);
+    if (i === -1) return;
+    setReveal(null);
+    touched.current = true;
+    const at = draftPos(i);
+    const a = area();
+    const k = clamp(Math.min(1, a.height / (DRAFT_SLOT + 40), viewRef.current.k * 1.5));
+    setView({ k, x: a.left + a.width - (at.x + DRAFT_W + 40) * k, y: a.top + 16 - at.y * k });
+    // Once, when the draft shows up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal, shownDrafts]);
   const focusCard = focus ? byKey.get(focus.key) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
@@ -534,10 +737,72 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
                 onPick={pick}
                 onEnter={enter}
                 onToggle={toggle}
+                onStartLink={
+                  composeOn && card.node.kind === "component" && card.node.source
+                    ? (e, node) => {
+                        const end = endForCard(node.key);
+                        if (end) startLink(e, end);
+                      }
+                    : undefined
+                }
               />
             ))}
           </div>
-        ) : (
+        ) : null}
+        {board && (shownDrafts.length > 0 || linkDrag) && (
+          <div
+            role="group"
+            aria-label="Drafts"
+            className="absolute left-0 top-0 origin-top-left"
+            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}
+          >
+            {shownDrafts.length > 0 && (
+              <h3
+                className="absolute whitespace-nowrap text-[22px] font-semibold text-amber-200/90"
+                style={{ left: laneX, top: -44 }}
+              >
+                Drafts
+              </h3>
+            )}
+            {shownDrafts.map((draft, i) => {
+              const at = draftPos(i);
+              return (
+                <DraftCard
+                  key={draft.id}
+                  draft={draft}
+                  x={at.x}
+                  y={at.y}
+                  background={background}
+                  linkTarget={selectedEnd}
+                  onRevised={(d) => upsert(d)}
+                  onDiscard={() => remove([draft.id])}
+                  onCreate={() => review(draft.file, () => compose({ action: "create", draftId: draft.id }))}
+                  onLinkTo={(target) =>
+                    setLinkMenu({
+                      source: { draftId: draft.id, label: draft.name, draft: true },
+                      target,
+                      at: { x: window.innerWidth / 2 - 140, y: 140 },
+                    })
+                  }
+                  onStartDrag={(e) => startLink(e, { draftId: draft.id, label: draft.name, draft: true })}
+                />
+              );
+            })}
+            {linkDrag && (
+              <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1} aria-hidden="true">
+                <path
+                  d={`M${linkDrag.from.x},${linkDrag.from.y} L${linkDrag.to.x},${linkDrag.to.y}`}
+                  stroke="rgb(252,211,77)"
+                  strokeWidth={2 / view.k}
+                  strokeDasharray={`${6 / view.k} ${4 / view.k}`}
+                  fill="none"
+                />
+                <circle cx={linkDrag.to.x} cy={linkDrag.to.y} r={5 / view.k} fill="rgb(252,211,77)" />
+              </svg>
+            )}
+          </div>
+        )}
+        {!board && (
           <p className="absolute inset-x-0 top-1/3 text-center text-sm text-white/50">
             {query ? "Nothing on the page matches." : "Nothing to show yet."}
           </p>
@@ -563,7 +828,8 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
       <div
         role="toolbar"
         aria-label="Canvas tools"
-        className="absolute left-4 top-4 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur"
+        style={{ maxWidth: `calc(100vw - 2rem - ${rightInset}px)` }}
+        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur"
       >
         <nav aria-label="Where you are" className="flex items-center gap-1 pl-1 font-semibold">
           {topLabel && !groups ? (
@@ -640,6 +906,53 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
             <Maximize size={13} />
           </button>
         </div>
+        {composeOn && (
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                setComposer({ into: null, near: selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined })
+              }
+              title="Describe a new component; the AI drafts it on the canvas"
+              className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
+            >
+              <SquarePlus size={13} /> New component
+            </button>
+            {selectedEnd && (
+              <button
+                type="button"
+                onClick={() => setComposer({ into: selectedEnd, near: "file" in selectedEnd ? selectedEnd.file : undefined })}
+                title={`Describe something to add inside ${selectedEnd.label}`}
+                className="inline-flex max-w-[180px] items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
+              >
+                <Plus size={13} /> <span className="truncate">Add to {selectedEnd.label}</span>
+              </button>
+            )}
+            {selectedEnd && shownDrafts.length > 0 && (
+              <select
+                aria-label={`Link a draft to ${selectedEnd.label}`}
+                value=""
+                onChange={(e) => {
+                  const d = shownDrafts.find((x) => x.id === e.target.value);
+                  if (d)
+                    setLinkMenu({
+                      source: { draftId: d.id, label: d.name, draft: true },
+                      target: selectedEnd,
+                      at: { x: 16, y: 104 },
+                    });
+                }}
+                className="max-w-[160px] rounded-md border border-white/15 bg-neutral-900 px-1.5 py-1 text-xs text-white"
+              >
+                <option value="">Link a draft here…</option>
+                {shownDrafts.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
         <button
           type="button"
           onClick={onShowPage}
@@ -649,6 +962,48 @@ export default function Canvas({ selected, onPick, onSelectElement, query, onQue
           <MonitorPlay size={13} /> Live page
         </button>
       </div>
+
+      {composer && (
+        <ComposerPanel
+          key={composer.into ? `into:${composer.into.label}` : "new"}
+          into={composer.into}
+          near={composer.near}
+          onDrafted={(draft, intent) => {
+            upsert(draft, intent);
+            setFocus(null);
+            setReveal(draft.id);
+            setNote(
+              `Drafted ${draft.name}. ${intent ? `Check it, then Add to ${intent.label}.` : "Drag its handle onto a card to link it."}`,
+            );
+          }}
+          onClose={() => setComposer(null)}
+        />
+      )}
+      {linkMenu && (
+        <LinkMenu
+          source={linkMenu.source}
+          target={linkMenu.target}
+          at={linkMenu.at}
+          onChoose={(choice) => void link(linkMenu.source, linkMenu.target, choice)}
+          onClose={() => setLinkMenu(null)}
+        />
+      )}
+      {note && (
+        <p
+          role="status"
+          className="absolute bottom-[136px] left-4 max-w-[420px] rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl"
+        >
+          {note}
+          <button
+            type="button"
+            onClick={() => setNote(null)}
+            aria-label="Dismiss"
+            className="ml-2 text-white/40 hover:text-white"
+          >
+            ×
+          </button>
+        </p>
+      )}
     </div>
   );
 }

@@ -25,6 +25,7 @@ export type RuntimeConfig = {
   sourceEndpoint?: string;
   /** Dev only: code changes styling can't make, reviewed as a diff. */
   codeEndpoint?: string;
+  composeEndpoint?: string;
 };
 
 declare global {
@@ -52,5 +53,6 @@ export function runtimeConfig(): RuntimeConfig {
     agentEndpoint: overrides.agentEndpoint ?? injected.agentEndpoint,
     sourceEndpoint: overrides.sourceEndpoint ?? injected.sourceEndpoint,
     codeEndpoint: overrides.codeEndpoint ?? injected.codeEndpoint,
+    composeEndpoint: overrides.composeEndpoint ?? injected.composeEndpoint,
   };
 }

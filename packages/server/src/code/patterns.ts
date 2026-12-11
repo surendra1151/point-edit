@@ -21,7 +21,8 @@ export const PATTERNS: Pattern[] = [
     keywords: /\b(modal|dialog|popup|pop-up|lightbox|confirm(ation)? box)\b/i,
     guide: `- Prefer the native <dialog> with ref.current.showModal() / close(), aria-labelledby pointing at its heading.
 - Open from a <button type="button">; close on Escape (native), a close button with aria-label, and a backdrop click if the request implies it.
-- Keep focus inside while open (native dialog does this) and return focus to the opener on close.`,
+- Keep focus inside while open (native dialog does this) and return focus to the opener on close.
+- CSS resets (Tailwind's preflight) remove the browser's centering: give the <dialog> m-auto (or margin: auto) and a max width, and style ::backdrop (backdrop:bg-black/50).`,
   },
   {
     name: "Tabs",

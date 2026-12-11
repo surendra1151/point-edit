@@ -43,7 +43,7 @@ import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
 import CommandBar, { type BarCommand } from "./CommandBar";
 import PreviewCard from "./PreviewCard";
-import type { CodeOffer } from "./CodeChangeCard";
+import type { CodeJob, CodeOffer } from "./CodeChangeCard";
 
 type Props = { onExit: () => void };
 
@@ -154,6 +154,9 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [diagHover, setDiagHover] = useState<Element | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [codeOffer, setCodeOffer] = useState<CodeOffer | null>(null);
+  // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
+  const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
+  const [draftsVersion, setDraftsVersion] = useState(0);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   // Speak answers and preview summaries aloud. Off by default: no surprise audio.
   const [voiceOut, setVoiceOut] = useState(() => localStorage.getItem(VOICE_KEY) === "on");
@@ -950,6 +953,9 @@ export default function PointEditOverlay({ onExit }: Props) {
             onQueryChange={setMapQuery}
             onShowPage={() => setOnCanvas(false)}
             rightInset={selection || changesOpen ? DOCK_WIDTH + 16 : 0}
+            onReview={(job, ids) => setComposeJob({ job, ids, written: false, key: Date.now() })}
+            hiddenDrafts={composeJob?.written ? composeJob.ids : []}
+            draftsVersion={draftsVersion}
           />
         </Suspense>
       ) : (
@@ -1042,6 +1048,36 @@ export default function PointEditOverlay({ onExit }: Props) {
               notify(`Written to ${fileName(codeOffer.file)}: ${summary}`);
               emit("apply");
             }}
+          />
+        </Suspense>
+      )}
+
+      {composeJob && (
+        <Suspense fallback={null}>
+          <CodeChangeCard
+            key={composeJob.key}
+            job={composeJob.job}
+            onClose={() => {
+              // Written drafts are real components now: drop them from the canvas.
+              const endpoint = runtimeConfig().composeEndpoint;
+              if (composeJob.written && endpoint) {
+                for (const draftId of composeJob.ids) {
+                  void fetch(endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "discard", draftId }),
+                  }).catch(() => {});
+                }
+              }
+              setComposeJob(null);
+              setDraftsVersion((v) => v + 1);
+            }}
+            onWritten={(summary) => {
+              notify(`Written: ${summary}`);
+              emit("apply");
+              setComposeJob((j) => (j ? { ...j, written: true } : j));
+            }}
+            onUndone={() => setComposeJob((j) => (j ? { ...j, written: false } : j))}
           />
         </Suspense>
       )}

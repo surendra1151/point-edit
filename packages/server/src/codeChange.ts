@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeReview, CodeWriteResponse } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "./apply.js";
 import { failed, parseCode, runChecks } from "./code/checks.js";
@@ -83,6 +84,8 @@ export async function suggestCodeChange(
   request: CodeChangeRequest,
   config: ProviderConfig,
   apply: ReturnType<typeof createApplyService>,
+  /** New files written together with this change (a drafted component it renders), shown to the AI and the checks. */
+  extra: { file: string; code: string }[] = [],
 ): Promise<CodeChangeResponse> {
   if (typeof request?.request !== "string" || !request.request.trim()) return { ok: false, error: "The request is empty." };
   if (typeof request.file !== "string") return { ok: false, error: "No source file for this element." };
@@ -102,6 +105,7 @@ export async function suggestCodeChange(
       role: "user",
       content: [
         context.text,
+        ...extra.map((x) => `New file ${x.file}, created with this change (don't edit it; import it as written):\n${x.code}`),
         `File: ${request.file}`,
         `Selected element: line ${request.line}, column ${request.column}${request.component ? ` in ${request.component}` : ""}: ${lineText}`,
         request.note ? `Why styling alone can't do it: ${request.note}` : "",
@@ -150,6 +154,7 @@ export async function suggestCodeChange(
       before,
       after,
       packages: context.packages,
+      extraFiles: new Map(extra.map((x) => [path.resolve(root, x.file), x.code])),
     });
     lastChecks = checks;
     if (failed(checks).length) {
@@ -178,7 +183,9 @@ export async function suggestCodeChange(
       };
     }
 
-    const plan = apply.planRewrite(request.file, after);
+    const plan = extra.length
+      ? apply.planFiles([...extra.map((x) => ({ file: x.file, after: x.code, create: true })), { file: request.file, after }])
+      : apply.planRewrite(request.file, after);
     if ("error" in plan) return { ok: false, error: plan.error, checks, attempts: attempt };
     return {
       ok: true,

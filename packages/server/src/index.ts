@@ -14,3 +14,5 @@ export { gatherCodeContext } from "./code/context.js";
 export { applyEdits } from "./code/edits.js";
 export { PATTERNS, patternFor } from "./code/patterns.js";
 export { reviewChange, REVIEW_SYSTEM_PROMPT } from "./code/review.js";
+export { createComposeService, classCandidates, draftDir, DRAFT_SYSTEM_PROMPT } from "./compose/service.js";
+export { placeJsx, exportKind, importPath } from "./compose/place.js";

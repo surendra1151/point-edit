@@ -355,6 +355,103 @@ test.describe("Canvas", () => {
       .click();
     await expect(dock(page).getByRole("radio", { name: "All 6" })).toHaveAttribute("aria-checked", "true");
   });
+
+  test("a described component is drafted live on the canvas, then dragged onto a card to place it, with review", async ({
+    page,
+  }) => {
+    const checks = ["Parses", "Types", "React rules", "Safety", "Accessibility"].map((label, i) => ({
+      id: ["parse", "types", "react", "safety", "a11y"][i],
+      label,
+      status: "pass",
+      problems: [],
+    }));
+    const draft = {
+      id: "d1",
+      name: "PricingCard",
+      file: "src/components/PricingCard.tsx",
+      description: "a pricing card",
+      summary: "Pro plan pricing card",
+      code: "export default function PricingCard() {}",
+      // Any real module renders; the playground's Settings stands in for the AI's draft.
+      previewUrl: "/src/components/Settings.tsx",
+      css: null,
+      checks,
+      review: { verdict: "approve", issues: [] },
+      model: "test-model",
+      attempts: 1,
+      context: [],
+      children: [],
+    };
+    const asked: Record<string, unknown>[] = [];
+    await page.route("**/__point-edit/compose", (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      asked.push(body);
+      if (body.action === "list") return route.fulfill({ json: { ok: true, action: "list", drafts: [] } });
+      if (body.action === "draft") return route.fulfill({ json: { ok: true, action: "draft", draft } });
+      return route.fulfill({
+        json: {
+          ok: true,
+          action: "plan",
+          summary: "Render PricingCard after Welcome",
+          checks,
+          review: { verdict: "unavailable", issues: [] },
+          context: ["placed by Point-and-Edit (no AI)"],
+          model: "none",
+          attempts: 1,
+          drafts: ["d1"],
+          file: "src/components/Welcome.tsx",
+          planId: "p1",
+          outcomes: [],
+          files: [
+            {
+              file: "src/components/PricingCard.tsx",
+              additions: 1,
+              deletions: 0,
+              diff: "--- a\n+++ b\n@@ -0,0 +1,1 @@\n+export default function PricingCard() {}",
+            },
+            {
+              file: "src/components/Welcome.tsx",
+              additions: 1,
+              deletions: 0,
+              diff: '--- a\n+++ b\n@@ -1,1 +1,2 @@\n+import PricingCard from "./PricingCard";',
+            },
+          ],
+        },
+      });
+    });
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "New component" }).click();
+    const composer = page.getByRole("region", { name: "New component" });
+    await composer.getByRole("textbox", { name: "Describe it" }).fill("a pricing card");
+    await composer.getByRole("button", { name: "Draft it" }).click();
+
+    const card = page.getByRole("article", { name: "Draft PricingCard" });
+    await expect(card).toContainText("Pro plan pricing card");
+    await expect(card.getByRole("list", { name: "Checks" })).toContainText("Types ✓");
+    // The draft renders for real, inside the card.
+    await expect(card.getByRole("heading", { name: "Workspace settings" })).toBeVisible();
+
+    const welcome = page.getByRole("tree", { name: "Components" }).getByRole("treeitem", { name: "Welcome", exact: true });
+    await card.getByRole("button", { name: "Drag to link PricingCard" }).dragTo(welcome);
+    const menu = page.getByRole("dialog", { name: "Link PricingCard to Welcome" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("button", { name: "After it" }).click();
+    await expect.poll(() => asked.at(-1)?.action).toBe("place");
+    expect(asked.at(-1)).toMatchObject({
+      action: "place",
+      source: { draftId: "d1" },
+      target: { file: "src/components/Welcome.tsx", component: "Welcome" },
+      position: "after",
+    });
+
+    const review = page.getByRole("region", { name: "Code change" });
+    await expect(review).toContainText("Render PricingCard after Welcome");
+    await expect(review).toContainText('+import PricingCard from "./PricingCard";');
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    await review.getByRole("button", { name: "Discard" }).click();
+    await expect(review).toHaveCount(0);
+    await expect(card).toBeVisible();
+  });
 });
 
 test.describe("Demo dashboard", () => {

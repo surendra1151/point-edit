@@ -8,6 +8,8 @@ import {
   DEV_APPLY_ENDPOINT,
   DEV_SOURCE_ENDPOINT,
   DEV_CODE_ENDPOINT,
+  DEV_COMPOSE_ENDPOINT,
+  type ComposeRequest,
   DEV_CSS_ENDPOINT,
   DEV_MCP_ENDPOINT,
   type AgentRequest,
@@ -24,6 +26,7 @@ import {
   createMcpHandler,
   readSourceView,
   suggestCodeChange,
+  createComposeService,
   suggestPatch,
   writeCodeChange,
 } from "@point-edit/server";
@@ -85,6 +88,7 @@ export type PointEditRuntimeConfig = {
   sourceEndpoint?: string;
   /** Dev only: code changes styling can't make (the AI rewrites the file; you review the diff). */
   codeEndpoint?: string;
+  composeEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -342,6 +346,20 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
       const apply = createApplyService(root);
 
+      // New components drafted by the AI, previewed live, then placed or wired through reviewed plans.
+      const compose = provider ? createComposeService(root, provider, apply) : null;
+      server.middlewares.use(DEV_COMPOSE_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        if (!compose) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
+        try {
+          const result = await compose.handle(JSON.parse(await readBody(req)) as ComposeRequest);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
       // Code changes styling can't make: the AI rewrites the file into a plan; writing goes through `apply`.
       server.middlewares.use(DEV_CODE_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
@@ -473,6 +491,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
         sourceEndpoint: config.command === "serve" ? DEV_SOURCE_ENDPOINT : undefined,
         codeEndpoint: config.command === "serve" && ai !== false ? DEV_CODE_ENDPOINT : undefined,
+        composeEndpoint: config.command === "serve" && ai !== false ? DEV_COMPOSE_ENDPOINT : undefined,
       };
       return [
         {

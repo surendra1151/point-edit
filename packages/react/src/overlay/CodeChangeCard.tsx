@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Code2, Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
@@ -17,13 +17,27 @@ export type CodeOffer = CodeChangeRequest & { target: string };
 type Stage =
   | { stage: "offer" }
   | { stage: "working" }
-  | { stage: "review"; plan: Extract<CodeChangeResponse, { ok: true }> }
-  | { stage: "writing"; plan: Extract<CodeChangeResponse, { ok: true }> }
+  | { stage: "review"; plan: Plan }
+  | { stage: "writing"; plan: Plan }
   | { stage: "written"; applyId: string; summary: string }
   | { stage: "undone" }
   | { stage: "error"; error: string; retry: boolean; checks?: CodeCheck[] };
 
-type Props = { offer: CodeOffer; onClose: () => void; onWritten: (summary: string) => void };
+type Plan = Extract<CodeChangeResponse, { ok: true }>;
+
+/** A plan made elsewhere (placing or wiring a component): skips the warning and goes straight to review. */
+export type CodeJob = {
+  file: string;
+  run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
+};
+
+type Props = {
+  offer?: CodeOffer;
+  job?: CodeJob;
+  onClose: () => void;
+  onWritten: (summary: string) => void;
+  onUndone?: () => void;
+};
 
 async function post<T extends { ok: boolean }>(body: CodeEndpointRequest): Promise<T | { ok: false; error: string }> {
   const endpoint = runtimeConfig().codeEndpoint;
@@ -61,7 +75,7 @@ export async function pageBrokeAfterWrite(file: string, waitMs = 2500): Promise<
 const MARK = { pass: "✓", fail: "✕", skipped: "–" } as const;
 
 /** Parses ✓ Types ✓ Lint – …, with what each check found or why it was skipped on hover. */
-function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "approve" | "revise" | "unavailable" }) {
+export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "approve" | "revise" | "unavailable" }) {
   return (
     <ul aria-label="Checks" className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
       {checks.map((c) => (
@@ -92,26 +106,46 @@ function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "appr
 
 const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold";
 
-export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
-  const [state, setState] = useState<Stage>({ stage: "offer" });
+export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndone }: Props) {
+  const [state, setState] = useState<Stage>({ stage: job ? "working" : "offer" });
+  const targetFile = job?.file ?? offer?.file ?? "";
 
   const start = async () => {
     setState({ stage: "working" });
-    const result = await requestCodeChange(offer);
+    const result = job
+      ? await job.run()
+      : offer
+        ? await requestCodeChange(offer)
+        : { ok: false as const, error: "Nothing to change." };
     setState(
       result.ok
         ? { stage: "review", plan: result }
-        : { stage: "error", error: result.error, retry: true, checks: "checks" in result ? result.checks : undefined },
+        : {
+            stage: "error",
+            error: result.error,
+            retry: true,
+            checks: "checks" in result ? (result.checks as CodeCheck[] | undefined) : undefined,
+          },
     );
   };
-  const write = async (plan: Extract<CodeChangeResponse, { ok: true }>) => {
+  const started = useRef(false);
+  useEffect(() => {
+    if (job && !started.current) {
+      started.current = true;
+      void start();
+    }
+    // Once, for a job.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const write = async (plan: Plan) => {
     setState({ stage: "writing", plan });
     const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId });
     if (!result.ok || result.action !== "write") {
       setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
       return;
     }
-    const broke = await pageBrokeAfterWrite(offer.file);
+    const broke = await pageBrokeAfterWrite(targetFile);
     if (broke) {
       const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId });
       setState({
@@ -129,9 +163,10 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
   const undo = async (applyId: string) => {
     const result = await post<CodeWriteResponse>({ action: "undo", applyId });
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
+    if (result.ok) onUndone?.();
   };
 
-  const file = offer.file.split("/").pop();
+  const file = targetFile.split("/").pop();
   return (
     <section
       {...{ [POINT_EDIT.overlayAttr]: "" }}
@@ -146,7 +181,7 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
           <Code2 size={15} className="mt-0.5 shrink-0 text-amber-300" />
         )}
         <div className="min-w-0 flex-1 text-sm">
-          {state.stage === "offer" && (
+          {state.stage === "offer" && offer && (
             <>
               <p className="font-semibold">This needs a code change, not just styling</p>
               <p className="mt-1 text-xs text-white/70">{offer.note || "It adds elements, state or behaviour."}</p>
@@ -181,7 +216,7 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
               {state.plan.context.length > 0 && (
                 <p className="mt-1 text-[11px] text-white/40">Following: {state.plan.context.join(" · ")}</p>
               )}
-              <div className="mt-2">
+              <div className="mt-2 max-h-[38vh] overflow-auto">
                 {state.plan.files.map((f) => (
                   <DiffView key={f.file} diff={f.diff} />
                 ))}
