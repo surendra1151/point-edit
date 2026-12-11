@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid } from "lucide-react";
-import { POINT_EDIT } from "../config";
+import { POINT_EDIT, runtimeConfig } from "../config";
 import {
   childTarget,
   componentChain,
@@ -43,11 +43,14 @@ import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
 import CommandBar, { type BarCommand } from "./CommandBar";
 import PreviewCard from "./PreviewCard";
+import type { CodeOffer } from "./CodeChangeCard";
 
 type Props = { onExit: () => void };
 
 // The canvas (cards on a pan-and-zoom board) loads with Dev Mode's first frame.
 const Canvas = lazy(() => import("./Canvas"));
+// The warning and diff review for changes styling can't make; loads the first time one is needed.
+const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
 const VIEW_KEY = "pe:view";
 
 type Selection = {
@@ -72,6 +75,21 @@ const emit = (type: PointEditEventType) => window.dispatchEvent(new CustomEvent(
 /** A question about the selection rather than a change request. */
 const QUESTION =
   /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
+
+/** A code change for the selected element, when the dev server can make one and the element has a source. */
+function codeOfferFor(el: Element, request: string, note = ""): CodeOffer | null {
+  const { source } = nearestSource(el);
+  if (!source || !runtimeConfig().codeEndpoint) return null;
+  return {
+    request,
+    note,
+    file: source.file,
+    line: source.line,
+    column: source.column,
+    component: source.component,
+    target: source.component,
+  };
+}
 
 function usedInOf(el: Element): ChangeRecord["usedIn"] {
   const chain = componentChain(el);
@@ -135,6 +153,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [thinking, setThinking] = useState<Element[] | null>(null);
   const [diagHover, setDiagHover] = useState<Element | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [codeOffer, setCodeOffer] = useState<CodeOffer | null>(null);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   // Speak answers and preview summaries aloud. Off by default: no surprise audio.
   const [voiceOut, setVoiceOut] = useState(() => localStorage.getItem(VOICE_KEY) === "on");
@@ -387,7 +406,12 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       if (result.patch.ops.length === 0) {
-        notify(result.patch.note || "The AI suggested no change for that.", true);
+        // Styling can't do it (new elements, state or behaviour): warn, and offer to change the code.
+        const offer = result.patch.note ? codeOfferFor(sel.el, request, result.patch.note) : null;
+        if (offer) {
+          setCodeOffer(offer);
+          if (voiceRef.current) say("That needs a code change. Want me to make it?");
+        } else notify(result.patch.note || "The AI suggested no change for that.", true);
         return;
       }
       await startPreview(request, result.patch, sel, result.model);
@@ -816,6 +840,22 @@ export default function PointEditOverlay({ onExit }: Props) {
           setMapQuery(text);
         },
       },
+      {
+        name: "code",
+        hint: "Change the code: new elements, state or behaviour (you review the diff)",
+        arg: "text",
+        needsSelection: true,
+        run: (text) => {
+          const offer = selected && text.trim() ? codeOfferFor(selected, text.trim()) : null;
+          if (offer) setCodeOffer(offer);
+          else
+            notify(
+              text.trim()
+                ? "Code changes need the dev server and a tagged element."
+                : "Say what to change, e.g. /code make it a dropdown",
+            );
+        },
+      },
       { name: "parent", hint: "Select the parent element", needsSelection: true, run: goToParent },
       {
         name: "all",
@@ -879,6 +919,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       sendChanges,
       askAgent,
       notify,
+      selected,
     ],
   );
 
@@ -989,6 +1030,20 @@ export default function PointEditOverlay({ onExit }: Props) {
           onToggleBefore={toggleBefore}
           onRetry={retry}
         />
+      )}
+
+      {codeOffer && (
+        <Suspense fallback={null}>
+          <CodeChangeCard
+            key={`${codeOffer.file}:${codeOffer.request}`}
+            offer={codeOffer}
+            onClose={() => setCodeOffer(null)}
+            onWritten={(summary) => {
+              notify(`Written to ${fileName(codeOffer.file)}: ${summary}`);
+              emit("apply");
+            }}
+          />
+        </Suspense>
       )}
 
       <CommandBar

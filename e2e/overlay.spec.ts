@@ -144,6 +144,56 @@ test.describe("AI preview", () => {
     await expect(button).not.toHaveClass(/ring-2/);
   });
 
+  test("a request styling can't do warns, then shows the AI's code change for review before writing", async ({ page }) => {
+    await page.route("**/__point-edit/ai", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          model: "test-model",
+          patch: { summary: "No styling change", note: "A dropdown needs new elements and open/close state.", ops: [] },
+        },
+      }),
+    );
+    let asked: Record<string, unknown> | null = null;
+    await page.route("**/__point-edit/code", (route) => {
+      asked = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          ok: true,
+          summary: "New project is now a dropdown",
+          model: "test-model",
+          planId: "plan-1",
+          outcomes: [],
+          files: [
+            {
+              file: "src/components/Welcome.tsx",
+              additions: 1,
+              deletions: 0,
+              diff: '--- a\n+++ b\n@@ -1,1 +1,2 @@\n+import { useState } from "react";\n export default function Welcome() {',
+            },
+          ],
+        },
+      });
+    });
+    await open(page);
+    await pick(page.getByRole("button", { name: "New project", exact: true }));
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("make it a dropdown");
+    await bar.press("Enter");
+
+    const card = page.getByRole("region", { name: "Code change" });
+    await expect(card).toContainText("This needs a code change");
+    await expect(card).toContainText("A dropdown needs new elements");
+    await card.getByRole("button", { name: "Change the code" }).click();
+    await expect(card).toContainText("New project is now a dropdown");
+    await expect(card).toContainText('+import { useState } from "react";');
+    await expect(card.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    expect(asked).toMatchObject({ request: "make it a dropdown", file: "src/components/Welcome.tsx", component: "Welcome" });
+
+    await card.getByRole("button", { name: "Discard" }).click();
+    await expect(card).toHaveCount(0);
+  });
+
   test("without a key, other requests explain how to add one and list the demo requests", async ({ page }) => {
     await open(page);
     await pick(page.getByRole("button", { name: "New project", exact: true }));

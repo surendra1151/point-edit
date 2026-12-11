@@ -23,6 +23,8 @@ export type RuntimeConfig = {
   agentEndpoint?: string;
   /** Dev only: the code behind the selection. */
   sourceEndpoint?: string;
+  /** Dev only: code changes styling can't make, reviewed as a diff. */
+  codeEndpoint?: string;
 };
 
 declare global {
@@ -39,7 +41,7 @@ export function configure(next: Partial<RuntimeConfig>) {
 }
 
 export function runtimeConfig(): RuntimeConfig {
-  const injected = typeof window !== "undefined" ? window.__POINT_EDIT__ ?? {} : {};
+  const injected = typeof window !== "undefined" ? (window.__POINT_EDIT__ ?? {}) : {};
   return {
     root: overrides.root ?? injected.root ?? "",
     repoUrl: overrides.repoUrl ?? injected.repoUrl,
@@ -49,5 +51,6 @@ export function runtimeConfig(): RuntimeConfig {
     applyEndpoint: overrides.applyEndpoint ?? injected.applyEndpoint,
     agentEndpoint: overrides.agentEndpoint ?? injected.agentEndpoint,
     sourceEndpoint: overrides.sourceEndpoint ?? injected.sourceEndpoint,
+    codeEndpoint: overrides.codeEndpoint ?? injected.codeEndpoint,
   };
 }

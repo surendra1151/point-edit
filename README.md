@@ -74,6 +74,7 @@ The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on
 Kept changes collect in the **Changes** tab (or type `/changes`).
 
 - **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
+- **Code changes** for what styling can't do (a dropdown, a modal, a new field): Point-and-Edit warns first, and if you agree the AI rewrites that component's file. You review the diff, nothing is written until you confirm, the page hot-reloads with the change, and Undo restores the file. `/code <request>` asks for one directly. The result must parse, or nothing changes.
 - **Send to editor** (`/send`) copies a prompt for Cursor, Claude Code, Codex or any agent, and opens the file at the line. Changes that can't be written exactly go here: inline style values, class names computed in code, library markup, and a change to one instance of a repeated component (its JSX line is shared, so the change belongs where that instance is used).
 
 ### Page events

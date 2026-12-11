@@ -1,3 +1,5 @@
+import type { ApplyPlan } from "./apply.js";
+
 /** Dev only: the source code shown for the selection in the inspector. */
 export const DEV_SOURCE_ENDPOINT = "/__point-edit/source";
 
@@ -18,3 +20,20 @@ export type SourceView =
       partial?: boolean;
     }
   | { ok: false; error: string };
+
+/** Dev only: a change that needs new elements, state or behaviour, made by the AI rewriting the component's file. */
+export const DEV_CODE_ENDPOINT = "/__point-edit/code";
+
+export type CodeChangeRequest = {
+  request: string;
+  /** Where the selected element is, as in its data-pe-id. */
+  file: string;
+  line: number;
+  column: number;
+  component?: string;
+  /** Why styling alone couldn't do it (the style AI's note), as a hint. */
+  note?: string;
+};
+
+/** A reviewable plan: nothing is written until the overlay sends `write` with its planId to the apply endpoint. */
+export type CodeChangeResponse = ({ ok: true; summary: string; model: string } & ApplyPlan) | { ok: false; error: string };

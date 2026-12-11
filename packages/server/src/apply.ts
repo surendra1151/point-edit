@@ -69,6 +69,17 @@ export function createApplyService(root: string) {
     return { planId, files, outcomes };
   }
 
+  /** A plan for a whole new file (an AI code change), reviewed and written like any other plan. */
+  function planRewrite(file: string, after: string): ApplyPlan | { error: string } {
+    const absolute = resolveProjectFile(root, file);
+    if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
+    const before = fs.readFileSync(absolute, "utf8");
+    if (before === after) return { error: "The AI returned the file unchanged." };
+    const planId = randomUUID();
+    remember(plans, planId, { at: Date.now(), changes: [{ absolute, file, before, after }] });
+    return { planId, files: [{ file, ...unifiedDiff(file, before, after) }], outcomes: [] };
+  }
+
   function write(planId: string): { files: string[]; applyId: string } | { error: string } {
     const planned = plans.get(planId);
     if (!planned || Date.now() - planned.at > PLAN_TTL_MS) return { error: "That review expired. Open Apply to code again." };
@@ -116,5 +127,5 @@ export function createApplyService(root: string) {
     }
   }
 
-  return { plan, write, undo, handle };
+  return { plan, planRewrite, write, undo, handle };
 }

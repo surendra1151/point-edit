@@ -7,6 +7,7 @@ import {
   DEV_AI_ENDPOINT,
   DEV_APPLY_ENDPOINT,
   DEV_SOURCE_ENDPOINT,
+  DEV_CODE_ENDPOINT,
   DEV_CSS_ENDPOINT,
   DEV_MCP_ENDPOINT,
   type AgentRequest,
@@ -14,8 +15,17 @@ import {
   type ApplyRequest,
   type ElementContext,
   type SourceViewRequest,
+  type CodeChangeRequest,
 } from "@point-edit/core";
-import { compileUtilities, createAgentHub, createApplyService, createMcpHandler, readSourceView, suggestPatch } from "@point-edit/server";
+import {
+  compileUtilities,
+  createAgentHub,
+  createApplyService,
+  createMcpHandler,
+  readSourceView,
+  suggestCodeChange,
+  suggestPatch,
+} from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
 /**
@@ -72,6 +82,8 @@ export type PointEditRuntimeConfig = {
   agentEndpoint?: string;
   /** Dev only: the code behind the selection. */
   sourceEndpoint?: string;
+  /** Dev only: code changes styling can't make (the AI rewrites the file; you review the diff). */
+  codeEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -79,17 +91,102 @@ export type PointEditRuntimeConfig = {
 // a dashed prop on them is treated as a nested property path, so any name that
 // could be a Three.js intrinsic is left out.
 const HTML_TAGS = new Set([
-  "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "blockquote",
-  "body", "button", "canvas", "caption", "cite", "code", "col", "colgroup",
-  "data", "datalist", "dd", "del", "details", "dfn", "dialog", "div", "dl", "dt",
-  "em", "embed", "fieldset", "figcaption", "figure", "footer", "form", "h1",
-  "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "i", "iframe", "img",
-  "input", "ins", "kbd", "label", "legend", "li", "main", "map", "mark", "menu",
-  "meter", "nav", "object", "ol", "optgroup", "option", "output", "p",
-  "picture", "pre", "progress", "q", "rp", "rt", "ruby", "s", "samp", "search",
-  "section", "select", "small", "span", "strong", "sub", "summary", "sup",
-  "table", "tbody", "td", "textarea", "tfoot", "th", "thead", "time", "tr", "u",
-  "ul", "var", "video", "svg",
+  "a",
+  "abbr",
+  "address",
+  "article",
+  "aside",
+  "b",
+  "bdi",
+  "bdo",
+  "blockquote",
+  "body",
+  "button",
+  "canvas",
+  "caption",
+  "cite",
+  "code",
+  "col",
+  "colgroup",
+  "data",
+  "datalist",
+  "dd",
+  "del",
+  "details",
+  "dfn",
+  "dialog",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "embed",
+  "fieldset",
+  "figcaption",
+  "figure",
+  "footer",
+  "form",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hgroup",
+  "hr",
+  "i",
+  "iframe",
+  "img",
+  "input",
+  "ins",
+  "kbd",
+  "label",
+  "legend",
+  "li",
+  "main",
+  "map",
+  "mark",
+  "menu",
+  "meter",
+  "nav",
+  "object",
+  "ol",
+  "optgroup",
+  "option",
+  "output",
+  "p",
+  "picture",
+  "pre",
+  "progress",
+  "q",
+  "rp",
+  "rt",
+  "ruby",
+  "s",
+  "samp",
+  "search",
+  "section",
+  "select",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "textarea",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+  "video",
+  "svg",
 ]);
 
 const JSX_FILE = /\.[jt]sx$/;
@@ -123,23 +220,17 @@ export function pointEditBabelPlugin(root: string) {
         const nameNode = p.node.name;
         if (!t.isJSXIdentifier(nameNode) || !HTML_TAGS.has(nameNode.name)) return;
 
-        const alreadyTagged = p.node.attributes.some(
-          (a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: PE_ATTR }),
-        );
+        const alreadyTagged = p.node.attributes.some((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: PE_ATTR }));
         if (alreadyTagged || !p.node.loc) return;
 
         const file = path.relative(root, filename).split(path.sep).join("/");
         // Only the project's own files: linked packages and monorepo siblings outside the root aren't the app's source.
         if (file.startsWith("../") || path.isAbsolute(file)) return;
-        const component =
-          enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
+        const component = enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
         const { line, column } = p.node.loc.start;
 
         p.node.attributes.push(
-          t.jsxAttribute(
-            t.jsxIdentifier(PE_ATTR),
-            t.stringLiteral(`${file}:${line}:${column + 1}:${component}`),
-          ),
+          t.jsxAttribute(t.jsxIdentifier(PE_ATTR), t.stringLiteral(`${file}:${line}:${column + 1}:${component}`)),
         );
       },
     },
@@ -249,6 +340,19 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
       const apply = createApplyService(root);
+
+      // Code changes styling can't make: the AI rewrites the file into a plan; writing goes through `apply`.
+      server.middlewares.use(DEV_CODE_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
+        try {
+          const result = await suggestCodeChange(root, JSON.parse(await readBody(req)) as CodeChangeRequest, provider, apply);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
       server.middlewares.use(DEV_APPLY_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
@@ -292,7 +396,12 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const raw = req.method === "POST" ? await readBody(req) : "";
           await mcp(req, res, raw ? JSON.parse(raw) : undefined);
         } catch (err) {
-          if (!res.headersSent) sendJson(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: err instanceof Error ? err.message : "Bad request" }, id: null });
+          if (!res.headersSent)
+            sendJson(res, 400, {
+              jsonrpc: "2.0",
+              error: { code: -32700, message: err instanceof Error ? err.message : "Bad request" },
+              id: null,
+            });
         }
       });
       server.httpServer?.once("listening", () => {
@@ -343,6 +452,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
         agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
         sourceEndpoint: config.command === "serve" ? DEV_SOURCE_ENDPOINT : undefined,
+        codeEndpoint: config.command === "serve" && ai !== false ? DEV_CODE_ENDPOINT : undefined,
       };
       return [
         {
