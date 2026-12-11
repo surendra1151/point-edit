@@ -15,7 +15,7 @@ import {
   type ApplyRequest,
   type ElementContext,
   type SourceViewRequest,
-  type CodeChangeRequest,
+  type CodeEndpointRequest,
 } from "@point-edit/core";
 import {
   compileUtilities,
@@ -25,6 +25,7 @@ import {
   readSourceView,
   suggestCodeChange,
   suggestPatch,
+  writeCodeChange,
 } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
@@ -347,7 +348,26 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
-          const result = await suggestCodeChange(root, JSON.parse(await readBody(req)) as CodeChangeRequest, provider, apply);
+          const body = JSON.parse(await readBody(req)) as CodeEndpointRequest;
+          if (body.action === "write") {
+            // Compile the written file through Vite's own pipeline; a failure undoes the write.
+            const compile = async (file: string) => {
+              const absolute = path.resolve(root, file);
+              for (const mod of server.moduleGraph.getModulesByFile(absolute) ?? []) server.moduleGraph.invalidateModule(mod);
+              await server.transformRequest(`/${path.relative(root, absolute).split(path.sep).join("/")}`);
+            };
+            const result = await writeCodeChange(apply, String(body.planId), compile);
+            return sendJson(res, result.ok ? 200 : 409, result);
+          }
+          if (body.action === "undo") {
+            const result = apply.undo(String(body.applyId));
+            return sendJson(
+              res,
+              "error" in result ? 409 : 200,
+              "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result },
+            );
+          }
+          const result = await suggestCodeChange(root, body, provider, apply);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });

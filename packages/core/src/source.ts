@@ -35,5 +35,42 @@ export type CodeChangeRequest = {
   note?: string;
 };
 
-/** A reviewable plan: nothing is written until the overlay sends `write` with its planId to the apply endpoint. */
-export type CodeChangeResponse = ({ ok: true; summary: string; model: string } & ApplyPlan) | { ok: false; error: string };
+export type CodeCheck = {
+  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y";
+  label: string;
+  status: "pass" | "fail" | "skipped";
+  problems: string[];
+  note?: string;
+};
+
+export type CodeReview = {
+  verdict: "approve" | "revise" | "unavailable";
+  issues: { severity: "error" | "warning"; message: string }[];
+};
+
+/**
+ * A reviewable plan that passed every check: nothing is written until the
+ * overlay sends `write` with its planId. A failure says which checks failed.
+ */
+export type CodeChangeResponse =
+  | ({
+      ok: true;
+      summary: string;
+      model: string;
+      checks: CodeCheck[];
+      review: CodeReview;
+      /** What the AI was given: rule files, skills, patterns, examples. */
+      context: string[];
+      /** How many tries it took to pass the checks. */
+      attempts: number;
+    } & ApplyPlan)
+  | { ok: false; error: string; checks?: CodeCheck[]; attempts?: number };
+
+export type CodeEndpointRequest =
+  ({ action?: "suggest" } & CodeChangeRequest) | { action: "write"; planId: string } | { action: "undo"; applyId: string };
+
+/** After writing, the dev server compiles the file; if that fails it undoes the write itself. */
+export type CodeWriteResponse =
+  | { ok: true; action: "write"; applyId: string; files: string[] }
+  | { ok: true; action: "undo"; files: string[] }
+  | { ok: false; error: string; undone?: boolean };

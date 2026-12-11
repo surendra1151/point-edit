@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { Check, Code2, Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
-import type { CodeChangeRequest, CodeChangeResponse } from "@point-edit/core";
+import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
-import { undoApply, writeApply } from "../patch/applyToCode";
 import { DiffView } from "./ChangesPanel";
 
 /**
  * A request styling can't do (a dropdown, a modal, a new field). First a
- * warning; if you agree, the AI rewrites the component's file, you review the
- * diff, and only then is it written. Undo restores the file. Loaded on demand.
+ * warning; if you agree, the AI edits the component's file. The dev server
+ * checks the edit (parse, types, lint, React rules, safety, accessibility, an
+ * AI review) before you see the diff with its checklist; only then is it
+ * written, compiled, and undone by itself if it fails. Loaded on demand.
  */
 
 export type CodeOffer = CodeChangeRequest & { target: string };
@@ -20,29 +21,73 @@ type Stage =
   | { stage: "writing"; plan: Extract<CodeChangeResponse, { ok: true }> }
   | { stage: "written"; applyId: string; summary: string }
   | { stage: "undone" }
-  | { stage: "error"; error: string; retry: boolean };
+  | { stage: "error"; error: string; retry: boolean; checks?: CodeCheck[] };
 
 type Props = { offer: CodeOffer; onClose: () => void; onWritten: (summary: string) => void };
 
-async function requestCodeChange(offer: CodeOffer): Promise<CodeChangeResponse> {
+async function post<T extends { ok: boolean }>(body: CodeEndpointRequest): Promise<T | { ok: false; error: string }> {
   const endpoint = runtimeConfig().codeEndpoint;
   if (!endpoint) return { ok: false, error: "Code changes need the Vite dev server (@point-edit/vite-plugin) with AI on." };
-  const { target: _target, ...request } = offer;
   try {
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
+      body: JSON.stringify(body),
     });
-    return (
-      ((await res.json().catch(() => null)) as CodeChangeResponse | null) ?? {
-        ok: false,
-        error: `The dev server answered ${res.status}.`,
-      }
-    );
+    return ((await res.json().catch(() => null)) as T | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
   } catch {
     return { ok: false, error: "Couldn't reach the dev server." };
   }
+}
+
+const requestCodeChange = ({ target: _target, ...request }: CodeOffer) => post<CodeChangeResponse>(request);
+
+/**
+ * After a write, the page hot-reloads. Watch it briefly: if the build shows
+ * its error overlay, or nothing from the changed file renders any more, the
+ * change broke the page.
+ */
+export async function pageBrokeAfterWrite(file: string, waitMs = 2500): Promise<string | null> {
+  const rendered = () => document.querySelector(`[${POINT_EDIT.attr}^="${CSS.escape(file)}:"]`) !== null;
+  const hadIt = rendered();
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (document.querySelector("vite-error-overlay")) return "the page showed a build error";
+  }
+  return hadIt && !rendered() ? `nothing from ${file} renders any more` : null;
+}
+
+const MARK = { pass: "✓", fail: "✕", skipped: "–" } as const;
+
+/** Parses ✓ Types ✓ Lint – …, with what each check found or why it was skipped on hover. */
+function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "approve" | "revise" | "unavailable" }) {
+  return (
+    <ul aria-label="Checks" className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+      {checks.map((c) => (
+        <li
+          key={c.id}
+          title={[...c.problems, c.note].filter(Boolean).join("\n") || undefined}
+          className={`rounded px-1.5 py-0.5 ${
+            c.status === "pass"
+              ? "bg-emerald-400/15 text-emerald-200"
+              : c.status === "fail"
+                ? "bg-red-400/20 text-red-200"
+                : "bg-white/5 text-white/45"
+          }`}
+        >
+          {c.label} {MARK[c.status]}
+        </li>
+      ))}
+      {reviewed && (
+        <li
+          className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/45"}`}
+        >
+          AI review {reviewed === "approve" ? MARK.pass : MARK.skipped}
+        </li>
+      )}
+    </ul>
+  );
 }
 
 const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold";
@@ -53,20 +98,36 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
   const start = async () => {
     setState({ stage: "working" });
     const result = await requestCodeChange(offer);
-    setState(result.ok ? { stage: "review", plan: result } : { stage: "error", error: result.error, retry: true });
+    setState(
+      result.ok
+        ? { stage: "review", plan: result }
+        : { stage: "error", error: result.error, retry: true, checks: "checks" in result ? result.checks : undefined },
+    );
   };
   const write = async (plan: Extract<CodeChangeResponse, { ok: true }>) => {
     setState({ stage: "writing", plan });
-    const result = await writeApply(plan.planId);
+    const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId });
     if (!result.ok || result.action !== "write") {
       setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
+      return;
+    }
+    const broke = await pageBrokeAfterWrite(offer.file);
+    if (broke) {
+      const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId });
+      setState({
+        stage: "error",
+        error: undone.ok
+          ? `After writing, ${broke}, so the change was undone.`
+          : `After writing, ${broke}, and undo failed: ${undone.error}`,
+        retry: true,
+      });
       return;
     }
     setState({ stage: "written", applyId: result.applyId, summary: plan.summary });
     onWritten(plan.summary);
   };
   const undo = async (applyId: string) => {
-    const result = await undoApply(applyId);
+    const result = await post<CodeWriteResponse>({ action: "undo", applyId });
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
   };
 
@@ -97,7 +158,8 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
           )}
           {state.stage === "working" && (
             <p className="flex items-center gap-2">
-              <Loader2 size={14} className="animate-spin" /> Writing the change to <span className="font-mono">{file}</span>…
+              <Loader2 size={14} className="animate-spin" /> Writing and checking the change to{" "}
+              <span className="font-mono">{file}</span>…
             </p>
           )}
           {(state.stage === "review" || state.stage === "writing") && (
@@ -106,7 +168,19 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
               <p className="mt-0.5 text-[11px] text-white/50">
                 Review before writing · {state.plan.files.map((f) => `${f.file} +${f.additions} −${f.deletions}`).join(", ")} ·{" "}
                 {state.plan.model}
+                {state.plan.attempts > 1 ? ` · passed on try ${state.plan.attempts}` : ""}
               </p>
+              <Checklist checks={state.plan.checks} reviewed={state.plan.review.verdict} />
+              {state.plan.review.issues.length > 0 && (
+                <ul aria-label="Review notes" className="mt-1.5 list-disc pl-4 text-[11px] text-amber-100/80">
+                  {state.plan.review.issues.map((i) => (
+                    <li key={i.message}>{i.message}</li>
+                  ))}
+                </ul>
+              )}
+              {state.plan.context.length > 0 && (
+                <p className="mt-1 text-[11px] text-white/40">Following: {state.plan.context.join(" · ")}</p>
+              )}
               <div className="mt-2">
                 {state.plan.files.map((f) => (
                   <DiffView key={f.file} diff={f.diff} />
@@ -116,11 +190,16 @@ export default function CodeChangeCard({ offer, onClose, onWritten }: Props) {
           )}
           {state.stage === "written" && (
             <p>
-              <span className="font-semibold">Written:</span> {state.summary}. The page reloads with it.
+              <span className="font-semibold">Written:</span> {state.summary}. It compiled and the page rendered it.
             </p>
           )}
           {state.stage === "undone" && <p>Undone: {file} is back as it was.</p>}
-          {state.stage === "error" && <p className="text-amber-100">{state.error}</p>}
+          {state.stage === "error" && (
+            <>
+              <p className="text-amber-100">{state.error}</p>
+              {state.checks && <Checklist checks={state.checks} />}
+            </>
+          )}
         </div>
         <button
           type="button"

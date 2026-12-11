@@ -1,57 +1,82 @@
 import fs from "node:fs";
-import { parse } from "@babel/parser";
-import type { CodeChangeRequest, CodeChangeResponse } from "@point-edit/core";
+import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeReview, CodeWriteResponse } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "./apply.js";
+import { failed, parseCode, runChecks } from "./code/checks.js";
+import { gatherCodeContext } from "./code/context.js";
+import { applyEdits, MAX_EDITS } from "./code/edits.js";
+import { reviewChange } from "./code/review.js";
+import { unifiedDiff } from "./diff.js";
 import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "./handler.js";
 
 /**
- * Changes that styling can't make (a dropdown, a modal, a new field): the AI
- * rewrites the selected element's source file. The result must parse as
- * JSX/TSX, and it only becomes a plan: the overlay shows the diff, and the
- * file is written only when the user confirms (with undo afterwards).
+ * Changes styling can't make (a dropdown, a modal, a new field), made in the
+ * source with guard rails:
+ *
+ * 1. Context: the project's rules and skills, repo facts, a matching pattern
+ *    and an example of it from this codebase.
+ * 2. Targeted edits: exact search/replace snippets, so nothing else in the
+ *    file can change.
+ * 3. Strict checks: parse, the project's TypeScript and ESLint, React rules,
+ *    safety and accessibility. Only problems the change adds count.
+ * 4. Repair: failures go back to the AI, up to three more tries.
+ * 5. Review: an independent AI pass over the diff; its errors also go back.
+ * 6. Only then a plan: the overlay shows the diff and checklist, and the file
+ *    is written on confirm, compiled, and undone automatically if it fails.
  */
 
-export const CODE_SYSTEM_PROMPT = `You are Point-and-Edit, a careful React engineer changing one source file of a running app.
-You receive the file, where the selected element is (line and column of its opening tag) and the user's request.
+export const CODE_SYSTEM_PROMPT = `You are Point-and-Edit, a meticulous senior React engineer changing one source file of a running app.
+You receive context about the project, the file, where the selected element is, and the user's request.
 
 Rules:
-1. Return the whole new file. Keep everything unrelated exactly as it is: imports, other components, formatting, comments.
-2. Make the smallest change that fulfils the request, at the selected element. Follow the file's conventions: Tailwind classes if it uses them, its naming, its TypeScript types.
-3. Use only React and what the file already imports. Never add packages.
-4. Interactive UI must be accessible: <button type="button">, aria-expanded and aria-haspopup on menu triggers, role="menu"/"menuitem" for menus, close on Escape and on a click outside.
-5. The result must be valid code that compiles.
+1. Change only what the request needs, at the selected element. Never rename, reformat or reorder unrelated code.
+2. Follow the project context exactly: its rules and skills, its styling approach (Tailwind utilities if it uses them), its naming, its TypeScript types.
+3. Import only React and packages listed as installed. Never add dependencies, network calls, raw HTML, or navigation.
+4. Follow the rules of React: hooks only at the top level of components, effects clean up what they add, keys on list items, no state updates during render.
+5. Interactive UI must be accessible: real <button type="button"> elements, correct ARIA, keyboard support (Escape closes popups), focus that makes sense.
+6. TypeScript must type-check under strict mode: type state, refs (useRef<HTMLDivElement>(null)) and event handlers.
 
-Answer with a JSON object only: {"summary": "<one short line for the user, e.g. 'New project is now a dropdown with three options'>", "code": "<the entire new file>"}`;
+Answer with a JSON object only:
+{"summary": "<one short line for the user>", "edits": [{"search": "<exact text copied from the file>", "replace": "<new text>"}]}
+- "search" must be copied exactly from the original file, including indentation, and appear only once in it. Use enough lines to be unique.
+- Edits apply in order to the original file and must not overlap. Add imports with an edit on the existing import lines (or the first line).
+- At most ${MAX_EDITS} edits.`;
 
 const MAX_FILE_CHARS = 40_000;
-const MAX_TOKENS = 16_000;
+const MAX_TOKENS = 12_000;
+/** The first try plus up to three repairs. */
+const MAX_ATTEMPTS = 4;
 
-type Answer = { summary: string; code: string };
+type Answer = { summary: string; edits: unknown };
 
 function readAnswer(content: string): Answer | string {
   let value: unknown;
   try {
     value = JSON.parse(content);
   } catch {
-    return "The model did not return valid JSON.";
+    return "Your answer was not valid JSON.";
   }
   const v = value as Partial<Answer>;
-  if (typeof v?.code !== "string" || !v.code.trim()) return 'The answer has no "code".';
+  if (!Array.isArray(v?.edits)) return 'Your answer has no "edits" array.';
   return {
     summary: typeof v.summary === "string" && v.summary.trim() ? v.summary.trim().slice(0, 200) : "Code change",
-    code: v.code,
+    edits: v.edits,
   };
 }
 
 /** Null when the code parses; otherwise the parser's message. */
 export function checkSyntax(code: string, file: string): string | null {
   try {
-    parse(code, { sourceType: "module", plugins: file.endsWith(".tsx") ? ["jsx", "typescript"] : ["jsx"] });
+    parseCode(code, file);
     return null;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }
 }
+
+const describeFailures = (checks: CodeCheck[]) =>
+  failed(checks)
+    .map((c) => `${c.label}:\n${c.problems.map((p) => `- ${p}`).join("\n")}`)
+    .join("\n");
 
 export async function suggestCodeChange(
   root: string,
@@ -67,50 +92,133 @@ export async function suggestCodeChange(
   if (!absolute) return { ok: false, error: `${request.file} isn't a JSX file inside this project.` };
   const before = fs.readFileSync(absolute, "utf8");
   if (before.length > MAX_FILE_CHARS)
-    return { ok: false, error: `${request.file} is too long to rewrite safely. Use /agent instead.` };
+    return { ok: false, error: `${request.file} is too long to change safely here. Use /agent instead.` };
 
-  const where = `line ${request.line}, column ${request.column}${request.component ? `, in ${request.component}` : ""}`;
+  const context = gatherCodeContext(root, absolute, request.request);
+  const lineText = before.split("\n")[request.line - 1]?.trim() ?? "";
   const messages: ChatMessage[] = [
     { role: "system", content: CODE_SYSTEM_PROMPT },
     {
       role: "user",
       content: [
+        context.text,
         `File: ${request.file}`,
-        `Selected element: ${where}`,
+        `Selected element: line ${request.line}, column ${request.column}${request.component ? ` in ${request.component}` : ""}: ${lineText}`,
         request.note ? `Why styling alone can't do it: ${request.note}` : "",
-        `\n${before}`,
-        `\nRequest: ${request.request.slice(0, 500)}`,
+        `Original file:\n${before}`,
+        `Request: ${request.request.slice(0, 500)}`,
       ]
         .filter(Boolean)
-        .join("\n"),
+        .join("\n\n"),
     },
   ];
 
-  let reply = await chat(provider, messages, false, MAX_TOKENS);
-  if (!reply.ok) return { ok: false, error: reply.error };
-  let answer = readAnswer(reply.content);
-  let problem = typeof answer === "string" ? answer : checkSyntax(answer.code, request.file);
-  if (problem) {
-    // One repair attempt with the parser's (or JSON) error.
-    reply = await chat(
-      provider,
-      [
-        ...messages,
-        { role: "assistant", content: reply.content },
-        { role: "user", content: `That doesn't work: ${problem} Return the corrected JSON object only.` },
-      ],
-      false,
-      MAX_TOKENS,
-    );
-    if (!reply.ok) return { ok: false, error: reply.error };
-    answer = readAnswer(reply.content);
-    problem = typeof answer === "string" ? answer : checkSyntax(answer.code, request.file);
-    if (problem || typeof answer === "string")
-      return { ok: false, error: `The AI's code didn't compile, so nothing was changed. (${problem})` };
+  let lastChecks: CodeCheck[] | undefined;
+  let lastProblem = "";
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const reply = await chat(provider, messages, false, MAX_TOKENS);
+    if (!reply.ok) return { ok: false, error: reply.error, checks: lastChecks, attempts: attempt };
+    messages.push({ role: "assistant", content: reply.content });
+    const retry = (problem: string) => {
+      lastProblem = problem;
+      messages.push({
+        role: "user",
+        content: `That change can't be accepted yet:\n${problem}\n\nFix every problem. Return the complete corrected JSON (all edits, applied to the original file).`,
+      });
+    };
+
+    const answer = readAnswer(reply.content);
+    if (typeof answer === "string") {
+      retry(answer);
+      continue;
+    }
+    const edited = applyEdits(before, answer.edits);
+    if (!edited.ok) {
+      retry(edited.error);
+      continue;
+    }
+    const after = before.endsWith("\n") && !edited.code.endsWith("\n") ? `${edited.code}\n` : edited.code;
+    if (after === before) {
+      retry("The edits change nothing.");
+      continue;
+    }
+
+    const checks: CodeCheck[] = await runChecks({
+      root,
+      file: request.file,
+      absolute,
+      before,
+      after,
+      packages: context.packages,
+    });
+    lastChecks = checks;
+    if (failed(checks).length) {
+      retry(describeFailures(checks));
+      continue;
+    }
+
+    const diff = unifiedDiff(request.file, before, after, 4).diff;
+    const review: CodeReview = await reviewChange(provider, {
+      request: request.request,
+      file: request.file,
+      diff,
+      rules: context.text,
+    });
+    const blocking = review.issues.filter((i) => i.severity === "error");
+    if (blocking.length && attempt < MAX_ATTEMPTS) {
+      retry(`A reviewer found:\n${blocking.map((i) => `- ${i.message}`).join("\n")}`);
+      continue;
+    }
+    if (blocking.length) {
+      return {
+        ok: false,
+        error: `The AI reviewer still found problems, so nothing was changed: ${blocking[0].message}`,
+        checks,
+        attempts: attempt,
+      };
+    }
+
+    const plan = apply.planRewrite(request.file, after);
+    if ("error" in plan) return { ok: false, error: plan.error, checks, attempts: attempt };
+    return {
+      ok: true,
+      summary: answer.summary,
+      model: provider.model,
+      checks,
+      review,
+      context: context.used,
+      attempts: attempt,
+      ...plan,
+    };
   }
-  if (typeof answer === "string") return { ok: false, error: answer };
-  const code = before.endsWith("\n") && !answer.code.endsWith("\n") ? `${answer.code}\n` : answer.code;
-  const plan = apply.planRewrite(request.file, code);
-  if ("error" in plan) return { ok: false, error: plan.error };
-  return { ok: true, summary: answer.summary, model: provider.model, ...plan };
+  const first = lastProblem.split("\n").find((l) => l.trim().startsWith("-")) ?? lastProblem.split("\n")[0];
+  return {
+    ok: false,
+    error: `After ${MAX_ATTEMPTS} tries the change still didn't pass the checks, so nothing was changed. ${first.replace(/^-\s*/, "")}`,
+    checks: lastChecks,
+    attempts: MAX_ATTEMPTS,
+  };
+}
+
+/**
+ * Write a reviewed plan, then compile the file through the dev server. If it
+ * doesn't compile, the write is undone before anyone sees a broken page.
+ */
+export async function writeCodeChange(
+  apply: ReturnType<typeof createApplyService>,
+  planId: string,
+  compile?: (file: string) => Promise<void>,
+): Promise<CodeWriteResponse> {
+  const written = apply.write(planId);
+  if ("error" in written) return { ok: false, error: written.error };
+  for (const file of written.files) {
+    try {
+      await compile?.(file);
+    } catch (err) {
+      apply.undo(written.applyId);
+      const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
+      return { ok: false, undone: true, error: `${file} didn't compile, so the change was undone: ${message}` };
+    }
+  }
+  return { ok: true, action: "write", ...written };
 }

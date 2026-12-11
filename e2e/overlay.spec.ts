@@ -164,6 +164,17 @@ test.describe("AI preview", () => {
           model: "test-model",
           planId: "plan-1",
           outcomes: [],
+          attempts: 2,
+          context: ["AGENTS.md", "Dropdown menu pattern"],
+          review: { verdict: "approve", issues: [{ severity: "warning", message: "Consider closing on Tab too." }] },
+          checks: [
+            { id: "parse", label: "Parses", status: "pass", problems: [] },
+            { id: "types", label: "Types", status: "pass", problems: [] },
+            { id: "lint", label: "Lint", status: "skipped", problems: [], note: "no ESLint" },
+            { id: "react", label: "React rules", status: "pass", problems: [] },
+            { id: "safety", label: "Safety", status: "pass", problems: [] },
+            { id: "a11y", label: "Accessibility", status: "pass", problems: [] },
+          ],
           files: [
             {
               file: "src/components/Welcome.tsx",
@@ -188,6 +199,13 @@ test.describe("AI preview", () => {
     await expect(card).toContainText("New project is now a dropdown");
     await expect(card).toContainText('+import { useState } from "react";');
     await expect(card.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    const checks = card.getByRole("list", { name: "Checks" });
+    await expect(checks).toContainText("Types ✓");
+    await expect(checks).toContainText("Lint –");
+    await expect(checks).toContainText("AI review ✓");
+    await expect(card).toContainText("passed on try 2");
+    await expect(card).toContainText("Consider closing on Tab too.");
+    await expect(card).toContainText("Following: AGENTS.md · Dropdown menu pattern");
     expect(asked).toMatchObject({ request: "make it a dropdown", file: "src/components/Welcome.tsx", component: "Welcome" });
 
     await card.getByRole("button", { name: "Discard" }).click();

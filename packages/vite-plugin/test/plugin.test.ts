@@ -14,6 +14,7 @@ vi.mock("@point-edit/server", () => ({
   createMcpHandler: () => async () => {},
   readSourceView: () => ({ ok: false, error: "mocked" }),
   suggestCodeChange: async () => ({ ok: false, error: "mocked" }),
+  writeCodeChange: async () => ({ ok: false, error: "mocked" }),
 }));
 
 const { default: pointEdit, pointEditBabelPlugin } = await import("../src/index");
