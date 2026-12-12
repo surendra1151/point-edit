@@ -89,10 +89,28 @@ describe("placeJsx", () => {
   });
 });
 
+describe("around a component's use", () => {
+  const around = (code: string, within?: { line: number; column: number }, nth = 0) => {
+    const r = placeJsx(code, "a.tsx", { usage: "Side", nth, within }, "after", "<p />");
+    return "code" in r ? r.code : r.error;
+  };
+  it("goes next to the whole condition, wraps a lone return or a prop, and isn't fooled by memo", () => {
+    expect(around("const A = () => <div>{open && <Side />}</div>;")).toMatch(/\{open && <Side \/>\}\n\s*<p \/><\/div>/);
+    expect(around("function A() {\n  return <Side />;\n}")).toMatch(/return <>\n\s+<Side \/>\n\s+<p \/>\n\s+<\/>;/);
+    expect(around("const A = () => <Card icon={<Side />} />;")).toMatch(/icon=\{<>\n\s*<Side \/>\n\s*<p \/>\n\s*<\/>\}/);
+    expect(around("const A = memo(() => <div><Side /></div>);")).toMatch(/<Side \/>\n\s*<p \/>/);
+    expect(around("const A = () => <ul>{xs.map((x) => <Side key={x} />)}</ul>;")).toContain("in a list");
+  });
+  it("picks the use inside the element that holds it on the page", () => {
+    const code = 'const A = () => (\n  <div>\n    <Side />\n    <main>\n      <Side id="b" />\n    </main>\n  </div>\n);';
+    expect(around(code, { line: 4, column: 5 })).toMatch(/id="b" \/>\n\s+<p \/>/);
+  });
+});
+
 describe("compose service", () => {
   const draftReply = (name: string, code: string) => reply({ name, summary: `${name} card`, code });
 
-  it("drafts a checked component into a git-ignored preview, then places it through a plan that creates the file", async () => {
+  it("drafts a checked component into a preview file, then places it through a plan that creates the file", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(draftReply("PricingCard", PRICING))
@@ -111,7 +129,10 @@ describe("compose service", () => {
     const { draft } = drafted;
     expect(draft.checks.filter((c) => c.status === "fail")).toEqual([]);
     expect(fs.readFileSync(path.join(root, draft.previewUrl), "utf8")).toBe(PRICING);
-    expect(fs.readFileSync(path.join(draftDir(root), ".gitignore"), "utf8")).toBe("*\n");
+    expect(JSON.parse(fs.readFileSync(path.join(draftDir(root), "drafts.json"), "utf8")).drafts[0]).toMatchObject({
+      name: "PricingCard",
+      file: "src/components/PricingCard.tsx",
+    });
     expect(fs.existsSync(path.join(root, draft.file))).toBe(false);
     const prompt = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)).messages[1].content as string;
     expect(prompt).toContain('Welcome() — import Welcome from "./Welcome";');
@@ -300,13 +321,70 @@ describe("elements", () => {
     expect(intoImage).toMatchObject({ ok: false, error: expect.stringContaining("<img> can't hold anything") });
   });
 
+  it("before, after or in place of a component's outer element edits the file that uses it", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    fs.writeFileSync(
+      path.join(root, "src/App.tsx"),
+      `import Welcome from "./components/Welcome";\nimport Badge from "./components/Badge";\n\nexport default function App() {\n  return (\n    <main>\n      <Welcome />\n      {[1, 2].map((n) => <Badge key={n} />)}\n    </main>\n  );\n}\n`,
+    );
+    fs.writeFileSync(path.join(root, "src/components/Badge.tsx"), BADGE);
+    const compose = service();
+    const welcomeRoot = {
+      file: "src/components/Welcome.tsx",
+      line: 3,
+      column: 5,
+      component: "Welcome",
+      usage: [{ file: "src/App.tsx", nth: 0 }],
+    };
+    const after = await compose.handle({ action: "element", element: { kind: "text" }, target: welcomeRoot, position: "after" });
+    if (!(after.ok && after.action === "plan")) throw new Error(JSON.stringify(after));
+    expect(after.file).toBe("src/App.tsx");
+    expect(after.summary).toBe("Add a text right after Welcome (App.tsx:7)");
+    expect(after.files[0].diff).toMatch(/ {6}<Welcome \/>\n\+ {6}<p /);
+
+    // Inside still means the component's own file.
+    const inside = await compose.handle({
+      action: "element",
+      element: { kind: "text" },
+      target: welcomeRoot,
+      position: "inside-end",
+    });
+    expect(inside).toMatchObject({ ok: true, file: "src/components/Welcome.tsx" });
+
+    // In a list, a sibling would repeat for every item: refused.
+    const listed = await compose.handle({
+      action: "element",
+      element: { kind: "text" },
+      target: {
+        file: "src/components/Badge.tsx",
+        line: 2,
+        column: 10,
+        component: "Badge",
+        usage: [{ file: "src/App.tsx", nth: 0 }],
+      },
+      position: "before",
+    });
+    expect(listed).toMatchObject({ ok: false, error: expect.stringContaining("rendered in a list") });
+
+    // Replace Welcome with Badge where App uses it; Welcome's now-unused import goes.
+    const swapped = await compose.handle({
+      action: "replace",
+      source: { file: "src/components/Badge.tsx", line: 2, column: 10, component: "Badge" },
+      target: welcomeRoot,
+    });
+    if (!(swapped.ok && swapped.action === "plan")) throw new Error(JSON.stringify(swapped));
+    expect(swapped.summary).toBe("Replace Welcome with Badge (App.tsx:7)");
+    expect(swapped.files[0].diff).toContain('-import Welcome from "./components/Welcome";');
+    expect(swapped.files[0].diff).toContain("-      <Welcome />\n+      <Badge />");
+  });
+
   it("starts a blank draft, fills it with elements, and refuses a taken name", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const compose = service();
     const made = await compose.handle({ action: "blank", name: "Plans" });
     if (!(made.ok && made.action === "blank")) throw new Error(JSON.stringify(made));
     expect(made.draft).toMatchObject({ name: "Plans", file: "src/components/Plans.tsx", model: "none" });
-    expect(fs.readFileSync(path.join(draftDir(root), `${made.draft.id}.tsx`), "utf8")).toContain("<h2");
+    expect(made.draft.code).not.toMatch(/<h\d|<p/);
 
     const added = await compose.handle({
       action: "element",
@@ -315,7 +393,7 @@ describe("elements", () => {
       position: "inside-end",
     });
     if (!(added.ok && added.action === "draft-updated")) throw new Error(JSON.stringify(added));
-    expect(added.draft.code).toMatch(/<\/h2>\n\s+<button type="button"[^>]*>New button<\/button>\n\s+<\/section>/);
+    expect(added.draft.code).toMatch(/border-dashed[^>]*>\n\s+<button type="button"[^>]*>New button<\/button>\n\s+<\/section>/);
 
     // An element inside the draft, by its line and column (as the preview's data-pe-id gives them).
     const before = await compose.handle({
@@ -325,11 +403,83 @@ describe("elements", () => {
       position: "before",
     });
     if (!(before.ok && before.action === "draft-updated")) throw new Error(JSON.stringify(before));
-    expect(before.draft.code).toMatch(/>Beta<\/span>\n\s+<h2/);
+    expect(before.draft.code).toMatch(/>Beta<\/span>\n\s+<button/);
     expect(fs.readFileSync(path.join(draftDir(root), `${made.draft.id}.tsx`), "utf8")).toContain(">Beta</span>");
 
     expect(await compose.handle({ action: "blank", name: "Welcome" })).toMatchObject({ ok: false });
     expect(await compose.handle({ action: "blank", name: "plans" })).toMatchObject({ ok: false });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("drafts on disk", () => {
+  it("survive a restart with their children, pick up edits made in an editor, and adopt loose files", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const make = () => createComposeService(root, {}, createApplyService(root));
+    const first = make();
+    const inner = await first.handle({ action: "blank", name: "InnerBit" });
+    const outer = await first.handle({ action: "blank", name: "OuterBit" });
+    if (!(inner.ok && inner.action === "blank" && outer.ok && outer.action === "blank")) throw new Error("no blank");
+    const placed = await first.handle({
+      action: "place",
+      source: { draftId: inner.draft.id },
+      target: { draftId: outer.draft.id },
+      position: "inside-end",
+    });
+    if (!(placed.ok && placed.action === "draft-updated")) throw new Error("not placed");
+    expect(placed.draft.code).toContain('from "./InnerBit"');
+    const onDisk = path.join(draftDir(root), `${outer.draft.id}.tsx`);
+    expect(fs.readFileSync(onDisk, "utf8")).toContain(`from "/.point-edit/drafts/${inner.draft.id}.tsx"`);
+
+    // Edited by hand, plus a component nobody registered, then a new server.
+    fs.writeFileSync(onDisk, fs.readFileSync(onDisk, "utf8").replace("gap-4", "gap-8"));
+    fs.writeFileSync(path.join(draftDir(root), "imported.tsx"), BADGE);
+    const listed = await make().handle({ action: "list" });
+    if (!(listed.ok && listed.action === "list")) throw new Error("no list");
+    const again = listed.drafts.find((d) => d.name === "OuterBit")!;
+    expect(again.code).toBe(placed.draft.code.replace("gap-4", "gap-8"));
+    expect(again.children).toEqual([inner.draft.id]);
+    expect(again.checks.length).toBeGreaterThan(0);
+    expect(listed.drafts.find((d) => d.name === "Badge")).toMatchObject({ id: "imported", file: "src/components/Badge.tsx" });
+  });
+
+  it("a list from another tab doesn't drop a draft that's still being made", async () => {
+    const compose = createComposeService(root, {}, createApplyService(root));
+    let made = false;
+    const making = compose.handle({ action: "blank", name: "BusyBit" }).finally(() => (made = true));
+    while (!made) {
+      await compose.handle({ action: "list" });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await making;
+    const listed = await compose.handle({ action: "list" });
+    expect(listed).toMatchObject({ ok: true, drafts: [{ name: "BusyBit" }] });
+  });
+});
+
+describe("moving existing elements", () => {
+  it("moves one to another component through a plan that changes both files", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    fs.writeFileSync(
+      path.join(root, "src/components/Pricing.tsx"),
+      PRICING.replace("<h3>{plan}</h3>", '<h3>{plan}</h3>\n      <p className="mt-2 text-sm">Cheap</p>'),
+    );
+    const compose = createComposeService(root, {}, createApplyService(root));
+    const source = { file: "src/components/Pricing.tsx", line: 5, column: 7, component: "PricingCard" };
+    const target = { file: "src/components/Welcome.tsx", line: 4, column: 7, component: "Welcome" };
+    const plan = await compose.handle({ action: "move", source, target, position: "after", spacing: "mt-6", label: "text" });
+    if (!(plan.ok && plan.action === "plan")) throw new Error(JSON.stringify(plan));
+    expect(plan.summary).toBe("Move the text right after Welcome (Welcome.tsx:4)");
+    expect(plan.files.map((f) => f.file).sort()).toEqual(["src/components/Pricing.tsx", "src/components/Welcome.tsx"]);
+    expect(plan.files.find((f) => f.file.endsWith("Welcome.tsx"))!.diff).toContain(
+      '+      <p className="text-sm mt-6">Cheap</p>',
+    );
+
+    const title = { ...source, line: 4 };
+    expect(await compose.handle({ action: "move", source: title, target, position: "after", copy: true })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("It uses plan, which doesn't exist there. Say how"),
+    });
     expect(fetch).not.toHaveBeenCalled();
   });
 });

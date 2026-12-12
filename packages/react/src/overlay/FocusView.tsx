@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MonitorPlay, SquareArrowOutUpRight, X } from "lucide-react";
+import { MonitorPlay, X } from "lucide-react";
 import type { MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
 import { describe } from "./describe";
 import { insertionAt, type Insertion } from "./compose/elements";
 import { InsertionMark } from "./compose/Palette";
+import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
-export type DropResolver = (x: number, y: number) => (Insertion & { scope: Element }) | null;
+export type DropResolver = (x: number, y: number, moving?: Element) => (Insertion & { scope: Element }) | null;
 
 /**
  * One screen of the canvas at its real size (scaled down only if it doesn't
  * fit), over the board. Components are outlined in purple dashes and UI
  * elements in blue, each with a tag. Hover outlines the part under the
- * pointer; a click selects it, the same as clicking it on the live page.
+ * pointer; a click selects it, the same as clicking it on the live page, and
+ * a drag moves it within the layout.
  */
 
 export type Area = { left: number; top: number; width: number; height: number };
@@ -26,14 +28,15 @@ type Props = {
   version: number;
   background: string;
   area: Area;
-  canEnter: boolean;
-  onEnter: () => void;
   onSelectElement: (el: Element) => void;
   onShowPage: () => void;
   onClose: () => void;
   /** An element from the palette is being dragged here. */
   dragging?: { x: number; y: number } | null;
   registerDrop?: (resolve: DropResolver | null) => void;
+  /** Moving parts and tidying the layout, when the dev server can change the code. */
+  tools?: PartTools;
+  onMove?: (el: Element, drop: PartDrop) => void;
 };
 
 const HEADER = 44;
@@ -80,19 +83,20 @@ export default function FocusView(props: Props) {
     version,
     background,
     area,
-    canEnter,
-    onEnter,
     onSelectElement,
     onShowPage,
     onClose,
     dragging,
     registerDrop,
+    tools,
+    onMove,
   } = props;
   const screen = useRef<HTMLDivElement | null>(null);
   const host = useRef<HTMLDivElement | null>(null);
   const [result, setResult] = useState<SnapshotResult>("ok");
   const [size, setSize] = useState({ w: 0, h: 0, scale: 1 });
-  const [show, setShow] = useState<Record<MarkerKind, boolean>>({ component: true, element: true });
+  // Tags stay off until asked for: the preview shows the component as it looks.
+  const [show, setShow] = useState<Record<MarkerKind, boolean>>({ component: false, element: false });
   const [hover, setHover] = useState<Element | null>(null);
   const bodyW = area.width - PAD * 2;
   const bodyH = area.height - HEADER - PAD * 2;
@@ -118,11 +122,11 @@ export default function FocusView(props: Props) {
 
   // Palette drops: the live page's layout, mapped onto this picture of it.
   const resolve = useCallback<DropResolver>(
-    (x, y) => {
+    (x, y, moving) => {
       const s = screen.current?.getBoundingClientRect();
       if (!s || x < s.left || y < s.top || x > s.right || y > s.bottom || !el.isConnected) return null;
       const origin = el.getBoundingClientRect();
-      const ins = insertionAt(el, x, y, (t) => {
+      const rectOf = (t: Element) => {
         const r = t.getBoundingClientRect();
         return {
           left: s.left + (r.left - origin.left) * scale,
@@ -130,7 +134,8 @@ export default function FocusView(props: Props) {
           width: r.width * scale,
           height: r.height * scale,
         };
-      });
+      };
+      const ins = insertionAt(el, x, y, rectOf, moving);
       return ins && { ...ins, scope: el };
     },
     [el, scale],
@@ -139,11 +144,12 @@ export default function FocusView(props: Props) {
     registerDrop?.(resolve);
     return () => registerDrop?.(null);
   }, [resolve, registerDrop]);
-  const insertion = dragging ? resolve(dragging.x, dragging.y) : null;
-  const pointAt = (e: React.PointerEvent | React.MouseEvent) => {
-    const r = (e.currentTarget as Element).getBoundingClientRect();
-    return hitTest(boxes, (e.clientX - r.left) / scale, (e.clientY - r.top) / scale);
+  const hit = (x: number, y: number) => {
+    const r = screen.current?.getBoundingClientRect();
+    return r ? hitTest(boxes, (x - r.left) / scale, (y - r.top) / scale) : null;
   };
+  const parts = usePartDrag({ root: () => el, selected, hit, resolve, onSelect: onSelectElement, onMove });
+  const insertion = dragging ? resolve(dragging.x, dragging.y) : parts.insertion;
   const hoverBox = hover && hover !== selected ? boxOf(hover) : undefined;
   const selectedBox = boxOf(selected);
   const count = node.elements.length;
@@ -166,6 +172,7 @@ export default function FocusView(props: Props) {
             {scale < 1 ? `${Math.round(scale * 100)}%` : "actual size"}
           </span>
           <span className="flex-1" />
+          {tools && <PartToolbar tools={tools} />}
           <div role="group" aria-label="Show outlines" className="flex items-center gap-1">
             {(["component", "element"] as const).map((kind) => (
               <button
@@ -180,16 +187,6 @@ export default function FocusView(props: Props) {
               </button>
             ))}
           </div>
-          {canEnter && (
-            <button
-              type="button"
-              onClick={onEnter}
-              aria-label={`Open ${node.label} to see its elements`}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
-            >
-              <SquareArrowOutUpRight size={12} /> See its elements
-            </button>
-          )}
           <button
             type="button"
             onClick={onShowPage}
@@ -212,19 +209,17 @@ export default function FocusView(props: Props) {
             {result === "ok" && (
               <div
                 role="application"
-                aria-label={`Parts of ${node.label}: hover to outline, click to select`}
+                aria-label={`Parts of ${node.label}: hover to outline, click to select, drag to move`}
                 data-screen=""
                 ref={screen}
-                className="absolute inset-0 cursor-crosshair"
+                className={`absolute inset-0 ${parts.drag ? "cursor-grabbing" : "cursor-crosshair"}`}
+                {...parts.handlers}
                 onPointerMove={(e) => {
-                  const target = pointAt(e);
+                  parts.handlers.onPointerMove(e);
+                  const target = hit(e.clientX, e.clientY);
                   setHover((prev) => (prev === target ? prev : target));
                 }}
                 onPointerLeave={() => setHover(null)}
-                onClick={(e) => {
-                  const target = pointAt(e);
-                  if (target) onSelectElement(target);
-                }}
               >
                 {markers
                   .filter((m) => show[m.kind])
@@ -244,7 +239,7 @@ export default function FocusView(props: Props) {
                 {insertion && screen.current && (
                   <InsertionMark insertion={insertion} origin={screen.current.getBoundingClientRect()} />
                 )}
-                {hoverBox && hover && (
+                {hoverBox && hover && !parts.drag && (
                   <Outline
                     box={hoverBox}
                     scale={scale}
@@ -264,6 +259,7 @@ export default function FocusView(props: Props) {
           )}
         </div>
       </section>
+      {parts.drag && <MoveChip drag={parts.drag} />}
     </div>
   );
 }

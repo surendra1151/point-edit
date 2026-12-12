@@ -1,11 +1,12 @@
 import { Component, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Draft } from "@point-edit/core";
+import { draftRoots } from "../../inspect/componentInfo";
 import { pageSheet } from "../../inspect/snapshot";
 
 /**
- * A draft rendered for real: the dev server serves its code from a
- * git-ignored preview file, and it mounts here in its own shadow root with
+ * A draft rendered for real: the dev server serves its file from
+ * `.point-edit/drafts/`, and it mounts here in its own shadow root with
  * the page's CSS (plus CSS for any Tailwind classes the page doesn't use
  * yet), laid out at a page-like width and scaled down to the card.
  */
@@ -40,7 +41,7 @@ type Props = {
   width: number;
   maxHeight: number;
   background: string;
-  /** Full size: you can use it and scroll it. Otherwise it's a picture-like thumbnail. */
+  /** Full size: you can select its parts, or use it and scroll it. Otherwise it's a picture-like thumbnail. */
   live?: boolean;
 };
 
@@ -82,8 +83,19 @@ export default function DraftPreview({ draft, revision, width, maxHeight, backgr
     } catch {
       // Unparsable CSS just leaves classes unstyled.
     }
-    shadow.adoptedStyleSheets = [pageSheet(), extra, own];
+    const adopt = () => (shadow.adoptedStyleSheets = [pageSheet(), extra, own]);
+    adopt();
+    window.addEventListener("pe:css", adopt);
+    return () => window.removeEventListener("pe:css", adopt);
   }, [draft.css]);
+
+  // At full size, its elements can be selected and changed like the page's.
+  useEffect(() => {
+    const shadow = host.current?.shadowRoot;
+    if (!live || !shadow) return;
+    draftRoots.add(shadow);
+    return () => void draftRoots.delete(shadow);
+  }, [live]);
 
   useEffect(() => {
     let cancelled = false;

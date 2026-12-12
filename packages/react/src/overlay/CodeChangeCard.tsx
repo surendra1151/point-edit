@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Code2, Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { Bot, Check, Code2, Copy, Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
+import { agentAvailable, shareTasks } from "../patch/agent";
 import { DiffView } from "./ChangesPanel";
 
 /**
@@ -23,7 +24,7 @@ type Stage =
   | { stage: "undone" }
   | { stage: "error"; error: string; retry: boolean; checks?: CodeCheck[] };
 
-type Plan = Extract<CodeChangeResponse, { ok: true }>;
+type Plan = Extract<CodeChangeResponse, { ok: true }> & { file?: string };
 
 /** A plan made elsewhere (placing or wiring a component): skips the warning and goes straight to review. */
 export type CodeJob = {
@@ -108,6 +109,14 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
   );
 }
 
+/** A reviewed plan as a prompt: every file and the exact diff, so any coding agent makes the same edit. */
+export const planPrompt = (plan: Pick<Plan, "summary" | "files">) =>
+  [
+    `Apply this change exactly as shown: ${plan.summary}`,
+    "It was planned from the running page by Point-and-Edit and passed its type, lint and React checks. Paths are relative to the app's root. Files whose diff only adds lines from line 1 are new. Change nothing else.",
+    ...plan.files.map((f) => `\n${f.file}\n\`\`\`diff\n${f.diff.trimEnd()}\n\`\`\``),
+  ].join("\n") + "\n";
+
 const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold";
 
 export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndone }: Props) {
@@ -115,7 +124,10 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
   const [anyway, setAnyway] = useState(false);
   const layout = job?.layout;
   const blocked = layout?.status === "fail" && !anyway;
-  const targetFile = job?.file ?? offer?.file ?? "";
+  // The plan knows best: beside a component, the change is in the file that uses it.
+  const [writtenFile, setWrittenFile] = useState<string | null>(null);
+  const targetFile = ("plan" in state && state.plan.file) || writtenFile || job?.file || offer?.file || "";
+  const [handed, setHanded] = useState<string | null>(null);
 
   const start = async () => {
     setState({ stage: "working" });
@@ -146,13 +158,16 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
   }, []);
 
   const write = async (plan: Plan) => {
+    const file = plan.file ?? targetFile;
+    setWrittenFile(file);
     setState({ stage: "writing", plan });
     const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId });
     if (!result.ok || result.action !== "write") {
       setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
       return;
     }
-    const broke = await pageBrokeAfterWrite(targetFile);
+    window.dispatchEvent(new Event("pe:written"));
+    const broke = await pageBrokeAfterWrite(file);
     if (broke) {
       const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId });
       setState({
@@ -168,10 +183,39 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
     setState({ stage: "written", applyId: result.applyId, summary: plan.summary, layout: moved.length ? moved : undefined });
     onWritten(plan.summary);
   };
+  /** For a coding agent instead of Write: the same reviewed diff, exactly. */
+  const handOff = async (plan: Plan, to: "agent" | "copy") => {
+    const prompt = planPrompt(plan);
+    if (to === "copy") {
+      const ok = await navigator.clipboard?.writeText(prompt).then(
+        () => true,
+        () => false,
+      );
+      return setHanded(ok ? "Copied. Paste it into Cursor, Claude Code or Codex." : "Couldn't copy to the clipboard.");
+    }
+    const main = plan.file ?? plan.files[0]?.file;
+    const result = await shareTasks([
+      {
+        id: `plan-${plan.planId}`,
+        kind: "request",
+        summary: plan.summary,
+        request: prompt,
+        target: plan.files.map((f) => f.file).join(", "),
+        file: main,
+        ops: [],
+        scope: "component",
+        instances: 1,
+        instanceIndex: 0,
+      },
+    ]);
+    setHanded(result.ok ? 'Sent. Ask your agent to "apply the Point-and-Edit changes".' : result.error);
+  };
   const undo = async (applyId: string) => {
     const result = await post<CodeWriteResponse>({ action: "undo", applyId });
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
-    if (result.ok) onUndone?.();
+    if (!result.ok) return;
+    window.dispatchEvent(new Event("pe:written"));
+    onUndone?.();
   };
 
   const file = targetFile.split("/").pop();
@@ -277,6 +321,11 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
         </button>
       </div>
 
+      {handed && (
+        <p role="status" className="mt-2 text-[11px] text-emerald-200">
+          {handed}
+        </p>
+      )}
       <div className="mt-3 flex justify-end gap-2">
         {state.stage === "offer" && (
           <>
@@ -290,6 +339,28 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
         )}
         {(state.stage === "review" || state.stage === "writing") && (
           <>
+            {state.stage === "review" && (
+              <span className="mr-auto flex items-center gap-1">
+                {agentAvailable() && (
+                  <button
+                    type="button"
+                    onClick={() => void handOff(state.plan, "agent")}
+                    title="Let your coding agent make this exact change (over MCP)"
+                    className={`${button} text-white/70 hover:bg-white/10`}
+                  >
+                    <Bot size={13} /> Send to agent
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handOff(state.plan, "copy")}
+                  title="Copy the exact change as a prompt for Cursor, Claude Code or Codex"
+                  className={`${button} text-white/70 hover:bg-white/10`}
+                >
+                  <Copy size={13} /> Copy for editor
+                </button>
+              </span>
+            )}
             <button type="button" onClick={onClose} className={`${button} text-white/70 hover:bg-white/10`}>
               Discard
             </button>

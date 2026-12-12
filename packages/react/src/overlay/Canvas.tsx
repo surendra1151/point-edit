@@ -1,28 +1,31 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronRight,
-  EyeOff,
-  Link2,
-  Maximize,
-  Minus,
-  MonitorPlay,
-  Plus,
-  Search,
-  SquarePlus,
-  SquareArrowOutUpRight,
-  Shapes,
-} from "lucide-react";
+import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
 import type { ElementKind, PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
 import FocusView, { type DropResolver } from "./FocusView";
-import { checkFit, kindLabel, layoutIssues, matchStyle, nameOf } from "./compose/elements";
+import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
+import {
+  checkFit,
+  checkMove,
+  classesOf,
+  kindLabel,
+  layoutIssues,
+  matchStyle,
+  nameOf,
+  respace,
+  spacingAt,
+  stepFrom,
+  taggedAt,
+  usagesOf,
+} from "./compose/elements";
+import type { PartTools } from "./compose/parts";
 import { DragChip, ElementMenu, ElementPalette } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { isTyping } from "../inspect/events";
-import { nearestSource, sourceOf } from "../inspect/componentInfo";
+import { draftIdOf, sourceOf } from "../inspect/componentInfo";
 import type { CodeJob } from "./CodeChangeCard";
 import {
   compose,
@@ -35,6 +38,7 @@ import {
   useDrafts,
   type End,
   type LinkChoice,
+  placesFor,
 } from "./compose/Compose";
 
 /**
@@ -187,9 +191,11 @@ type CardProps = {
   onToggle: (key: string, open: boolean) => void;
   /** Start dragging a link from this component to another card. */
   onStartLink?: (e: React.PointerEvent, node: MapNode) => void;
+  /** Opens the card's menu: add beside, replace, copy, move. */
+  onMenu?: (e: React.MouseEvent, node: MapNode) => void;
 };
 
-function Card({ card, active, version, background, mono, canEnter, onPick, onEnter, onToggle, onStartLink }: CardProps) {
+function Card({ card, active, version, background, mono, canEnter, onPick, onEnter, onToggle, onStartLink, onMenu }: CardProps) {
   const { node, folded } = card;
   const count = node.elements.length;
   const inside = node.children.length;
@@ -205,18 +211,8 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
       style={{ left: card.x, top: card.y, width: CARD_W, height: CARD_H }}
       onDoubleClick={() => canEnter && onEnter(node)}
     >
-      <button
-        type="button"
-        onClick={() => onPick(node)}
-        title={node.source ? `${node.source.file}:${node.source.line}` : undefined}
-        aria-label={`Select ${node.label}`}
-        tabIndex={-1}
-        className="block w-full overflow-hidden rounded-t-[11px] text-left"
-      >
-        {node.elements[0] && <Thumbnail el={node.elements[0]} version={version} background={background} />}
-      </button>
       <div
-        className={`flex h-[34px] items-center gap-1.5 border-t border-white/10 px-2.5 text-xs ${active ? "bg-amber-400/15 text-amber-100" : "text-white/85"}`}
+        className={`flex h-[34px] items-center gap-1.5 border-b border-white/10 rounded-t-[11px] px-2.5 text-xs ${active ? "bg-amber-400/15 text-amber-100" : "text-white/85"}`}
       >
         <button type="button" onClick={() => onPick(node)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           <span className={`truncate font-medium ${mono ? "font-mono" : ""}`}>{node.label}</span>
@@ -235,18 +231,30 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
             {inside}
           </button>
         )}
-        {canEnter && (
+        {onMenu && (
           <button
             type="button"
-            onClick={() => onEnter(node)}
-            aria-label={`Open ${node.label} to see its elements`}
-            title="Open (or double-click) to see its elements"
-            className="shrink-0 rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
+            onClick={(e) => onMenu(e, node)}
+            onDoubleClick={(e) => e.stopPropagation()}
+            aria-label={`Actions for ${node.label}${node.detail && node.kind !== "component" ? ` ${node.detail}` : ""}`}
+            aria-haspopup="dialog"
+            title={node.kind === "component" ? "Add beside, or replace" : "Copy or move to a component"}
+            className="shrink-0 rounded p-0.5 text-white/50 hover:bg-white/10 hover:text-white"
           >
-            <SquareArrowOutUpRight size={12} />
+            <MoreHorizontal size={14} />
           </button>
         )}
       </div>
+      <button
+        type="button"
+        onClick={() => onPick(node)}
+        title={node.source ? `${node.source.file}:${node.source.line}` : undefined}
+        aria-label={`Select ${node.label}`}
+        tabIndex={-1}
+        className="block w-full overflow-hidden rounded-b-[11px] text-left"
+      >
+        {node.elements[0] && <Thumbnail el={node.elements[0]} version={version} background={background} />}
+      </button>
       {onStartLink && (
         <button
           type="button"
@@ -371,7 +379,7 @@ export default function Canvas({
   const composeOn = Boolean(runtimeConfig().composeEndpoint);
   const { drafts, upsert, remove } = useDrafts(draftsVersion);
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
-  const [composer, setComposer] = useState<{ into: End | null; near?: string } | null>(null);
+  const [composer, setComposer] = useState<{ near?: string } | null>(null);
   const [linkMenu, setLinkMenu] = useState<{ source: End; target: End; at: { x: number; y: number } } | null>(null);
   const [linkDrag, setLinkDrag] = useState<{ source: End; from: { x: number; y: number }; to: { x: number; y: number } } | null>(
     null,
@@ -381,21 +389,43 @@ export default function Canvas({
   const DRAFT_SLOT = 520;
   const draftPos = (i: number) => ({ x: laneX, y: i * (DRAFT_SLOT + DRAFT_GAP) });
 
+  /** A page or draft element as a compose end; draft previews are tagged with their preview file. */
+  const endOf = useCallback(
+    (el: Element): End | null => {
+      const src = sourceOf(el);
+      if (!src) return null;
+      const label = nameOf(el).replace(/^the /, "");
+      const inDraft = draftIdOf(src.file);
+      if (inDraft) {
+        const d = drafts.find((x) => x.id === inDraft);
+        return {
+          draftId: inDraft,
+          line: src.line,
+          column: src.column,
+          label: d ? `${label} in ${d.name}` : label,
+          draft: true,
+        };
+      }
+      return {
+        file: src.file,
+        line: src.line,
+        column: src.column,
+        component: src.component,
+        usage: usagesOf(el),
+        label,
+        element: true,
+      };
+    },
+    [drafts],
+  );
   /** The selected element as a link target, when it has a source tag. */
   const selectedEnd = useMemo<End | null>(() => {
-    if (!selected) return null;
-    const { source } = nearestSource(selected);
-    if (!source) return null;
+    const el = taggedAt(selected);
+    const end = el && endOf(el);
+    if (!end || "draftId" in end) return end;
     const node = selectedKey ? byKey.get(selectedKey)?.node : undefined;
-    return {
-      file: source.file,
-      line: source.line,
-      column: source.column,
-      component: source.component,
-      label: node?.label ?? source.component ?? selected.tagName.toLowerCase(),
-      element: node ? node.kind !== "component" : true,
-    };
-  }, [selected, selectedKey, byKey]);
+    return { ...end, label: node?.label ?? end.label, element: node ? node.kind !== "component" : true };
+  }, [selected, selectedKey, byKey, endOf]);
 
   const endForCard = useCallback(
     (key: string): End | null => {
@@ -405,12 +435,12 @@ export default function Canvas({
       }
       const node = byKey.get(key)?.node;
       if (!node?.source) return null;
-      const { file, line, column, component } = node.source;
       const element = node.kind !== "component";
       const label = element && node.detail ? `${node.label} “${node.detail.slice(0, 24)}”` : node.label;
-      return { file, line, column, component, label, element };
+      const end = node.elements[0] ? endOf(node.elements[0]) : null;
+      return end && { ...end, label, element };
     },
-    [byKey, drafts],
+    [byKey, drafts, endOf],
   );
 
   const toBoard = (clientX: number, clientY: number) => {
@@ -485,7 +515,7 @@ export default function Canvas({
       } else setNote(r.ok ? null : r.error);
       return;
     }
-    review(target.file, () =>
+    review(fileOfEnd(target, choice.mode === "place" ? choice.position : "inside-end"), () =>
       compose(
         choice.mode === "place"
           ? { action: "place", source: strip(source), target: strip(target), position: choice.position }
@@ -504,7 +534,9 @@ export default function Canvas({
   type Drop = { anchor: Element; position: PlacePosition; scope: Element };
   const [palette, setPalette] = useState(false);
   const [elementRequest, setElementRequest] = useState("");
-  const [elementDrag, setElementDrag] = useState<{ kind: ElementKind; x: number; y: number } | null>(null);
+  const [elementDrag, setElementDrag] = useState<{ kind: ElementKind; x: number; y: number; sx: number; sy: number } | null>(
+    null,
+  );
   const [elementMenu, setElementMenu] = useState<{
     kind: ElementKind;
     label: string;
@@ -518,27 +550,6 @@ export default function Canvas({
     dropZone.current = resolve;
   }, []);
 
-  /** A page or draft element as a compose end; draft previews are tagged with their preview file. */
-  const endOf = useCallback(
-    (el: Element): End | null => {
-      const src = sourceOf(el);
-      if (!src) return null;
-      const label = nameOf(el).replace(/^the /, "");
-      const inDraft = /(?:^|\/)\.point-edit\/drafts\/([\w-]+)\.[jt]sx?$/.exec(src.file);
-      if (inDraft) {
-        const d = drafts.find((x) => x.id === inDraft[1]);
-        return {
-          draftId: inDraft[1],
-          line: src.line,
-          column: src.column,
-          label: d ? `${label} in ${d.name}` : label,
-          draft: true,
-        };
-      }
-      return { file: src.file, line: src.line, column: src.column, component: src.component, label, element: true };
-    },
-    [drafts],
-  );
   /** The root of the component an element belongs to: what a new element's fit is checked in. */
   const componentRoot = (el: Element) => {
     const name = sourceOf(el)?.component;
@@ -547,13 +558,13 @@ export default function Canvas({
     return at;
   };
   /** A draft card's (or full-size view's) outer element, inside its preview. */
-  const draftRootEl = (draftId: string) => {
+  const draftRootEl = (draftId: string, full = false) => {
     const scope = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
-    return (
+    const at = (within: string) =>
       (scope ?? document)
-        .querySelector(`[data-card="draft:${draftId}"] [data-draft-preview]`)
-        ?.shadowRoot?.querySelector("[data-frame] > *") ?? null
-    );
+        .querySelector(`${within} [data-draft-preview="${draftId}"]`)
+        ?.shadowRoot?.querySelector("[data-frame] > *") ?? null;
+    return (full ? at('[aria-label$=", full size"]') : null) ?? at("[data-card]");
   };
 
   const addElement = async (kind: ElementKind, drop: Drop) => {
@@ -567,6 +578,9 @@ export default function Canvas({
         : Array.from(drop.anchor.children)),
     ];
     const { matched, ...spec } = matchStyle(kind, near, [drop.scope, document]);
+    // Vertical spacing follows the new neighbours, not the element whose look it copies.
+    const spacing = spacingAt(drop.anchor, drop.position);
+    if (spacing !== undefined) spec.className = respace(classesOf(spec).join(" "), spacing);
     const where = { before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[
       drop.position
     ];
@@ -596,16 +610,29 @@ export default function Canvas({
       return void run();
     }
 
-    // Your files: a reviewed plan, with the fit measured before (when it's from the palette) and after writing.
-    const scopeId = drop.scope.getAttribute(POINT_EDIT.attr);
-    const beforeIssues = layoutIssues(drop.scope);
-    const afterWrite = async () => {
-      const scope = scopeId ? document.querySelector(`[${POINT_EDIT.attr}="${CSS.escape(scopeId)}"]`) : null;
-      return scope ? [...layoutIssues(scope)].filter((i) => !beforeIssues.has(i)) : [];
-    };
-    const problems = request ? null : await checkFit(drop.anchor, drop.position, spec, drop.scope);
-    review(end.file, () => compose(body), {
-      afterWrite,
+    const scope = scopeFor(drop);
+    const problems = request ? null : await checkFit(drop.anchor, drop.position, spec, scope);
+    review(fileOfEnd(end, drop.position), () => compose(body), measured(scope, problems));
+  };
+
+  /** Beside a component's outer element, the layout to check is the parent's. */
+  const scopeFor = (drop: Drop) => {
+    const beside = drop.position === "before" || drop.position === "after";
+    const holder = beside && componentRoot(drop.anchor) === drop.anchor ? taggedAt(drop.anchor.parentElement) : null;
+    return holder ? componentRoot(holder) : drop.scope;
+  };
+  /** The file to name while a plan is made: the parent's when the change goes beside a component. */
+  const fileOfEnd = (end: End, position: PlacePosition) =>
+    "draftId" in end ? "" : ((position === "before" || position === "after") && end.usage?.[0].file) || end.file;
+  /** The fit, measured before writing (`problems`, when known) and again on the reloaded page. */
+  const measured = (scope: Element, problems: string[] | null): Partial<CodeJob> => {
+    const scopeId = scope.getAttribute(POINT_EDIT.attr);
+    const before = layoutIssues(scope);
+    return {
+      afterWrite: async () => {
+        const now = scopeId ? document.querySelector(`[${POINT_EDIT.attr}="${CSS.escape(scopeId)}"]`) : null;
+        return now ? [...layoutIssues(now)].filter((i) => !before.has(i)) : [];
+      },
       layout: problems
         ? {
             id: "layout",
@@ -615,10 +642,168 @@ export default function Canvas({
             note: "Measured in the page before writing",
           }
         : undefined,
-    });
+    };
   };
 
+  /** Moves or copies an existing element: the JSX goes where the line showed, with spacing that fits there. */
+  const moveElement = async (el: Element, drop: Drop, options: { copy?: boolean; request?: string } = {}) => {
+    const { copy, request } = options;
+    const source = endOf(el);
+    const target = endOf(drop.anchor);
+    if (!source || !target) return setNote("That part has no source tag, so its code can't be moved.");
+    const spacing = spacingAt(drop.anchor, drop.position, el);
+    const label = nameOf(el).replace(/^the /, "");
+    const run = () =>
+      compose({
+        action: "move",
+        source: strip(source),
+        target: strip(target),
+        position: drop.position,
+        copy,
+        spacing,
+        request,
+        label,
+        // Beside a component, or into it: its name. Beside an element: the element's.
+        near:
+          drop.anchor === componentRoot(drop.anchor)
+            ? ("component" in target && target.component) || undefined
+            : `the ${nameOf(drop.anchor).replace(/^the /, "")}`,
+      });
+    const scope = scopeFor(drop);
+    const sameTree = el.getRootNode() === drop.anchor.getRootNode();
+    const problems =
+      sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scope, { copy, spacing }) : null;
+    if ("draftId" in target) {
+      const go = async () => {
+        setConfirm(null);
+        if (request) setNote(`The AI is adapting the ${label}…`);
+        const r = await run();
+        if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
+          upsert(r.draft);
+          setNote(`${copy ? "Copied" : "Moved"} the ${label}.`);
+        } else setNote(r.ok ? null : r.error);
+      };
+      if (problems?.length) return setConfirm({ title: `The ${label} doesn't fit there`, problems, go: () => void go() });
+      return void go();
+    }
+    review(fileOfEnd(target, drop.position), run, measured(scope, request ? null : problems));
+  };
+
+  const [tidying, setTidying] = useState(false);
+  const tidy = async (root: Element) => {
+    const end = endOf(root);
+    if (!end) return setNote("That component has no source tag.");
+    const problems = [...layoutIssues(root)];
+    if (!("draftId" in end)) {
+      const target = strip(end);
+      return review(end.file, () => compose({ action: "tidy", target, problems }), measured(root, null));
+    }
+    setTidying(true);
+    setNote("The AI is tidying the layout…");
+    const r = await compose({ action: "tidy", target: strip(end), problems });
+    setTidying(false);
+    if (r.ok && r.action === "revise") {
+      upsert(r.draft);
+      setNote(`Tidied: ${r.draft.summary}`);
+    } else setNote(r.ok ? null : r.error);
+  };
+
+  // ── Card menus: add beside, replace, copy to, move to ──────────────────────
+  const [cardMenu, setCardMenu] = useState<{ el: Element; end: End; actions: CardAction[]; at: { x: number; y: number } } | null>(
+    null,
+  );
+  const components = useMemo(() => {
+    const seen = new Map<string, { label: string; el: Element }>();
+    for (const n of flattenUi(nodes)) {
+      const key = n.source && `${n.source.file}#${n.source.component}`;
+      if (key && n.kind === "component" && n.elements[0] && !seen.has(key)) seen.set(key, { label: n.label, el: n.elements[0] });
+    }
+    return seen;
+  }, [nodes]);
+  const menuPicks = (): { components: Pick[]; targets: Pick[] } => {
+    const draftPicks = shownDrafts.map((d) => ({
+      key: `draft:${d.id}`,
+      label: d.name,
+      draft: true,
+      places: placesFor({ draftId: d.id, label: d.name }),
+    }));
+    const pagePicks = [...components].flatMap(([key, { label, el }]) => {
+      const end = endOf(el);
+      return end ? [{ key, label, draft: false, places: placesFor({ ...end, element: false }) }] : [];
+    });
+    const own =
+      cardMenu && components.get(cardMenu.end && "file" in cardMenu.end ? `${cardMenu.end.file}#${cardMenu.end.component}` : "");
+    // The component itself, and the app that holds it, can't go beside or inside it.
+    const usable = pagePicks.filter(
+      (p) => !components.get(p.key)!.el.contains(own?.el ?? cardMenu?.el ?? null) && components.get(p.key)!.el !== own?.el,
+    );
+    return { components: [...draftPicks, ...usable], targets: [...pagePicks, ...draftPicks] };
+  };
+  const menuPlaces = (node: MapNode) => {
+    const end = node.elements[0] && endOf(node.elements[0]);
+    return end ? placesFor({ ...end, element: node.kind !== "component" }) : [];
+  };
+  const openMenu = (e: React.MouseEvent, el: Element, label: string, actions: CardAction[]) => {
+    const end = endOf(el);
+    if (!end) return setNote("That card has no source tag, so its code can't be changed.");
+    const r = e.currentTarget.getBoundingClientRect();
+    setCardMenu({ el, end: { ...end, label, element: actions.includes("copy") }, actions, at: { x: r.left, y: r.bottom + 6 } });
+  };
+  const chooseFromMenu = (choice: CardChoice) => {
+    const menu = cardMenu;
+    setCardMenu(null);
+    if (!menu) return;
+    const draftId = choice.key.startsWith("draft:") ? choice.key.slice(6) : null;
+    if (choice.action === "copy" || choice.action === "move") {
+      const anchor = draftId ? draftRootEl(draftId) : components.get(choice.key)?.el;
+      if (!anchor) return setNote("That component isn't showing right now.");
+      return void moveElement(
+        menu.el,
+        { anchor, position: choice.position, scope: anchor },
+        { copy: choice.action === "copy", request: choice.request },
+      );
+    }
+    const picked = draftId ? null : components.get(choice.key);
+    const source: End | null = draftId
+      ? { draftId, label: drafts.find((d) => d.id === draftId)?.name ?? "Draft", draft: true }
+      : picked
+        ? { ...endOf(picked.el)!, label: picked.label }
+        : null;
+    if (!source) return;
+    if (choice.action === "add") return void link(source, menu.end, { mode: "place", position: choice.position });
+    review(fileOfEnd(menu.end, "after"), () => compose({ action: "replace", source: strip(source), target: strip(menu.end) }));
+  };
+
+  /** Moving and tidying for an open full-size view. */
+  const toolsFor = (root: Element | null | undefined): PartTools | undefined => {
+    if (!composeOn) return undefined;
+    const part = taggedAt(selected);
+    const inside = Boolean(root && part && part !== root && root.contains(part));
+    return {
+      canStep: (by) => Boolean(inside && stepFrom(part!, by)),
+      onStep: (by) => {
+        const to = stepFrom(part!, by);
+        if (to && root) void moveElement(part!, { ...to, scope: root });
+      },
+      onSend: inside ? (e) => openMenu(e, part!, nameOf(part!).replace(/^the /, ""), ["copy", "move"]) : null,
+      onTidy: () => root && void tidy(root),
+      tidying,
+    };
+  };
+
+  /** A click on a palette tile (or Enter): add it to the open draft, else to the selected card or part. */
   const pickElement = (kind: ElementKind) => {
+    if (draftOpen) {
+      // A part selected in it: around that. Else in the draft itself.
+      const root = draftRootEl(draftOpen, true);
+      const part = taggedAt(selected);
+      if (root && part && part !== root && root.contains(part)) {
+        const end = endOf(part);
+        if (end) return setElementMenu({ kind, label: end.label, anchor: part, draft: false, at: { x: 270, y: 110 } });
+      }
+      const d = drafts.find((x) => x.id === draftOpen);
+      if (root && d) return setElementMenu({ kind, label: d.name, anchor: root, draft: true, at: { x: 270, y: 110 } });
+    }
     if (!selected) return setNote(`Select a card or a part first, or drag the ${kindLabel(kind).toLowerCase()} where it goes.`);
     const end = endOf(selected);
     if (!end) return setNote("That part has no source tag to add to.");
@@ -629,8 +814,11 @@ export default function Canvas({
     if (!elementDrag) return;
     const kind = elementDrag.kind;
     const move = (e: PointerEvent) => setElementDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY } : d));
+    const { sx, sy } = elementDrag;
     const up = (e: PointerEvent) => {
       setElementDrag(null);
+      // Barely moved: a click, which adds to what's selected.
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return pickElement(kind);
       const drop = dropZone.current?.(e.clientX, e.clientY);
       if (drop) return void addElement(kind, drop);
       const shadow = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
@@ -916,11 +1104,26 @@ export default function Canvas({
                 onEnter={enter}
                 onToggle={toggle}
                 onStartLink={
-                  composeOn && card.node.kind === "component" && card.node.source
+                  composeOn && !groups && card.node.kind === "component" && card.node.source
                     ? (e, node) => {
                         const end = endForCard(node.key);
                         if (end) startLink(e, end);
                       }
+                    : undefined
+                }
+                onMenu={
+                  composeOn && card.node.elements[0] && sourceOf(card.node.elements[0])
+                    ? (e, node) =>
+                        openMenu(
+                          e,
+                          node.elements[0],
+                          node.label,
+                          node.kind !== "component"
+                            ? ["copy", "move"]
+                            : menuPlaces(node).length > 2
+                              ? ["add", "replace"]
+                              : ["add"],
+                        )
                     : undefined
                 }
               />
@@ -951,7 +1154,7 @@ export default function Canvas({
                   x={at.x}
                   y={at.y}
                   background={background}
-                  linkTarget={selectedEnd}
+                  linkTarget={groups || (selectedEnd && "draftId" in selectedEnd) ? null : selectedEnd}
                   onRevised={(d) => upsert(d)}
                   onDiscard={() => remove([draft.id])}
                   onCreate={() => review(draft.file, () => compose({ action: "create", draftId: draft.id }))}
@@ -962,7 +1165,7 @@ export default function Canvas({
                       at: { x: window.innerWidth / 2 - 140, y: 140 },
                     })
                   }
-                  onStartDrag={(e) => startLink(e, { draftId: draft.id, label: draft.name, draft: true })}
+                  onStartDrag={groups ? undefined : (e) => startLink(e, { draftId: draft.id, label: draft.name, draft: true })}
                   onOpen={() => {
                     setFocus(null);
                     setDraftOpen(draft.id);
@@ -999,13 +1202,13 @@ export default function Canvas({
           version={version}
           background={background}
           area={area()}
-          canEnter={!enteredNode && !groups && focusCard.node.kind === "component"}
-          onEnter={() => enter(focusCard.node)}
           onSelectElement={onSelectElement}
           dragging={elementDrag}
           registerDrop={registerDrop}
           onShowPage={onShowPage}
           onClose={() => setFocus(null)}
+          tools={sourceOf(focusEl) ? toolsFor(focusEl) : undefined}
+          onMove={composeOn ? (el, drop) => void moveElement(el, drop) : undefined}
         />
       )}
 
@@ -1014,9 +1217,13 @@ export default function Canvas({
           draft={openDraft}
           background={background}
           area={area()}
+          selected={selected}
+          onSelectElement={onSelectElement}
           onClose={() => setDraftOpen(null)}
           dragging={elementDrag}
           registerDrop={registerDrop}
+          tools={toolsFor(draftRootEl(openDraft.id, true))}
+          onMove={(el, drop) => void moveElement(el, drop)}
         />
       )}
 
@@ -1114,72 +1321,27 @@ export default function Canvas({
             </button>
             <button
               type="button"
-              onClick={() =>
-                setComposer({ into: null, near: selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined })
-              }
+              onClick={() => setComposer({ near: selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined })}
               title="Describe a new component; the AI drafts it on the canvas"
               className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
             >
               <SquarePlus size={13} /> New component
             </button>
-            {selectedEnd && (
-              <button
-                type="button"
-                onClick={() => setComposer({ into: selectedEnd, near: "file" in selectedEnd ? selectedEnd.file : undefined })}
-                title={`Describe something to add inside ${selectedEnd.label}`}
-                className="inline-flex max-w-[180px] items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
-              >
-                <Plus size={13} /> <span className="truncate">Add to {selectedEnd.label}</span>
-              </button>
-            )}
-            {selectedEnd && shownDrafts.length > 0 && (
-              <select
-                aria-label={`Link a draft to ${selectedEnd.label}`}
-                value=""
-                onChange={(e) => {
-                  const d = shownDrafts.find((x) => x.id === e.target.value);
-                  if (d)
-                    setLinkMenu({
-                      source: { draftId: d.id, label: d.name, draft: true },
-                      target: selectedEnd,
-                      at: { x: 16, y: 104 },
-                    });
-                }}
-                className="max-w-[160px] rounded-md border border-white/15 bg-neutral-900 px-1.5 py-1 text-xs text-white"
-              >
-                <option value="">Link a draft here…</option>
-                {shownDrafts.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
         )}
-        <button
-          type="button"
-          onClick={onShowPage}
-          title="Back to the live page (C)"
-          className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-2 py-1 font-semibold text-black hover:bg-amber-300"
-        >
-          <MonitorPlay size={13} /> Live page
-        </button>
       </div>
 
       {composer && (
         <ComposerPanel
-          key={composer.into ? `into:${composer.into.label}` : "new"}
-          into={composer.into}
           near={composer.near}
-          onDrafted={(draft, intent) => {
-            upsert(draft, intent);
+          onDrafted={(draft) => {
+            upsert(draft);
             setFocus(null);
             setReveal(draft.id);
             setNote(
               draft.model === "none"
                 ? `Started ${draft.name}. Open it full size and drag elements in from Add element.`
-                : `Drafted ${draft.name}. ${intent ? `Check it, then Add to ${intent.label}.` : "Drag its handle onto a card to link it."}`,
+                : `Drafted ${draft.name}. Drag its handle onto a card, or use its Link to, to put it on the page.`,
             );
             if (draft.model === "none") setPalette(true);
           }}
@@ -1192,13 +1354,15 @@ export default function Canvas({
           onRequest={setElementRequest}
           onStartDrag={(e, kind) => {
             e.preventDefault();
-            setElementDrag({ kind, x: e.clientX, y: e.clientY });
+            setElementDrag({ kind, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
           }}
           onPick={pickElement}
           onClose={() => setPalette(false)}
         />
       )}
-      {elementDrag && <DragChip kind={elementDrag.kind} x={elementDrag.x} y={elementDrag.y} />}
+      {elementDrag && Math.hypot(elementDrag.x - elementDrag.sx, elementDrag.y - elementDrag.sy) >= 5 && (
+        <DragChip kind={elementDrag.kind} x={elementDrag.x} y={elementDrag.y} />
+      )}
       {elementMenu && (
         <ElementMenu
           kind={elementMenu.kind}
@@ -1213,6 +1377,23 @@ export default function Canvas({
             })
           }
           onClose={() => setElementMenu(null)}
+        />
+      )}
+      {cardMenu && (
+        <CardMenu
+          key={cardMenu.end.label}
+          label={cardMenu.end.label}
+          at={cardMenu.at}
+          actions={cardMenu.actions}
+          {...menuPicks()}
+          places={placesFor(cardMenu.end)}
+          onChoose={chooseFromMenu}
+          onNew={() => {
+            const near = "file" in cardMenu.end ? cardMenu.end.file : undefined;
+            setCardMenu(null);
+            setComposer({ near });
+          }}
+          onClose={() => setCardMenu(null)}
         />
       )}
       {confirm && (

@@ -40,6 +40,13 @@ export default function CodeView({ source }: { source: SourceLocation }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const marked = useRef<HTMLDivElement | null>(null);
   const endpoint = runtimeConfig().sourceEndpoint;
+  // Read it again when a change was written or undone.
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const again = () => setVersion((v) => v + 1);
+    window.addEventListener("pe:written", again);
+    return () => window.removeEventListener("pe:written", again);
+  }, []);
 
   useEffect(() => {
     if (!endpoint) return;
@@ -57,7 +64,7 @@ export default function CodeView({ source }: { source: SourceLocation }) {
         if (!controller.signal.aborted) setState({ status: "error", error: `Couldn't load the code: ${String(err)}` });
       });
     return () => controller.abort();
-  }, [endpoint, source.file, source.line, source.column]);
+  }, [endpoint, source.file, source.line, source.column, version]);
 
   useEffect(() => {
     if (state.status !== "ready") return;

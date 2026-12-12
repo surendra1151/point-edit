@@ -299,6 +299,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+/** Drafts (and their manifest) live in `.point-edit/`. */
+const isDraftFile = (root: string, file: string) => path.relative(root, file).split(path.sep)[0] === ".point-edit";
+
 /** Safe to embed in an inline <script>. */
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
@@ -348,12 +351,25 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       // New components drafted by the AI, previewed live, then placed or wired through reviewed plans.
       const compose = provider ? createComposeService(root, provider, apply) : null;
+      // The canvas imports a draft as soon as it hears back, before Vite's watcher has seen the new file.
+      const draftTimes = new Map<string, number>();
+      const refreshDrafts = () => {
+        for (const [file, modules] of server.moduleGraph.fileToModulesMap) {
+          if (!isDraftFile(root, file)) continue;
+          const changed = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+          if (draftTimes.get(file) === changed) continue;
+          draftTimes.set(file, changed);
+          // Marked as a hot update, so drafts that import this one get its new version too.
+          for (const mod of modules) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+        }
+      };
       server.middlewares.use(DEV_COMPOSE_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!compose) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
           const result = await compose.handle(JSON.parse(await readBody(req)) as ComposeRequest);
+          refreshDrafts();
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
@@ -459,6 +475,15 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "Bad request" });
         }
       });
+    },
+
+    // Tailwind watches every file it scans, so saving a draft would reload the whole page and lose
+    // what's open on the canvas. The canvas loads a draft's new code itself.
+    hotUpdate: {
+      order: "pre",
+      handler({ file }) {
+        if (isDraftFile(config.root, file)) return [];
+      },
     },
 
     async transform(code, id) {

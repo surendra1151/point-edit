@@ -12,7 +12,7 @@ import type {
   PlacePosition,
 } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "../apply.js";
-import { failed, runChecks } from "../code/checks.js";
+import { failed, parseCode, runChecks } from "../code/checks.js";
 import { gatherCodeContext } from "../code/context.js";
 import { reviewChange } from "../code/review.js";
 import { suggestCodeChange } from "../codeChange.js";
@@ -20,12 +20,14 @@ import { unifiedDiff } from "../diff.js";
 import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "../handler.js";
 import { compileUtilities } from "../tailwind.js";
 import { blankComponent, elementJsx, elementLabel, isElementSpec } from "./elements.js";
-import { exportKind, importLine, importPath, placeJsx } from "./place.js";
+import { jsxAt, moveJsx, type Spot } from "./move.js";
+import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
+import { DRAFT_DIR, createDraftStore, previewUrl } from "./store.js";
 
 /**
  * Compose: the AI drafts a new component from a description. The draft is
  * checked like any code change (types, React rules, safety, accessibility,
- * an AI review), then served from a git-ignored preview file so the canvas
+ * an AI review), then saved in `.point-edit/drafts/` (see store.ts) so the canvas
  * renders it live. Nothing in your source changes until you link it (place
  * or wire) or create it, and then only through a reviewed plan.
  */
@@ -46,7 +48,6 @@ Answer with a JSON object only: {"name": "<PascalCase>", "summary": "<one short 
 const MAX_ATTEMPTS = 4;
 const MAX_TOKENS = 12_000;
 const NAME = /^[A-Z][A-Za-z0-9]{1,40}$/;
-const DRAFT_DIR = path.join(".point-edit", "drafts");
 
 type State = { draft: Draft; messages: ChatMessage[] };
 
@@ -96,32 +97,48 @@ function readAnswer(content: string): { name: string; summary: string; code: str
 
 export function createComposeService(root: string, config: ProviderConfig, apply: ReturnType<typeof createApplyService>) {
   const drafts = new Map<string, State>();
-  const dir = path.join(root, DRAFT_DIR);
-  // Previews from an earlier dev server session are stale.
-  fs.rmSync(dir, { recursive: true, force: true });
-
-  const previewFile = (id: string) => path.join(dir, `${id}${path.extname(drafts.get(id)?.draft.file ?? ".tsx") || ".tsx"}`);
-  const futureFiles = (except?: string) =>
-    new Map(
-      [...drafts.values()].filter((s) => s.draft.id !== except).map((s) => [s.draft.file.replace(/\.[jt]sx?$/, ""), s.draft.id]),
-    );
-
-  /** Write the preview file: relative imports point at other drafts' previews or the project's real files. */
-  function writePreview(draft: Draft) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, ".gitignore"), "*\n");
-    const others = futureFiles(draft.id);
-    const code = draft.code.replace(
-      /(from\s+|import\s*\(\s*)(["'])(\.{1,2}\/[^"']+)\2/g,
-      (_m, lead: string, q: string, spec: string) => {
-        const target = path.posix.normalize(path.posix.join(path.posix.dirname(draft.file), spec)).replace(/\.[jt]sx?$/, "");
-        const draftId = others.get(target);
-        const ext = draftId ? path.extname(drafts.get(draftId)!.draft.file) : "";
-        return `${lead}${q}${draftId ? `/${DRAFT_DIR.split(path.sep).join("/")}/${draftId}${ext}` : `/${target}`}${q}`;
-      },
-    );
-    fs.writeFileSync(previewFile(draft.id), code);
+  const store = createDraftStore(root);
+  const all = () => [...drafts.values()].map((s) => s.draft);
+  const save = () => store.save(all());
+  for (const draft of store.load((name, ext) => `${folderFor().folder}/${name}${ext}`)) {
+    const written = resolveProjectFile(root, draft.file);
+    // Already written to the project as it is: it's a real component now.
+    if (written && fs.existsSync(written) && fs.readFileSync(written, "utf8") === draft.code) store.remove(draft);
+    else drafts.set(draft.id, { draft, messages: [] });
   }
+
+  let syncing: Promise<void> | null = null;
+  /** Drafts edited in an editor (or just loaded) get their checks and CSS again. */
+  const sync = () =>
+    (syncing ??= (async () => {
+      for (const { draft } of [...drafts.values()]) {
+        const code = store.read(draft, all());
+        if (code === null) {
+          forget(draft.id);
+          continue;
+        }
+        const edited = code !== draft.code;
+        if (!edited && draft.css !== null && draft.checks.length) continue;
+        draft.code = code;
+        const checks = edited || !draft.checks.length ? await checkDraft(draft, code) : draft.checks;
+        const css = await compileUtilities(classCandidates(code), root).catch(() => "");
+        // Changed while this waited: that change brought its own checks and CSS.
+        if (draft.code === code) Object.assign(draft, { checks, css });
+      }
+      save();
+    })().finally(() => (syncing = null)));
+  const checkDraft = (draft: Draft, code: string) =>
+    runChecks({
+      root,
+      file: draft.file,
+      absolute: path.resolve(root, draft.file),
+      before: "",
+      after: code,
+      packages: gatherCodeContext(root, path.resolve(root, draft.file), draft.description).packages,
+      extraFiles: new Map(
+        allDescendants(draft.id).map((d) => [path.resolve(root, drafts.get(d)!.draft.file), drafts.get(d)!.draft.code]),
+      ),
+    });
 
   const allDescendants = (id: string, seen = new Set<string>()): string[] => {
     for (const child of drafts.get(id)?.draft.children ?? []) {
@@ -238,26 +255,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     };
   }
 
+  /** The id is the draft's file name, so it starts with the component's. */
+  const newId = (name: string) => `${name}-${randomUUID().slice(0, 4)}`;
+
   async function finish(draft: Draft): Promise<Draft> {
+    // Saved before anything waits: a list from another tab meanwhile reads the files.
+    save();
     draft.css = await compileUtilities(classCandidates(draft.code), root).catch(() => null);
-    writePreview(draft);
-    // Drafts that render this one refresh their imports too.
-    for (const s of drafts.values()) if (s.draft.children.includes(draft.id)) writePreview(s.draft);
     return draft;
   }
 
-  async function newDraft(description: string, name?: string, near?: string): Promise<ComposeResponse> {
-    if (!description?.trim()) return { ok: false, error: "Describe the component first." };
-    if (name && !NAME.test(name)) return { ok: false, error: "The name must be PascalCase, like PricingCard." };
-    const nearFile = near && resolveProjectFile(root, near) && fs.existsSync(path.resolve(root, near)) ? near : null;
-    const folder = nearFile
-      ? path.posix.dirname(nearFile)
-      : fs.existsSync(path.join(root, "src", "components"))
-        ? "src/components"
-        : "src";
-    const ext = nearFile?.endsWith(".jsx") ? ".jsx" : ".tsx";
-    const fileFor = (n: string) => `${folder}/${n}${ext}`;
-    const sample = fileFor(name ?? "NewComponent");
+  /** The opening of a drafting conversation: the project's context and what to build. */
+  function briefing(sample: string, description: string, name?: string, nearFile?: string | null) {
     const context = gatherCodeContext(root, path.resolve(root, sample), description);
     const reusable = projectComponents(root, sample);
     const messages: ChatMessage[] = [
@@ -270,7 +279,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           nearFile
             ? `Match the style of ${nearFile}:\n${fs.readFileSync(path.resolve(root, nearFile), "utf8").split("\n").slice(0, 120).join("\n")}`
             : "",
-          `The file will be ${folder}/<Name>${ext}.`,
+          `The file will be ${path.posix.dirname(sample)}/<Name>${path.extname(sample)}.`,
           name ? `Name it ${name}.` : "",
           `Describe it: ${description.slice(0, 1000)}`,
         ]
@@ -278,9 +287,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           .join("\n\n"),
       },
     ];
+    return { messages, reusable };
+  }
+
+  async function newDraft(description: string, name?: string, near?: string): Promise<ComposeResponse> {
+    if (!description?.trim()) return { ok: false, error: "Describe the component first." };
+    if (name && !NAME.test(name)) return { ok: false, error: "The name must be PascalCase, like PricingCard." };
+    const { folder, ext, nearFile } = folderFor(near);
+    const fileFor = (n: string) => `${folder}/${n}${ext}`;
+    const { messages, reusable } = briefing(fileFor(name ?? "NewComponent"), description, name, nearFile);
     const result = await generate(messages, description, name ?? null, fileFor);
     if (!result.ok) return { ok: false, error: result.error, checks: result.checks };
-    const id = randomUUID().slice(0, 8);
+    const id = newId(result.name);
     const draft: Draft = {
       id,
       name: result.name,
@@ -288,7 +306,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       description,
       summary: result.summary,
       code: result.code,
-      previewUrl: `/${DRAFT_DIR.split(path.sep).join("/")}/${id}${ext}`,
+      previewUrl: previewUrl({ id, file: result.file }),
       css: null,
       checks: result.checks,
       review: result.review,
@@ -303,11 +321,14 @@ export function createComposeService(root: string, config: ProviderConfig, apply
 
   async function revise(draftId: string, request: string): Promise<ComposeResponse> {
     const state = drafts.get(draftId);
-    if (!state) return { ok: false, error: "That draft is gone (the dev server may have restarted)." };
+    if (!state) return { ok: false, error: "That draft is gone (it may have been discarded or written)." };
     if (!request?.trim()) return { ok: false, error: "Say what to change." };
     // Revisions start from the current code (it may include placed children), not the whole history.
     const messages: ChatMessage[] = [
-      ...state.messages.slice(0, 2),
+      // A draft loaded from disk, or built by hand, has no conversation yet.
+      ...(state.messages.length
+        ? state.messages.slice(0, 2)
+        : briefing(state.draft.file, state.draft.description, state.draft.name).messages),
       {
         role: "assistant",
         content: JSON.stringify({ name: state.draft.name, summary: state.draft.summary, code: state.draft.code }),
@@ -337,12 +358,16 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return { ok: true, action: "revise", draft: await finish(state.draft) };
   }
 
+  function forget(draftId: string) {
+    drafts.delete(draftId);
+    for (const s of drafts.values()) s.draft.children = s.draft.children.filter((c) => c !== draftId);
+  }
   function discard(draftId: string) {
     const state = drafts.get(draftId);
     if (!state) return;
-    fs.rmSync(previewFile(draftId), { force: true });
-    drafts.delete(draftId);
-    for (const s of drafts.values()) s.draft.children = s.draft.children.filter((c) => c !== draftId);
+    store.remove(state.draft);
+    forget(draftId);
+    save();
   }
 
   /** What a link starts from: its name, file, code (for a draft), and how to import it. */
@@ -373,21 +398,26 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     draftIds: string[],
     summary: string,
   ): Promise<ComposeResponse> {
-    const absolute = path.resolve(root, mainFile);
     const extraFiles = new Map(entries.filter((e) => e.create).map((e) => [path.resolve(root, e.file), e.after]));
-    const after = entries.find((e) => e.file === mainFile)!.after;
-    const context = gatherCodeContext(root, absolute, summary);
-    const checks: CodeCheck[] = await runChecks({
-      root,
-      file: mainFile,
-      absolute,
-      before,
-      after,
-      packages: context.packages,
-      extraFiles,
-    });
+    const check = (file: string, from: string, after: string) => {
+      const absolute = path.resolve(root, file);
+      const { packages } = gatherCodeContext(root, absolute, summary);
+      return runChecks({ root, file, absolute, before: from, after, packages, extraFiles });
+    };
+    const checks: CodeCheck[] = await check(mainFile, before, entries.find((e) => e.file === mainFile)!.after);
+    // A move changes the file it leaves as well.
+    for (const e of entries) {
+      if (e.create || e.file === mainFile) continue;
+      const more = await check(e.file, fs.readFileSync(path.resolve(root, e.file), "utf8"), e.after);
+      for (const bad of failed(more)) {
+        const i = checks.findIndex((c) => c.id === bad.id);
+        const problems = bad.problems.map((p) => `${fileName(e.file)}: ${p}`);
+        if (i < 0) checks.push({ ...bad, problems });
+        else checks[i] = { ...checks[i], status: "fail", problems: [...checks[i].problems, ...problems] };
+      }
+    }
     if (failed(checks).length) {
-      return { ok: false, error: `That link wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
+      return { ok: false, error: `That wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
     }
     const plan = apply.planFiles(entries);
     if ("error" in plan) return { ok: false, error: plan.error };
@@ -405,6 +435,44 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       ...plan,
     };
   }
+
+  type FileEnd = Extract<ComposeEnd, { file: string }>;
+  /**
+   * Which file a change at `target` edits, and where in it. Before, after or
+   * in place of a component's outer element means where the component is
+   * used (the parent's file), never inside the component's own file.
+   */
+  function spot(target: FileEnd, position: PlacePosition | "replace") {
+    const component = target.component;
+    if (!component || !target.usage?.length || position === "inside-start" || position === "inside-end") {
+      const absolute = resolveProjectFile(root, target.file);
+      if (!absolute) return { error: `${target.file} isn't a JSX file inside this project.` };
+      const code = fs.readFileSync(absolute, "utf8");
+      return { file: target.file, code, at: { line: target.line, column: target.column }, line: target.line };
+    }
+    // The first file that really renders it; a holder may only pass it through as children.
+    let problem = "";
+    for (const { file, nth, within } of target.usage) {
+      const absolute = resolveProjectFile(root, file);
+      if (!absolute) continue;
+      const code = fs.readFileSync(absolute, "utf8");
+      try {
+        const use = findUsage(parseCode(code, file), component, nth, within);
+        if ("error" in use) {
+          // In a list: the right file, but no place for a neighbour. Don't look further up.
+          if (use.found) return { error: use.error };
+          problem ||= use.error;
+          continue;
+        }
+        const { line, column } = use.element.loc!.start;
+        return { file, code, at: { usage: component, nth, within }, line, column: column + 1 };
+      } catch {
+        return { error: `${file} doesn't parse right now.` };
+      }
+    }
+    return { error: problem || `Couldn't find where ${component} is used.` };
+  }
+  const fileName = (file: string) => file.split("/").pop();
 
   async function place(
     source: ComposeEnd,
@@ -431,19 +499,11 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       return { ok: true, action: "draft-updated", draft: await finish(parent.draft) };
     }
 
-    const absolute = resolveProjectFile(root, target.file);
-    if (!absolute) return { ok: false, error: `${target.file} isn't a JSX file inside this project.` };
-    const before = fs.readFileSync(absolute, "utf8");
-    const imp = importLine(src.name, src.kind, importPath(target.file, src.file));
-    const placed = placeJsx(
-      before,
-      target.file,
-      { line: target.line, column: target.column },
-      position,
-      `<${src.name} />`,
-      src.name,
-      imp,
-    );
+    const at = spot(target, position);
+    if ("error" in at) return { ok: false, error: at.error ?? "Can't place it there." };
+    const before = at.code;
+    const imp = importLine(src.name, src.kind, importPath(at.file, src.file));
+    const placed = placeJsx(before, at.file, at.at, position, `<${src.name} />`, src.name, imp);
     if ("error" in placed) return { ok: false, error: placed.error };
     const draftIds = src.draftId ? [src.draftId, ...allDescendants(src.draftId)] : [];
     const created = src.draftId ? extraFor(src.draftId).map((x) => ({ ...x, after: x.code, create: true })) : [];
@@ -451,11 +511,34 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       position
     ];
     return checkedPlan(
-      [...created, { file: target.file, after: placed.code }],
-      target.file,
+      [...created, { file: at.file, after: placed.code }],
+      at.file,
       before,
       draftIds,
-      `Render ${src.name} ${where} ${target.component ?? "the element"} (${target.file.split("/").pop()}:${target.line})`,
+      `Render ${src.name} ${where} ${target.component ?? "the element"} (${fileName(at.file)}:${at.line})`,
+    );
+  }
+
+  /** A component (draft or existing) in place of the target: an element, or where a component is used. */
+  async function replace(source: ComposeEnd, target: ComposeEnd): Promise<ComposeResponse> {
+    const src = sourceOf(source);
+    if ("error" in src) return { ok: false, error: src.error ?? "Can't use that." };
+    if ("draftId" in target) return { ok: false, error: "Replace works on the page's cards. To change a draft, revise it." };
+    const at = spot(target, "replace");
+    if ("error" in at) return { ok: false, error: at.error ?? "Can't replace that." };
+    if ("usage" in at.at && at.at.usage === src.name) return { ok: false, error: `That's already ${src.name}.` };
+    const imp = importLine(src.name, src.kind, importPath(at.file, src.file));
+    const replaced = replaceJsx(at.code, at.file, at.at, `<${src.name} />`, src.name, imp);
+    if ("error" in replaced) return { ok: false, error: replaced.error };
+    const draftIds = src.draftId ? [src.draftId, ...allDescendants(src.draftId)] : [];
+    const created = src.draftId ? extraFor(src.draftId).map((x) => ({ ...x, after: x.code, create: true })) : [];
+    const what = "usage" in at.at ? target.component : "the element";
+    return checkedPlan(
+      [...created, { file: at.file, after: replaced.code }],
+      at.file,
+      at.code,
+      draftIds,
+      `Replace ${what} with ${src.name} (${fileName(at.file)}:${at.line})`,
     );
   }
 
@@ -495,7 +578,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       : fs.existsSync(path.join(root, "src", "components"))
         ? "src/components"
         : "src";
-    return { folder, ext: nearFile?.endsWith(".jsx") ? ".jsx" : ".tsx" };
+    return { folder, ext: nearFile?.endsWith(".jsx") ? ".jsx" : ".tsx", nearFile };
   }
 
   async function blank(name: string, near?: string): Promise<ComposeResponse> {
@@ -514,7 +597,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       after: code,
       packages: new Set<string>(),
     });
-    const id = randomUUID().slice(0, 8);
+    const id = newId(name);
     const description = `${name}: a component built by hand from elements.`;
     const draft: Draft = {
       id,
@@ -523,7 +606,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       description,
       summary: "Blank. Drag elements into it.",
       code,
-      previewUrl: `/${DRAFT_DIR.split(path.sep).join("/")}/${id}${ext}`,
+      previewUrl: previewUrl({ id, file }),
       css: null,
       checks,
       review: { verdict: "unavailable", issues: [] },
@@ -532,14 +615,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       context: ["blank, no AI"],
       children: [],
     };
-    // Revising a blank draft later starts from its code, like any draft.
-    drafts.set(id, {
-      draft,
-      messages: [
-        { role: "system", content: DRAFT_SYSTEM_PROMPT },
-        { role: "user", content: `The file will be ${file}. Name it ${name}. ${description}` },
-      ],
-    });
+    drafts.set(id, { draft, messages: [] });
     return { ok: true, action: "blank", draft: await finish(draft) };
   }
 
@@ -550,6 +626,88 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     "inside-end": "at the end of",
   };
 
+  /** New code for a draft, when it passes the checks. */
+  async function updateDraft(draft: Draft, code: string): Promise<ComposeResponse> {
+    const checks = await checkDraft(draft, code);
+    if (failed(checks).length)
+      return { ok: false, error: `That wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
+    draft.code = code;
+    draft.checks = checks;
+    return { ok: true, action: "draft-updated", draft: await finish(draft) };
+  }
+
+  /** The code an end points into (a project file or a draft), and where. */
+  function spotIn(
+    end: ComposeEnd,
+    position: PlacePosition | "replace",
+  ): (Spot & { line: number; draft?: Draft }) | { error: string } {
+    if (!("draftId" in end)) {
+      const at = spot(end, position);
+      return "error" in at ? { error: at.error ?? "Can't find that." } : at;
+    }
+    const draft = drafts.get(end.draftId)?.draft;
+    if (!draft) return { error: "That draft is gone." };
+    const at = end.line && end.column ? { line: end.line, column: end.column } : ("root" as const);
+    return { file: draft.file, code: draft.code, at, line: end.line ?? 1, draft };
+  }
+
+  async function move(request: Extract<ComposeRequest, { action: "move" }>): Promise<ComposeResponse> {
+    const copy = Boolean(request.copy);
+    // "replace": a component's outer element means its use in the parent, which is what moves.
+    const from = spotIn(request.source, "replace");
+    if ("error" in from) return { ok: false, error: from.error };
+    const to = spotIn(request.target, request.position);
+    if ("error" in to) return { ok: false, error: to.error };
+    if (!copy && from.draft !== to.draft) return { ok: false, error: "Between a draft and a page it can only be copied." };
+    const position = to.at === "root" ? insideOnly(request.position) : request.position;
+    const named = cleanLabel(request.label) || "element";
+    const near =
+      cleanLabel(request.near) || ("component" in request.target && request.target.component) || to.draft?.name || "the element";
+    const ask = request.request?.trim().slice(0, 600);
+    const moved = moveJsx(from, to, position, copy, request.spacing);
+    if ("error" in moved || (ask && copy)) {
+      if (!copy || !ask) {
+        const hint = "locals" in moved && moved.locals && copy ? " Say how to fill that in, and the AI adapts the copy." : "";
+        return { ok: false, error: `${(moved as { error: string }).error}${hint}` };
+      }
+      const jsx = jsxAt(from);
+      const brief = `Add a copy of this element ${WHERE[position]} ${to.at === "root" ? "the component's outer element" : "the target element"}, adapted to this component: ${ask}. Variables it uses that don't exist here must become sensible content or existing values. Change nothing else. The element:\n${jsx}`;
+      if (to.draft) return revise(to.draft.id, `${brief}\n(The target element is on line ${to.line}.)`);
+      const target = request.target as FileEnd;
+      const result = await suggestCodeChange(
+        root,
+        { request: brief, file: to.file, line: to.line, column: target.column, component: target.component },
+        config,
+        apply,
+      );
+      if (!result.ok) return { ok: false, error: result.error, checks: result.checks };
+      return { ...result, action: "plan", drafts: [], file: to.file };
+    }
+    if (to.draft) return updateDraft(to.draft, moved.to);
+    return checkedPlan(
+      [{ file: to.file, after: moved.to }, ...(moved.from !== undefined ? [{ file: from.file, after: moved.from }] : [])],
+      to.file,
+      to.code,
+      [],
+      `${copy ? "Copy" : "Move"} the ${named} ${WHERE[position]} ${near} (${fileName(to.file)}:${to.line})`,
+    );
+  }
+
+  async function tidy(target: ComposeEnd, problems: string[] = []): Promise<ComposeResponse> {
+    const request = `Improve the layout of this component: alignment, consistent spacing (one gap or space-y scale instead of mixed margins), grouping related elements, sensible widths and wrapping on small screens. Change only layout: className values, the order of elements, and wrapper elements. Keep all text, logic, props, handlers, ids and colors.${
+      problems.length ? ` Fix these measured problems: ${problems.slice(0, 8).join("; ").slice(0, 800)}.` : ""
+    } If the layout is already good, make the smallest useful improvement.`;
+    if ("draftId" in target) return revise(target.draftId, request);
+    const result = await suggestCodeChange(
+      root,
+      { request, file: target.file, line: target.line, column: target.column, component: target.component },
+      config,
+      apply,
+    );
+    if (!result.ok) return { ok: false, error: result.error, checks: result.checks };
+    return { ...result, action: "plan", drafts: [], file: target.file };
+  }
+
   /** A new element at the target: from the spec with no AI, or by the AI when there's a request. */
   async function element(
     spec: ElementSpec,
@@ -559,7 +717,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     targetLabel?: string,
   ): Promise<ComposeResponse> {
     if (!isElementSpec(spec)) return { ok: false, error: "Unknown element." };
-    const named = targetLabel?.replace(/[^\p{L}\p{N}\s“”"'.,:!?&()/-]/gu, "").slice(0, 60);
+    const named = cleanLabel(targetLabel);
     const label = elementLabel(spec.kind);
     const ask = request?.trim().slice(0, 600);
 
@@ -582,49 +740,42 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         elementJsx(spec),
       );
       if ("error" in placed) return { ok: false, error: placed.error };
-      const checks = await runChecks({
-        root,
-        file: state.draft.file,
-        absolute: path.resolve(root, state.draft.file),
-        before: state.draft.code,
-        after: placed.code,
-        packages: new Set<string>(),
-      });
-      if (failed(checks).length)
-        return { ok: false, error: `That wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
-      state.draft.code = placed.code;
-      state.draft.checks = checks;
-      return { ok: true, action: "draft-updated", draft: await finish(state.draft) };
+      return updateDraft(state.draft, placed.code);
     }
 
-    const absolute = resolveProjectFile(root, target.file);
-    if (!absolute) return { ok: false, error: `${target.file} isn't a JSX file inside this project.` };
-    const where = `${WHERE[position]} ${target.component ? `this element in ${target.component}` : "this element"}`;
+    const at = spot(target, position);
+    if ("error" in at) return { ok: false, error: at.error ?? "Can't add it there." };
+    const viaParent = "usage" in at.at;
+    const where = `${WHERE[position]} ${viaParent ? `<${target.component} />` : target.component ? `this element in ${target.component}` : "this element"}`;
     if (ask) {
       const result = await suggestCodeChange(
         root,
         {
           request: `Add a new ${label} ${where}: ${ask}. Put it exactly there and change nothing else.`,
-          file: target.file,
-          line: target.line,
-          column: target.column,
-          component: target.component,
+          file: at.file,
+          line: at.line,
+          column: at.column ?? target.column,
+          component: viaParent ? undefined : target.component,
         },
         config,
         apply,
       );
       if (!result.ok) return { ok: false, error: result.error, checks: result.checks };
-      return { ...result, action: "plan", drafts: [], file: target.file };
+      return { ...result, action: "plan", drafts: [], file: at.file };
     }
-    const before = fs.readFileSync(absolute, "utf8");
-    const placed = placeJsx(before, target.file, { line: target.line, column: target.column }, position, elementJsx(spec));
+    const placed = placeJsx(at.code, at.file, at.at, position, elementJsx(spec));
     if ("error" in placed) return { ok: false, error: placed.error };
+    const near = viaParent
+      ? target.component
+      : named
+        ? `the ${named}${target.component ? ` in ${target.component}` : ""}`
+        : (target.component ?? "the element");
     return checkedPlan(
-      [{ file: target.file, after: placed.code }],
-      target.file,
-      before,
+      [{ file: at.file, after: placed.code }],
+      at.file,
+      at.code,
       [],
-      `Add a ${label} ${WHERE[position]} ${named ? `the ${named}${target.component ? ` in ${target.component}` : ""}` : (target.component ?? "the element")} (${target.file.split("/").pop()}:${target.line})`,
+      `Add a ${label} ${WHERE[position]} ${near} (${fileName(at.file)}:${at.line})`,
     );
   }
 
@@ -657,7 +808,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         case "revise":
           return await revise(request.draftId, request.request);
         case "list":
-          return { ok: true, action: "list", drafts: [...drafts.values()].map((s) => s.draft) };
+          await sync();
+          return { ok: true, action: "list", drafts: all() };
         case "discard":
           discard(request.draftId);
           return { ok: true, action: "discard" };
@@ -665,6 +817,12 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           return await create(request.draftId);
         case "place":
           return await place(request.source, request.target, request.position);
+        case "replace":
+          return await replace(request.source, request.target);
+        case "move":
+          return await move(request);
+        case "tidy":
+          return await tidy(request.target, request.problems);
         case "blank":
           return await blank(request.name, request.near);
         case "element":
@@ -684,8 +842,11 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     }
   }
 
-  return { handle, drafts: () => [...drafts.values()].map((s) => s.draft) };
+  return { handle, drafts: all };
 }
+
+/** A name the overlay sent for an element, safe to show in a summary. */
+const cleanLabel = (label?: string) => label?.replace(/[^\p{L}\p{N}\s“”"'.,:!?&()/-]/gu, "").slice(0, 60);
 
 const insideOnly = (position: PlacePosition): PlacePosition =>
   position === "inside-start" || position === "before" ? "inside-start" : "inside-end";

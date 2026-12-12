@@ -1,7 +1,55 @@
-import type { ElementKind, ElementSpec, PlacePosition } from "@point-edit/core";
+import type { ComponentUse, ElementKind, ElementSpec, PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
 import { ensureCss } from "../../patch/css";
+
+/** Nearest tagged element at or above `el`. */
+export function taggedAt(el: Element | null): Element | null {
+  for (let at = el; at; at = at.parentElement) if (sourceOf(at)) return at;
+  return null;
+}
+
+/**
+ * When `el` is an outer element of its component: where that component may
+ * be used, nearest first. Each entry is an element of another component above
+ * it and which copy this is inside it. There can be several because of
+ * children (`<Card><Foo /></Card>` puts Foo inside Card's element, but App
+ * uses it); the server takes the first file that really renders it.
+ */
+export function usagesOf(el: Element): ComponentUse[] | undefined {
+  const own = sourceOf(el);
+  if (!own?.component || own.file.includes(".point-edit/drafts/")) return undefined;
+  const isOwn = (e: Element) => {
+    const s = sourceOf(e);
+    return s?.file === own.file && s.component === own.component;
+  };
+  const isOuter = (e: Element) => {
+    const up = taggedAt(e.parentElement);
+    return !up || !isOwn(up);
+  };
+  if (!isOuter(el)) return undefined;
+  const uses: ComponentUse[] = [];
+  for (let holder = taggedAt(el.parentElement); holder; holder = taggedAt(holder.parentElement)) {
+    const at = sourceOf(holder)!;
+    if (uses.some((u) => u.file === at.file)) continue;
+    // Copies in page order. A fragment's outer elements are one copy: a new one starts when a tag repeats.
+    let copy = -1;
+    let nth = 0;
+    let seen = new Set<string>();
+    for (const e of holder.querySelectorAll(`[${POINT_EDIT.attr}]`)) {
+      if (!isOwn(e) || !isOuter(e)) continue;
+      const id = e.getAttribute(POINT_EDIT.attr)!;
+      if (copy < 0 || seen.has(id)) {
+        copy++;
+        seen = new Set();
+      }
+      seen.add(id);
+      if (e === el) nth = copy;
+    }
+    uses.push({ file: at.file, nth, within: { line: at.line, column: at.column } });
+  }
+  return uses.length ? uses : undefined;
+}
 
 /**
  * New elements from the canvas palette: where a drop puts one (an insertion
@@ -152,15 +200,23 @@ const edge = (r: Rect, across: boolean, end: boolean): Rect =>
 
 /**
  * Where a drop at x,y inside `root` goes: before or after the element under
- * the pointer, or between a container's children. Only tagged elements count,
- * and a neighbour from another file (a child component's own root) is never
- * the anchor, so the element lands in the file you're looking at.
+ * the pointer, or between a container's children. Only tagged elements count.
+ * Next to a child component means next to where it's used, so the element
+ * lands in the file you're looking at, never in the child's. `skip` is the
+ * element being moved: it isn't a place for itself.
  */
-export function insertionAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null): Insertion | null {
+export function insertionAt(
+  root: Element,
+  x: number,
+  y: number,
+  rectOf: (el: Element) => Rect | null,
+  skip?: Element,
+): Insertion | null {
   let hit: Element | null = null;
   let area = Infinity;
   for (const el of [root, ...root.querySelectorAll(`[${POINT_EDIT.attr}]`)]) {
     if (!tagged(el) && el !== root) continue;
+    if (skip?.contains(el)) continue;
     // Tooltips, menus and badges positioned over the layout aren't places in it.
     if (el !== root && /absolute|fixed/.test(getComputedStyle(el).position)) continue;
     const r = rectOf(el);
@@ -175,7 +231,7 @@ export function insertionAt(root: Element, x: number, y: number, rectOf: (el: El
 
   const visibleKids = (parent: Element) =>
     Array.from(parent.children)
-      .filter(tagged)
+      .filter((el) => tagged(el) && el !== skip)
       .map((el) => ({ el, r: rectOf(el) }))
       .filter((k): k is { el: Element; r: Rect } => Boolean(k.r && k.r.width > 0 && k.r.height > 0));
 
@@ -203,8 +259,9 @@ export function insertionAt(root: Element, x: number, y: number, rectOf: (el: El
   if (index === -1) index = kids.length;
   const line = index < kids.length ? edge(kids[index].r, across, false) : edge(kids[kids.length - 1].r, across, true);
   const file = fileOf(hit);
-  const same = kids.map((k) => fileOf(k.el) === file);
-  // The nearest neighbour from this file: the one after the gap, else the one before it.
+  // Anchors whose place is known: from this file, or a component used in it.
+  const same = kids.map((k) => fileOf(k.el) === file || Boolean(usagesOf(k.el)));
+  // The nearest one: the one after the gap, else the one before it.
   const nextSame = same.findIndex((ok, i) => ok && i >= index);
   if (nextSame !== -1) return { anchor: kids[nextSame].el, position: "before", line };
   const prevSame = [...kids.keys()].reverse().find((i) => i < index && same[i]);
@@ -332,13 +389,23 @@ export async function checkFit(anchor: Element, position: PlacePosition, spec: E
   } else {
     await ensureCss(classesOf(spec));
   }
-  const before = layoutIssues(scope);
   const el = standIn(spec);
+  try {
+    return measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`);
+  } finally {
+    if (extra && root instanceof ShadowRoot) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== extra);
+  }
+}
+
+/** Puts an element (a stand-in, or one that moves) at its new place for a moment and returns what would go wrong there. */
+function measureAt(el: Element, anchor: Element, position: PlacePosition, scope: Element, name: string): string[] {
+  const before = layoutIssues(scope, el);
+  // Where it was, for an element that only moves here to be measured.
+  const home = el.parentNode && { parent: el.parentNode, next: el.nextSibling };
   insert(anchor, position, el);
   const problems: string[] = [];
   try {
     const box = boxOf(el);
-    const name = `The new ${kindLabel(spec.kind).toLowerCase()}`;
     if (!visible(box)) problems.push(`${name} would have no size, so nobody would see it.`);
     else {
       const parent = el.parentElement!;
@@ -352,7 +419,7 @@ export async function checkFit(anchor: Element, position: PlacePosition, spec: E
       if (cut) problems.push(`${name} would be cut off by ${cut === parent ? "its container" : nameOf(cut)}.`);
       else if (sticksOut(box, boxOf(parent))) problems.push(`${name} would stick out of its container.`);
       const hits = [scope, ...scope.querySelectorAll(`[${POINT_EDIT.attr}]`)]
-        .filter((other) => tagged(other) && !other.contains(el) && visible(boxOf(other)))
+        .filter((other) => tagged(other) && !other.contains(el) && !el.contains(other) && visible(boxOf(other)))
         .filter((other) => overlapArea(box, boxOf(other)) > 4);
       // Only the outermost of the elements it overlaps.
       for (const other of hits.filter((o) => !hits.some((p) => p !== o && p.contains(o))).slice(0, 3)) {
@@ -362,8 +429,82 @@ export async function checkFit(anchor: Element, position: PlacePosition, spec: E
         if (!before.has(issue)) problems.push(`It would push things around: ${issue}.`);
     }
   } finally {
-    el.remove();
-    if (extra && root instanceof ShadowRoot) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== extra);
+    if (home) home.parent.insertBefore(el, home.next);
+    else el.remove();
   }
   return problems;
+}
+
+/** The same for an element that's already there: moved (or, for a copy, cloned), measured and put back. */
+export function checkMove(
+  el: Element,
+  anchor: Element,
+  position: PlacePosition,
+  scope: Element,
+  options: { copy?: boolean; spacing?: string } = {},
+): string[] {
+  if (!anchor.isConnected || !el.isConnected) return ["That element is gone. Try again."];
+  const moving = options.copy ? (el.cloneNode(true) as Element) : el;
+  const classes = moving.getAttribute("class");
+  if (options.spacing !== undefined) moving.setAttribute("class", respace(classes ?? "", options.spacing));
+  const name = nameOf(el);
+  try {
+    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1));
+  } finally {
+    if (classes === null) moving.removeAttribute("class");
+    else moving.setAttribute("class", classes);
+  }
+}
+
+// ── Spacing ───────────────────────────────────────────────────────────────────
+
+const MARGIN = /^-?m[tby]-/;
+export const respace = (classes: string, margins: string) =>
+  [...classes.split(/\s+/).filter((c) => c && !MARGIN.test(c)), ...margins.split(/\s+/).filter(Boolean)].join(" ");
+
+/**
+ * The vertical margins an element should have among its new neighbours, so
+ * the spacing stays on the component's own scale: none where the container
+ * spaces its children (gap, space-y), else what most neighbours use.
+ * Undefined when the element's own margins are fine as they are.
+ */
+export function spacingAt(anchor: Element, position: PlacePosition, el?: Element): string | undefined {
+  const parent = position === "before" || position === "after" ? anchor.parentElement : anchor;
+  if (!parent) return undefined;
+  const style = getComputedStyle(parent);
+  const spaced = /flex|grid/.test(style.display) && (parseFloat(style.rowGap) > 0 || parseFloat(style.columnGap) > 0);
+  if (spaced || /(?:^|\s)space-[xy]-/.test(parent.getAttribute("class") ?? ""))
+    return el?.parentElement === parent ? undefined : "";
+  const margins = Array.from(parent.children)
+    .filter((k) => k !== el && tagged(k))
+    .map((k) =>
+      (k.getAttribute("class") ?? "")
+        .split(/\s+/)
+        .filter((c) => MARGIN.test(c))
+        .join(" "),
+    );
+  const counts = new Map<string, number>();
+  for (const m of margins) if (m) counts.set(m, (counts.get(m) ?? 0) + 1);
+  const [best, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+  return count * 2 >= margins.length && best ? best : undefined;
+}
+
+/** The smallest tagged element at a screen point, for selecting parts of a draft. */
+export function partAt(root: Element, x: number, y: number): Element | null {
+  let hit: Element | null = null;
+  let area = Infinity;
+  for (const el of [root, ...root.querySelectorAll(`[${POINT_EDIT.attr}]`)]) {
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height > area || !contains(r, x, y)) continue;
+    area = r.width * r.height;
+    hit = el;
+  }
+  return hit;
+}
+
+/** The place one step earlier or later among an element's neighbours. */
+export function stepFrom(el: Element, by: -1 | 1): { anchor: Element; position: PlacePosition } | null {
+  let at = by < 0 ? el.previousElementSibling : el.nextElementSibling;
+  while (at && (!tagged(at) || !visible(boxOf(at)))) at = by < 0 ? at.previousElementSibling : at.nextElementSibling;
+  return at && { anchor: at, position: by < 0 ? "before" : "after" };
 }

@@ -94,12 +94,11 @@ export function elementJsx(spec: ElementSpec): string {
   return `${open}>${text || (t.text ?? "")}</${tag}>`;
 }
 
-/** Code for a blank component: one container to drop elements into. */
+/** Code for a blank component: one empty container to drop elements into (it has a size, so you can see it and drop on it). */
 export function blankComponent(name: string): string {
   return `export default function ${name}() {
   return (
-    <section className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-lg font-semibold text-slate-900">${name.replace(/([a-z0-9])([A-Z])/g, "$1 $2")}</h2>
+    <section className="flex min-h-40 flex-col gap-4 rounded-xl border border-dashed border-slate-300 bg-white p-6">
     </section>
   );
 }

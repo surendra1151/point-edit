@@ -18,7 +18,7 @@ async function open(page: Page) {
   // These tests work on the live page; Dev Mode otherwise opens on the canvas.
   await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
   await page.goto("/?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
 }
 
 async function pick(target: Locator) {

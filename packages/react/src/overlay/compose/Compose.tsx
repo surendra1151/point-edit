@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRightToLine, FilePlus2, Link2, Loader2, Maximize2, Plus, Sparkles, SquareDashed, Trash2, X } from "lucide-react";
+import { FilePlus2, Link2, Loader2, Maximize2, Plus, Sparkles, SquareDashed, Trash2, X } from "lucide-react";
 import type { ComposeEnd, ComposeRequest, ComposeResponse, Draft, PlacePosition, WireBehaviour } from "@point-edit/core";
-import { runtimeConfig } from "../../config";
+import { POINT_EDIT, runtimeConfig } from "../../config";
 import { Checklist } from "../CodeChangeCard";
 import DraftPreview, { FRAME_W } from "./DraftPreview";
 import { sourceOf } from "../../inspect/componentInfo";
 import type { DropResolver } from "../FocusView";
-import { insertionAt } from "./elements";
+import { isTyping } from "../../inspect/events";
+import { insertionAt, partAt } from "./elements";
+import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
 
 /**
@@ -43,45 +45,28 @@ export async function compose(body: ComposeRequest): Promise<ComposeResponse> {
 /** A link's end with a name to show. */
 export type End = ComposeEnd & { label: string; draft?: boolean; element?: boolean };
 
-export type DraftEntry = Draft & { revision: number; intent?: End };
+export type DraftEntry = Draft & { revision: number };
 
-const INTENTS_KEY = "pe:draft-intents";
-function storedIntents(): Record<string, End> {
-  try {
-    return JSON.parse(sessionStorage.getItem(INTENTS_KEY) ?? "{}") as Record<string, End>;
-  } catch {
-    return {};
-  }
-}
-function storeIntent(id: string, intent: End) {
-  try {
-    sessionStorage.setItem(INTENTS_KEY, JSON.stringify({ ...storedIntents(), [id]: intent }));
-  } catch {
-    // Storage can be blocked; the intent just won't survive a reload.
-  }
-}
-
-/** Drafts the dev server holds; survives the overlay closing and reopening (not a server restart). */
+/** Drafts the dev server holds. They live in `.point-edit/drafts/`, so they survive restarts. */
 export function useDrafts(version = 0) {
   const [drafts, setDrafts] = useState<DraftEntry[]>([]);
   useEffect(() => {
     if (!runtimeConfig().composeEndpoint) return;
     void compose({ action: "list" }).then((r) => {
       if (!(r.ok && r.action === "list")) return;
-      // Keep intents and revisions for drafts we already show.
+      // Keep revisions for drafts that didn't change, so their previews don't reload.
       setDrafts((old) =>
         r.drafts.map((d) => {
           const had = old.find((o) => o.id === d.id);
-          return { ...d, revision: had?.revision ?? Date.now(), intent: had?.intent ?? storedIntents()[d.id] };
+          return { ...d, revision: had?.code === d.code ? had.revision : Date.now() };
         }),
       );
     });
   }, [version]);
-  const upsert = useCallback((draft: Draft, intent?: End) => {
-    if (intent) storeIntent(draft.id, intent);
+  const upsert = useCallback((draft: Draft) => {
     setDrafts((list) => {
       const old = list.find((d) => d.id === draft.id);
-      const entry: DraftEntry = { ...draft, revision: Date.now(), intent: intent ?? old?.intent };
+      const entry: DraftEntry = { ...draft, revision: Date.now() };
       return old ? list.map((d) => (d.id === draft.id ? entry : d)) : [...list, entry];
     });
   }, []);
@@ -96,14 +81,13 @@ const button = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px
 
 type ComposerProps = {
   /** Set for "Add element": the draft is meant to go inside this component. */
-  into: End | null;
   near?: string;
-  onDrafted: (draft: Draft, intent?: End) => void;
+  onDrafted: (draft: Draft) => void;
   onClose: () => void;
 };
 
 /** Describe a new component. The draft lands on the canvas when it has passed the checks. */
-export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps) {
+export function ComposerPanel({ near, onDrafted, onClose }: ComposerProps) {
   const [description, setDescription] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -116,7 +100,7 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
     const r = await compose({ action: "draft", description, name: name.trim() || undefined, near });
     setBusy(false);
     if (r.ok && r.action === "draft") {
-      onDrafted(r.draft, into ?? undefined);
+      onDrafted(r.draft);
       onClose();
     } else if (!r.ok) setResult(r);
   };
@@ -135,12 +119,12 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
 
   return (
     <section
-      aria-label={into ? `Add to ${into.label}` : "New component"}
+      aria-label="New component"
       className="absolute left-4 top-24 w-[340px] rounded-xl border border-white/15 bg-neutral-950/95 p-3 text-xs text-white shadow-2xl backdrop-blur"
     >
       <div className="flex items-center gap-2">
         <Sparkles size={14} className="text-amber-300" />
-        <h2 className="flex-1 text-sm font-semibold">{into ? `Add to ${into.label}` : "New component"}</h2>
+        <h2 className="flex-1 text-sm font-semibold">New component</h2>
         <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-white/50 hover:bg-white/10">
           <X size={13} />
         </button>
@@ -155,11 +139,7 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
           }}
           rows={4}
           autoFocus
-          placeholder={
-            into
-              ? "A stats row with deploys, errors and uptime"
-              : "A pricing card with plan name, price, features and a Choose button"
-          }
+          placeholder="A pricing card with plan name, price, features and a Choose button"
           className="mt-1 w-full resize-none rounded-md border border-white/15 bg-white/5 p-2 text-xs text-white outline-none placeholder:text-white/30 focus:border-amber-300/60"
         />
       </label>
@@ -168,7 +148,7 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={into ? "Optional, e.g. StatsRow" : "e.g. PricingCard (needed to start blank)"}
+          placeholder="e.g. PricingCard (needed to start blank)"
           className="flex-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 font-mono text-xs text-white outline-none placeholder:text-white/30"
         />
       </label>
@@ -185,17 +165,15 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
         </div>
       )}
       <div className="mt-3 flex items-center justify-end gap-2">
-        {!into && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void startBlank()}
-            title="An empty component you fill by dragging elements in. No AI."
-            className={`${button} mr-auto text-white/70 hover:bg-white/10 disabled:opacity-50`}
-          >
-            <SquareDashed size={12} /> Start blank
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void startBlank()}
+          title="An empty component you fill by dragging elements in. No AI."
+          className={`${button} mr-auto text-white/70 hover:bg-white/10 disabled:opacity-50`}
+        >
+          <SquareDashed size={12} /> Start blank
+        </button>
         <button
           type="button"
           disabled={busy || !description.trim()}
@@ -220,7 +198,8 @@ type DraftCardProps = {
   onDiscard: () => void;
   onCreate: () => void;
   onLinkTo: (target: End) => void;
-  onStartDrag: (e: React.PointerEvent) => void;
+  /** Missing in the Elements view: there are no component cards to link to. */
+  onStartDrag?: (e: React.PointerEvent) => void;
   onOpen: () => void;
 };
 
@@ -286,7 +265,6 @@ export function DraftCard({
         <p className="text-white/80">{draft.summary}</p>
         <Checklist checks={draft.checks} reviewed={draft.review.verdict} />
         {failed > 0 && <p className="text-red-200">{failed} check(s) failed.</p>}
-        {draft.intent && <p className="text-white/50">Meant to go inside {draft.intent.label}.</p>}
         <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
           {busy ? <Loader2 size={12} className="animate-spin text-white/50" /> : <Sparkles size={12} className="text-white/40" />}
           <input
@@ -303,15 +281,6 @@ export function DraftCard({
         </label>
         {error && <p className="text-amber-100">{error}</p>}
         <div className="flex flex-wrap gap-1.5 pt-0.5">
-          {draft.intent && (
-            <button
-              type="button"
-              onClick={() => onLinkTo(draft.intent!)}
-              className={`${button} bg-amber-400 text-black hover:bg-amber-300`}
-            >
-              <ArrowRightToLine size={12} /> Add to {draft.intent.label}
-            </button>
-          )}
           {linkTarget && !("draftId" in linkTarget && linkTarget.draftId === draft.id) && (
             <button type="button" onClick={() => onLinkTo(linkTarget)} className={`${button} bg-white/10 hover:bg-white/15`}>
               <Link2 size={12} /> Link to {linkTarget.label}
@@ -335,21 +304,37 @@ export function DraftCard({
           </button>
         </div>
       </div>
-      <button
-        type="button"
-        aria-label={`Drag to link ${draft.name}`}
-        title="Drag onto a card to place or wire it"
-        onPointerDown={onStartDrag}
-        className="absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border-2 border-amber-300 bg-neutral-900 text-amber-300 hover:bg-amber-400 hover:text-black"
-      >
-        <Plus size={12} />
-      </button>
+      {onStartDrag && (
+        <button
+          type="button"
+          aria-label={`Drag to link ${draft.name}`}
+          title="Drag onto a card to place or wire it"
+          onPointerDown={onStartDrag}
+          className="absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border-2 border-amber-300 bg-neutral-900 text-amber-300 hover:bg-amber-400 hover:text-black"
+        >
+          <Plus size={12} />
+        </button>
+      )}
     </article>
   );
 }
 
 export type LinkChoice =
   { mode: "place"; position: PlacePosition } | { mode: "wire"; behaviour: WireBehaviour; request?: string };
+
+/** Where something can go around a card. Only inside a draft or the root component: nothing renders those, so nothing can sit beside them. */
+export function placesFor(target: End): [PlacePosition, string][] {
+  if ("draftId" in target)
+    return [
+      ["inside-start", "At the top"],
+      ["inside-end", "At the bottom"],
+    ];
+  const inside: [PlacePosition, string][] = [
+    ["inside-start", "Inside, first"],
+    ["inside-end", "Inside, last"],
+  ];
+  return target.element || target.usage ? [["before", "Before it"], ["after", "After it"], ...inside] : inside;
+}
 
 type LinkMenuProps = {
   source: End;
@@ -363,17 +348,7 @@ type LinkMenuProps = {
 export function LinkMenu({ source, target, at, onChoose, onClose }: LinkMenuProps) {
   const [extra, setExtra] = useState("");
   const intoDraft = "draftId" in target;
-  const places: [PlacePosition, string][] = intoDraft
-    ? [
-        ["inside-start", "At the top"],
-        ["inside-end", "At the bottom"],
-      ]
-    : [
-        ["before", "Before it"],
-        ["after", "After it"],
-        ["inside-start", "Inside, first"],
-        ["inside-end", "Inside, last"],
-      ];
+  const places = placesFor(target);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -446,47 +421,111 @@ type DraftFocusProps = {
   draft: DraftEntry;
   background: string;
   area: { left: number; top: number; width: number; height: number };
+  selected: Element | null;
+  onSelectElement: (el: Element) => void;
   onClose: () => void;
   dragging?: { x: number; y: number } | null;
   registerDrop?: (resolve: DropResolver | null) => void;
+  tools?: PartTools;
+  onMove?: (el: Element, drop: PartDrop) => void;
 };
 
-/** A draft at its real size, usable (type in it, open its menus), over the board. */
-export function DraftFocus({ draft, background, area, onClose, dragging, registerDrop }: DraftFocusProps) {
+/**
+ * A draft at its real size, over the board. Like a page card: click a part to
+ * select it (the inspector opens), drag it to move it. "Try it" makes it
+ * usable instead (type in it, open its menus).
+ */
+export function DraftFocus(props: DraftFocusProps) {
+  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, tools, onMove } = props;
   const HEADER = 44;
   const PAD = 24;
   const width = Math.min(FRAME_W, area.width - PAD * 2);
+  const [trying, setTrying] = useState(false);
+  const [hover, setHover] = useState<Element | null>(null);
+  const layer = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
   /** The draft's own outer element, inside its preview's shadow root. */
-  const draftRoot = () =>
-    body.current?.querySelector(`[data-draft-preview="${draft.id}"]`)?.shadowRoot?.querySelector("[data-frame] > *") ?? null;
+  const draftRoot = useCallback(
+    () =>
+      body.current?.querySelector(`[data-draft-preview="${draft.id}"]`)?.shadowRoot?.querySelector("[data-frame] > *") ?? null,
+    [draft.id],
+  );
   const resolve = useCallback<DropResolver>(
-    (x, y) => {
+    (x, y, moving) => {
       const root = draftRoot();
       const frame = body.current?.getBoundingClientRect();
       if (!root || !frame || x < frame.left || y < frame.top || x > frame.right || y > frame.bottom) return null;
-      const ins = insertionAt(root, x, y, (t) => {
-        const r = t.getBoundingClientRect();
-        return { left: r.left, top: r.top, width: r.width, height: r.height };
-      });
-      // Outside the draft's own box but over its frame: at its end.
-      const fallback = sourceOf(root)
-        ? { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect() }
-        : null;
-      const hit = ins ?? fallback;
+      const ins = insertionAt(root, x, y, (t) => t.getBoundingClientRect(), moving);
+      // Around the draft itself but over its frame: inside it, since nothing can go next to it yet.
+      const hit =
+        ins && ins.anchor !== root
+          ? ins
+          : sourceOf(root)
+            ? { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect() }
+            : null;
       return hit && { ...hit, scope: root };
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     },
-    [draft.id],
+    [draftRoot],
   );
   useEffect(() => {
     registerDrop?.(resolve);
     return () => registerDrop?.(null);
   }, [resolve, registerDrop]);
-  const insertion = dragging ? resolve(dragging.x, dragging.y) : null;
-  const bodyRect = body.current?.getBoundingClientRect();
+
+  // The inspector follows: the draft itself when it opens, and the same part again after its code changed.
+  const last = useRef<string | null>(null);
+  const isMine = Boolean(selected && draftRoot()?.contains(selected));
+  if (isMine && selected) last.current = selected.getAttribute(POINT_EDIT.attr);
+  const selectRef = useRef(onSelectElement);
+  selectRef.current = onSelectElement;
+  const shown = useRef<Element | null>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const until = Date.now() + 5000;
+    const timer = window.setInterval(() => {
+      const root = draftRoot();
+      if (Date.now() > until) return window.clearInterval(timer);
+      if (!root || root === shown.current) return;
+      window.clearInterval(timer);
+      shown.current = root;
+      const again = last.current && root.querySelector(`[${POINT_EDIT.attr}="${CSS.escape(last.current)}"]`);
+      selectRef.current(again || root);
+    }, 60);
+    return () => window.clearInterval(timer);
+  }, [draft.revision, draftRoot]);
+
+  const hit = (x: number, y: number) => {
+    const root = draftRoot();
+    return root && partAt(root, x, y);
+  };
+  const parts = usePartDrag({
+    root: draftRoot,
+    selected: isMine ? selected : null,
+    hit,
+    resolve,
+    onSelect: onSelectElement,
+    onMove,
+  });
+  const insertion = dragging ? resolve(dragging.x, dragging.y) : parts.insertion;
+  const origin = layer.current?.getBoundingClientRect();
+  const outline = (el: Element | null, border: string) => {
+    if (!el?.isConnected || !origin) return null;
+    const r = el.getBoundingClientRect();
+    return (
+      <div
+        className="pointer-events-none absolute"
+        style={{ left: r.left - origin.left, top: r.top - origin.top, width: r.width, height: r.height, outline: border }}
+      />
+    );
+  };
+  // Outlines are measured while rendering: measure again once the preview has drawn.
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const t = window.setTimeout(() => redraw((n) => n + 1), 80);
+    return () => window.clearTimeout(t);
+  }, [selected, draft.revision, area.width]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !isTyping(e) && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -508,6 +547,16 @@ export function DraftFocus({ draft, background, area, onClose, dragging, registe
             {width < FRAME_W ? `${Math.round((width / FRAME_W) * 100)}%` : "actual size"}
           </span>
           <span className="flex-1" />
+          {tools && !trying && <PartToolbar tools={tools} />}
+          <button
+            type="button"
+            aria-pressed={trying}
+            onClick={() => setTrying((t) => !t)}
+            title="Use it (click, type) instead of selecting its parts"
+            className={`shrink-0 rounded-md px-2 py-1 font-semibold ${trying ? "bg-amber-400 text-black" : "bg-white/10 hover:bg-white/15"}`}
+          >
+            Try it
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -518,27 +567,35 @@ export function DraftFocus({ draft, background, area, onClose, dragging, registe
           </button>
         </header>
         <div ref={body} className="relative flex flex-1 justify-center overflow-auto" style={{ padding: PAD }}>
-          {insertion && bodyRect && body.current && (
-            <InsertionMark
-              insertion={insertion}
-              origin={{
-                left: bodyRect.left - body.current.scrollLeft,
-                top: bodyRect.top - body.current.scrollTop,
-                width: 0,
-                height: 0,
-              }}
+          <div className="relative h-max">
+            <DraftPreview
+              draft={draft}
+              revision={draft.revision}
+              width={width}
+              maxHeight={Infinity}
+              background={background}
+              live
             />
-          )}
-          <DraftPreview
-            draft={draft}
-            revision={draft.revision}
-            width={width}
-            maxHeight={area.height - HEADER - PAD * 2}
-            background={background}
-            live
-          />
+            <div
+              ref={layer}
+              role={trying ? undefined : "application"}
+              aria-label={trying ? undefined : `Parts of ${draft.name}: click to select, drag to move`}
+              className={`absolute inset-0 ${trying ? "pointer-events-none" : parts.drag ? "cursor-grabbing" : "cursor-crosshair"}`}
+              {...parts.handlers}
+              onPointerMove={(e) => {
+                parts.handlers.onPointerMove(e);
+                setHover(hit(e.clientX, e.clientY));
+              }}
+              onPointerLeave={() => setHover(null)}
+            >
+              {!trying && isMine && outline(selected, "2px solid #fbbf24")}
+              {!trying && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {insertion && origin && <InsertionMark insertion={insertion} origin={origin} />}
+            </div>
+          </div>
         </div>
       </section>
+      {parts.drag && <MoveChip drag={parts.drag} />}
     </div>
   );
 }

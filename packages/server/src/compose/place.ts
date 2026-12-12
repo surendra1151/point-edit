@@ -40,6 +40,89 @@ export function findJsxAt(ast: t.File, line: number, column: number): Located | 
   return found;
 }
 
+const FUNCTIONS = new Set([
+  "ArrowFunctionExpression",
+  "FunctionExpression",
+  "FunctionDeclaration",
+  "ObjectMethod",
+  "ClassMethod",
+]);
+const jsxNameOf = (el: t.JSXElement) => {
+  const n = el.openingElement.name;
+  return n.type === "JSXIdentifier" ? n.name : n.type === "JSXMemberExpression" ? n.property.name : "";
+};
+
+/**
+ * Where `<Name />` is used in a file (its `nth` use, in source order): the
+ * element, and the child of the surrounding JSX that holds it (the element
+ * itself, or `{open && <Name />}`), which is what goes before or after it.
+ * A use inside a callback (a list's .map) is refused: anything put next to
+ * it would repeat for every item.
+ */
+export type Usage = { usage: string; nth: number; within?: { line: number; column: number } };
+export function findUsage(
+  ast: t.File,
+  name: string,
+  nth: number,
+  within?: Usage["within"],
+): { element: t.JSXElement; slot: t.Node; inJsx: boolean } | { error: string; found?: boolean } {
+  const uses: { element: t.JSXElement; slot: t.Node; inJsx: boolean }[] = [];
+  const visit = (node: unknown, stack: t.Node[]) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach((child) => visit(child, stack));
+    const n = node as t.Node;
+    if (typeof n.type !== "string") return;
+    if (n.type === "JSXElement" && jsxNameOf(n) === name) {
+      // What goes before or after it: itself, or the `{open && <Name />}` child of the JSX around it.
+      let slot: t.Node = n;
+      let inJsx = false;
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const up = stack[i];
+        if (up.type === "JSXElement" || up.type === "JSXFragment") {
+          inJsx = up.children.includes(slot as t.JSXElement);
+          break;
+        }
+        if (FUNCTIONS.has(up.type)) break;
+        slot = up;
+      }
+      // Returned directly or passed as a prop: no JSX around it, so a neighbour needs a fragment.
+      uses.push({ element: n, slot: inJsx ? slot : n, inJsx });
+    }
+    const next = [...stack, n];
+    for (const key of Object.keys(n)) {
+      if (key === "loc" || key === "start" || key === "end" || key.endsWith("Comments") || key === "extra") continue;
+      visit((n as unknown as Record<string, unknown>)[key], next);
+    }
+  };
+  visit(ast.program, []);
+  // Only the uses inside the element that holds it on the page, when we know it.
+  const box = within ? findJsxAt(ast, within.line, within.column)?.node : undefined;
+  if (box) uses.splice(0, uses.length, ...uses.filter((u) => u.element.start! > box.start! && u.element.end! <= box.end!));
+  if (!uses.length) return { error: `Couldn't find where <${name} /> is used.` };
+  const use = uses[Math.min(Math.max(0, nth), uses.length - 1)];
+  // Inside a list's .map callback: anything next to it would repeat for every item.
+  let inList = false;
+  walk(ast.program, (n) => {
+    if (
+      n.type === "CallExpression" &&
+      n.callee.type === "MemberExpression" &&
+      n.callee.property.type === "Identifier" &&
+      /^(map|flatMap|from)$/.test(n.callee.property.name) &&
+      n.arguments.some((a) => FUNCTIONS.has(a.type) && a.start! <= use.element.start! && a.end! >= use.element.end!)
+    ) {
+      inList = true;
+      return true;
+    }
+  });
+  if (inList) {
+    return {
+      found: true,
+      error: `${name} is rendered in a list here, so the change would repeat for every item. Use the list's container instead.`,
+    };
+  }
+  return use;
+}
+
 /** The outermost JSX element the file's default export (or the named component) returns. */
 export function findRootJsx(ast: t.File, component?: string): Located | null {
   let found: Located | null = null;
@@ -126,15 +209,109 @@ export function addImport(code: string, file: string, name: string, line: string
   return { code: `${line}\n${code}` };
 }
 
+export type Insertion = { at: number; text: string };
+export const insertAll = (code: string, insertions: Insertion[]) =>
+  [...insertions].sort((x, y) => y.at - x.at).reduce((text, { at, text: add }) => text.slice(0, at) + add + text.slice(at), code);
+
+/** What to insert, and where in the file, to put `jsx` before, after or inside the element at the target. */
+export function placement(
+  code: string,
+  file: string,
+  target: { line: number; column: number } | Usage | "root",
+  position: PlacePosition,
+  jsx: string,
+): Insertion[] | { error: string } {
+  let ast: t.File;
+  try {
+    ast = parseCode(code, file);
+  } catch {
+    return { error: `${file} doesn't parse right now.` };
+  }
+  let el: t.JSXElement;
+  let slot: t.Node;
+  let inJsx: boolean;
+  if (typeof target === "object" && "usage" in target) {
+    const use = findUsage(ast, target.usage, target.nth, target.within);
+    if ("error" in use) return use;
+    ({ element: el, slot, inJsx } = use);
+  } else {
+    const hit = target === "root" ? findRootJsx(ast) : findJsxAt(ast, target.line, target.column);
+    if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
+    el = slot = hit.node;
+    inJsx = hit.parent?.type === "JSXElement" || hit.parent?.type === "JSXFragment";
+  }
+  const tag = jsxNameOf(el);
+  const start = slot.start!;
+  const end = slot.end!;
+  const indent = indentOf(code, start);
+  if (position === "inside-start" || position === "inside-end") {
+    if (VOID.has(tag)) return { error: `<${tag}> can't hold anything. Place it before or after instead.` };
+    if (!el.closingElement) return { error: "That element can't hold children. Place it before or after instead." };
+    if (position === "inside-start") return [{ at: el.openingElement.end!, text: `\n${indent}  ${jsx}` }];
+    const at = el.closingElement.start!;
+    const lineStart = code.lastIndexOf("\n", at - 1) + 1;
+    return /^\s*$/.test(code.slice(lineStart, at)) ? [{ at: lineStart, text: `${indent}  ${jsx}\n` }] : [{ at, text: jsx }];
+  }
+  const before = position === "before";
+  if (inJsx) return [before ? { at: start, text: `${jsx}\n${indent}` } : { at: end, text: `\n${indent}${jsx}` }];
+  // Nothing around it (a component's own root, a lone prop): siblings need a fragment.
+  return [
+    { at: start, text: `<>\n${indent}${before ? `${jsx}\n${indent}` : ""}` },
+    { at: end, text: `${before ? "" : `\n${indent}${jsx}`}\n${indent}</>` },
+  ];
+}
+
 /** Puts `jsx` before, after or inside the element at the target, and adds `importText` for `name` (when it needs one). */
 export function placeJsx(
   code: string,
   file: string,
-  target: { line: number; column: number } | "root",
+  target: { line: number; column: number } | Usage | "root",
   position: PlacePosition,
   jsx: string,
   name?: string,
   importText?: string,
+): { code: string } | { error: string } {
+  const add = placement(code, file, target, position, jsx);
+  if ("error" in add) return add;
+  const next = insertAll(code, add);
+  return name && importText ? addImport(next, file, name, importText) : { code: next };
+}
+
+/** Drops the import of `name` when nothing in the file uses it any more. */
+export function removeImportIfUnused(code: string, file: string, name: string): string {
+  const ast = parseCode(code, file);
+  let used = false;
+  walk(ast.program, (n, parent) => {
+    if (used) return true;
+    if (parent?.type === "ImportSpecifier" || parent?.type === "ImportDefaultSpecifier") return;
+    if ((n.type === "Identifier" || n.type === "JSXIdentifier") && n.name === name) used = true;
+  });
+  if (used) return code;
+  for (const s of ast.program.body) {
+    if (s.type !== "ImportDeclaration") continue;
+    const spec = s.specifiers.find((sp) => sp.local.name === name);
+    if (!spec) continue;
+    if (s.specifiers.length === 1) {
+      const end = code[s.end!] === "\n" ? s.end! + 1 : s.end!;
+      return code.slice(0, s.start!) + code.slice(end);
+    }
+    const others = s.specifiers.filter((sp) => sp !== spec);
+    const def = others.find((sp) => sp.type === "ImportDefaultSpecifier");
+    const named = others.filter((sp) => sp.type === "ImportSpecifier").map((sp) => code.slice(sp.start!, sp.end!));
+    const clause = [def ? def.local.name : "", named.length ? `{ ${named.join(", ")} }` : ""].filter(Boolean).join(", ");
+    return `${code.slice(0, s.start!)}import ${clause} from ${code.slice(s.source.start!, s.end!)}${code.slice(s.end!)}`;
+  }
+  return code;
+}
+
+/** Puts `jsx` in place of the element at the target (or the use of a component), with the import, dropping the old one if unused. */
+export function replaceJsx(
+  code: string,
+  file: string,
+  target: { line: number; column: number } | Usage,
+  jsx: string,
+  name: string,
+  importText: string,
 ): { code: string } | { error: string } {
   let ast: t.File;
   try {
@@ -142,42 +319,18 @@ export function placeJsx(
   } catch {
     return { error: `${file} doesn't parse right now.` };
   }
-  const hit = target === "root" ? findRootJsx(ast) : findJsxAt(ast, target.line, target.column);
-  if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
-  const el = hit.node;
-  const tag = el.openingElement.name.type === "JSXIdentifier" ? el.openingElement.name.name : "";
-  if ((position === "inside-start" || position === "inside-end") && VOID.has(tag)) {
-    return { error: `<${tag}> can't hold anything. Place it before or after instead.` };
-  }
-  const start = el.start!;
-  const end = el.end!;
-  const indent = indentOf(code, start);
-  let next: string;
-  if (position === "inside-start" || position === "inside-end") {
-    if (!el.closingElement) return { error: "That element can't hold children. Place it before or after instead." };
-    if (position === "inside-start") {
-      const at = el.openingElement.end!;
-      next = `${code.slice(0, at)}\n${indent}  ${jsx}${code.slice(at)}`;
-    } else {
-      const at = el.closingElement.start!;
-      const lineStart = code.lastIndexOf("\n", at - 1) + 1;
-      next = /^\s*$/.test(code.slice(lineStart, at))
-        ? `${code.slice(0, lineStart)}${indent}  ${jsx}\n${code.slice(lineStart)}`
-        : `${code.slice(0, at)}${jsx}${code.slice(at)}`;
-    }
+  let el: t.JSXElement;
+  if ("usage" in target) {
+    const use = findUsage(ast, target.usage, target.nth, target.within);
+    if ("error" in use) return use;
+    el = use.element;
   } else {
-    const inJsx = hit.parent?.type === "JSXElement" || hit.parent?.type === "JSXFragment";
-    const original = code.slice(start, end);
-    if (inJsx) {
-      next =
-        position === "before"
-          ? `${code.slice(0, start)}${jsx}\n${indent}${code.slice(start)}`
-          : `${code.slice(0, end)}\n${indent}${jsx}${code.slice(end)}`;
-    } else {
-      // The component's own root: siblings need a fragment around them.
-      const pair = position === "before" ? `${jsx}\n${indent}${original}` : `${original}\n${indent}${jsx}`;
-      next = `${code.slice(0, start)}<>\n${indent}${pair}\n${indent}</>${code.slice(end)}`;
-    }
+    const hit = findJsxAt(ast, target.line, target.column);
+    if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
+    el = hit.node;
   }
-  return name && importText ? addImport(next, file, name, importText) : { code: next };
+  const old = jsxNameOf(el);
+  let next = `${code.slice(0, el.start!)}${jsx}${code.slice(el.end!)}`;
+  if ("usage" in target && old && old !== name) next = removeImportIfUnused(next, file, old);
+  return addImport(next, file, name, importText);
 }

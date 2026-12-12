@@ -1,8 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid } from "lucide-react";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import {
   childTarget,
+  draftIdOf,
   componentChain,
   fileName,
   parsePeId,
@@ -10,6 +10,7 @@ import {
   isOverlayNode,
   nearestSource,
   parentTarget,
+  queryTagged,
   sourceOf,
 } from "../inspect/componentInfo";
 import { isTyping } from "../inspect/events";
@@ -50,7 +51,10 @@ type Props = { onExit: () => void };
 // The canvas (cards on a pan-and-zoom board) loads with Dev Mode's first frame.
 const Canvas = lazy(() => import("./Canvas"));
 // The warning and diff review for changes styling can't make; loads the first time one is needed.
+
 const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
+// Offered after a kept change, when other elements looked the same.
+const TwinCard = lazy(() => import("./TwinCard"));
 const VIEW_KEY = "pe:view";
 
 type Selection = {
@@ -95,6 +99,28 @@ function usedInOf(el: Element): ChangeRecord["usedIn"] {
   const chain = componentChain(el);
   const parent = chain[chain.length - 2];
   return parent ? { component: parent.component, file: parent.source.file, line: parent.source.line } : undefined;
+}
+
+/**
+ * Other elements that had exactly the classes a changed element had, e.g. the
+ * same button in a parent and in its children, one group per JSX line.
+ */
+function twinsOf(change: ChangeRecord): Element[][] {
+  if (!change.own || !change.peId || !change.patch.ops.some((op) => op.op !== "setText")) return [];
+  const on = change.applied.applied;
+  change.applied.revert();
+  const sample = instancesOf(change.peId)[change.instanceIndex];
+  const classes = sample?.getAttribute("class");
+  const groups = new Map<string, Element[]>();
+  if (classes) {
+    for (const el of queryTagged()) {
+      const id = el.getAttribute(POINT_EDIT.attr)!;
+      if (id === change.peId || el.tagName !== sample.tagName || el.getAttribute("class") !== classes) continue;
+      groups.set(id, [...(groups.get(id) ?? []), el]);
+    }
+  }
+  if (on) change.applied.reapply();
+  return [...groups.values()];
 }
 
 function groupOf(el: Element): Element[] {
@@ -157,6 +183,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
   const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
   const [draftsVersion, setDraftsVersion] = useState(0);
+  /** Elements that looked like the one just changed: offered the same change. */
+  const [twins, setTwins] = useState<{ change: ChangeRecord; groups: Element[][] } | null>(null);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   // Speak answers and preview summaries aloud. Off by default: no surprise audio.
   const [voiceOut, setVoiceOut] = useState(() => localStorage.getItem(VOICE_KEY) === "on");
@@ -321,12 +349,30 @@ export default function PointEditOverlay({ onExit }: Props) {
   const keepPreview = useCallback(() => {
     const current = previewRef.current;
     if (!current) return;
+    const twins = twinsOf(current);
+    setTwins(twins.length ? { change: current, groups: twins } : null);
     current.applied.reapply(); // In case "before" was showing.
     setStatus(current.id, "kept");
     emit("keep");
     setShowingBefore(false);
     notify(`Kept: ${current.patch.summary}`);
   }, [setStatus, notify]);
+
+  /** The kept styling on every element that looked the same, so a parent and its children stay alike. */
+  const updateTwins = useCallback(async () => {
+    if (!twins) return;
+    setTwins(null);
+    const { request, patch, model } = twins.change;
+    const ops = patch.ops.filter((op) => op.op !== "setText");
+    const more: ChangeRecord[] = [];
+    for (const group of twins.groups) {
+      const scope: Scope = group.length > 1 ? "component" : "instance";
+      const record = await recordFor(request, { ...patch, ops }, { el: group[0], group, scope }, model);
+      more.push({ ...record, status: "kept" });
+    }
+    setChanges((list) => [...list, ...more]);
+    notify(`Updated ${more.length} matching element${more.length === 1 ? "" : "s"} too.`);
+  }, [twins, notify]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleBefore = useCallback(() => {
     const current = previewRef.current;
@@ -346,14 +392,14 @@ export default function PointEditOverlay({ onExit }: Props) {
     [setStatus],
   );
 
-  /** Applies a patch as a preview on the selection: keep, compare or discard it. */
-  const startPreview = useCallback(async (request: string, patch: Patch, sel: Selection, model: string) => {
+  /** Puts a patch on the page and describes it as a change. */
+  const recordFor = useCallback(async (request: string, patch: Patch, sel: Selection, model: string): Promise<ChangeRecord> => {
     const targets = sel.scope === "component" ? sel.group : [sel.el];
     const label = selectionLabel(sel).split(" · ");
     const { source, own } = nearestSource(sel.el);
     const missingCss = await ensureCss(addedClasses(patch));
     const applied = applyPatch(patch, targets);
-    const record: ChangeRecord = {
+    return {
       id: newChangeId(),
       request,
       patch,
@@ -370,18 +416,43 @@ export default function PointEditOverlay({ onExit }: Props) {
       component: source?.component,
       kind: "change",
       scope: sel.scope,
-      status: "previewing",
+      status: "previewing" as const,
       applied,
       missingCss,
       model,
       at: Date.now(),
     };
+  }, []);
+
+  /** Applies a patch as a preview on the selection: keep, compare or discard it. */
+  const startPreview = useCallback(async (request: string, patch: Patch, sel: Selection, model: string) => {
+    const record = await recordFor(request, patch, sel, model);
+    setTwins(null);
     setChanges((list) => [...list, record]);
     setShowingBefore(false);
     setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
     if (voiceRef.current) say(patch.summary);
     emit("preview");
   }, []);
+
+  /** A change only code can make, in a draft: the AI rewrites the draft itself (your files don't change). */
+  const reviseDraft = useCallback(
+    (el: Element, request: string) => {
+      const { source } = nearestSource(el);
+      const draftId = draftIdOf(source?.file);
+      if (!draftId || !source) return false;
+      notify("Rewriting the draft…");
+      const where = `the <${el.tagName.toLowerCase()}> on line ${source.line}`;
+      void import("./compose/Compose")
+        .then((m) => m.compose({ action: "revise", draftId, request: `On ${where}: ${request}` }))
+        .then((r) => {
+          notify(r.ok ? "Updated the draft." : r.error, true);
+          if (r.ok) setDraftsVersion((v) => v + 1);
+        });
+      return true;
+    },
+    [notify],
+  );
 
   const askAI = useCallback(
     async (request: string, sel: Selection | null = selection) => {
@@ -411,6 +482,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       if (result.patch.ops.length === 0) {
         // Styling can't do it (new elements, state or behaviour): warn, and offer to change the code.
         const offer = result.patch.note ? codeOfferFor(sel.el, request, result.patch.note) : null;
+        if (reviseDraft(sel.el, request)) return;
         if (offer) {
           setCodeOffer(offer);
           if (voiceRef.current) say("That needs a code change. Want me to make it?");
@@ -649,6 +721,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     }
     patchChanges((c) => (ids.includes(c.id) ? { status: "applied", applyId: result.applyId } : null));
     emit("apply");
+    if (result.files.some((f) => draftIdOf(f))) setDraftsVersion((v) => v + 1);
     const verified = await verifyApplied(targets);
     patchChanges((c) => (verified.has(c.id) ? { verified: verified.get(c.id)! } : null));
     const count = [...verified.values()].filter(Boolean).length;
@@ -669,6 +742,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
+      if (result.files.some((f) => draftIdOf(typeof f === "string" ? f : f.file))) setDraftsVersion((v) => v + 1);
       setApplyState({ stage: "idle" });
       notify(`Restored ${result.files.join(", ")}.`);
     },
@@ -833,7 +907,8 @@ export default function PointEditOverlay({ onExit }: Props) {
       { name: "diagnose", hint: "Why does this look wrong?", needsSelection: true, run: () => setTab("diagnose") },
       { name: "voice", hint: voiceOut ? "Stop reading answers aloud" : "Read answers aloud", run: toggleVoice },
       { name: "open", hint: "Open the source in your editor", needsSelection: true, run: () => void openSelected() },
-      { name: "go", hint: "Select a component by name", arg: "component", run: goToComponent },
+      { name: "select", hint: "Select a component by name", arg: "component", run: goToComponent },
+      { name: "go", hint: "Same as /select", arg: "component", run: goToComponent },
       {
         name: "find",
         hint: "Search the page map",
@@ -849,6 +924,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         arg: "text",
         needsSelection: true,
         run: (text) => {
+          if (selected && text.trim() && reviseDraft(selected, text.trim())) return;
           const offer = selected && text.trim() ? codeOfferFor(selected, text.trim()) : null;
           if (offer) setCodeOffer(offer);
           else
@@ -965,16 +1041,6 @@ export default function PointEditOverlay({ onExit }: Props) {
           <Highlighter elements={selectedList} variant="selected" />
           <Highlighter elements={diagHoverList} variant="hover" label={diagHover ? describe(diagHover) : undefined} />
           {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
-          <button
-            type="button"
-            {...{ [POINT_EDIT.overlayAttr]: "" }}
-            onClick={() => setOnCanvas(true)}
-            title="Show the page as cards (C)"
-            className="fixed left-4 top-4 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-neutral-950/95 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xl"
-            style={{ zIndex: POINT_EDIT.zIndex + 1 }}
-          >
-            <LayoutGrid size={14} className="text-amber-300" /> Canvas
-          </button>
         </>
       )}
 
@@ -982,11 +1048,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         <ActionBar
           element={selection.el}
           label={selectionLabel(selection)}
-          canOpen={nearestSource(selection.el).source !== null}
           canGoUp={parentTarget(selection.el) !== null}
-          onAskAI={() => setFocusSignal((n) => n + 1)}
-          onDiagnose={() => setTab("diagnose")}
-          onOpen={openSelected}
           onParent={goToParent}
           minLeft={8}
           maxRight={window.innerWidth - DOCK_WIDTH - 24}
@@ -1036,6 +1098,17 @@ export default function PointEditOverlay({ onExit }: Props) {
           onToggleBefore={toggleBefore}
           onRetry={retry}
         />
+      )}
+
+      {twins && !preview && (
+        <Suspense fallback={null}>
+          <TwinCard
+            tag={twins.change.tag}
+            groups={twins.groups}
+            onSkip={() => setTwins(null)}
+            onUpdate={() => void updateTwins()}
+          />
+        </Suspense>
       )}
 
       {codeOffer && (
@@ -1095,6 +1168,8 @@ export default function PointEditOverlay({ onExit }: Props) {
         frozen={frozen}
         message={notice}
         onExit={onExit}
+        onCanvas={onCanvas}
+        onView={setOnCanvas}
       />
 
       <p className="sr-only" aria-live="polite">

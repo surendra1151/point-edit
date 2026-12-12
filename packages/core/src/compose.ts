@@ -14,8 +14,23 @@ export const DEV_COMPOSE_ENDPOINT = "/__point-edit/compose";
  * Where a link starts or ends: a draft (or an element inside it, by its line and
  * column in the draft's code), or a tagged element of the page (its data-pe-id).
  */
+/** The `nth` use of a component in a file, counted inside the element at `within`. */
+export type ComponentUse = { file: string; nth: number; within?: { line: number; column: number } };
+
 export type ComposeEnd =
-  { draftId: string; line?: number; column?: number } | { file: string; line: number; column: number; component?: string };
+  | { draftId: string; line?: number; column?: number }
+  | {
+      file: string;
+      line: number;
+      column: number;
+      component?: string;
+      /**
+       * Set when the element is the outer element of `component`: where the
+       * component may be used, nearest first. Putting something before or
+       * after it (or replacing it) edits the file that renders it.
+       */
+      usage?: ComponentUse[];
+    };
 
 /** Elements you can drop into a component from the canvas palette. */
 export const ELEMENT_KINDS = ["heading", "text", "button", "link", "input", "image", "badge", "divider", "list", "box"] as const;
@@ -39,7 +54,7 @@ export type Draft = {
   description: string;
   summary: string;
   code: string;
-  /** URL the dev server serves the live preview from (a git-ignored file, never your source). */
+  /** URL the dev server serves the live preview from: the draft's file in `.point-edit/drafts/`, never your source. */
   previewUrl: string;
   /** CSS for the draft's Tailwind classes, for the preview. */
   css: string | null;
@@ -81,7 +96,29 @@ export type ComposeRequest =
       /** How the overlay names the target, for the summary, e.g. `button “Read the docs”`. */
       label?: string;
     }
-  | { action: "wire"; source: ComposeEnd; target: ComposeEnd; behaviour: WireBehaviour; request?: string };
+  | { action: "wire"; source: ComposeEnd; target: ComposeEnd; behaviour: WireBehaviour; request?: string }
+  /** Put a component (a draft or an existing one) where the target is. */
+  | { action: "replace"; source: ComposeEnd; target: ComposeEnd }
+  /**
+   * Move or copy an existing element, in its file or to another one; no AI.
+   * `spacing` swaps its margin classes for ones that fit the new neighbours.
+   * A copy with `request` is adapted by the AI (say how to fill in what it
+   * can't bring along).
+   */
+  | {
+      action: "move";
+      source: ComposeEnd;
+      target: ComposeEnd;
+      position: PlacePosition;
+      copy?: boolean;
+      spacing?: string;
+      request?: string;
+      /** How the overlay names the element, and the one it goes next to or into, for the summary. */
+      label?: string;
+      near?: string;
+    }
+  /** The AI suggests a better layout for a component: classes and order only, reviewed like any change. */
+  | { action: "tidy"; target: ComposeEnd; problems?: string[] };
 
 export type ComposeResponse =
   | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
