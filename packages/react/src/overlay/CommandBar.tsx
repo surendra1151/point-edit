@@ -29,6 +29,9 @@ type Props = {
   /** An AI request is in flight. */
   busy: boolean;
   onExit: () => void;
+  /** Which view Dev Mode shows: the canvas of cards or the live page. */
+  onCanvas: boolean;
+  onView: (canvas: boolean) => void;
   /** Answers and preview summaries are read aloud. */
   voiceOut: boolean;
   onToggleVoice: () => void;
@@ -36,20 +39,34 @@ type Props = {
 
 type Suggestion = { value: string; label: string; hint: string; disabled?: boolean };
 
-const CHIPS = ["/diagnose", "/go ", "/apply", "/agent ", "/freeze", "/voice"];
+const CHIPS = ["/diagnose", "/select ", "/apply", "/agent ", "/freeze", "/voice"];
 const canSpeak = typeof speechSynthesis !== "undefined";
 
-/** `go to Header` and `find search` work without the slash. */
+/** `select Header`, `go to Header` and `find search` work without the slash. */
 function normalise(input: string): string {
   const text = input.trim();
-  const goTo = /^go to\s+(.+)$/i.exec(text);
-  if (goTo) return `/go ${goTo[1]}`;
+  const goTo = /^(?:go to|select)\s+(.+)$/i.exec(text);
+  if (goTo) return `/select ${goTo[1]}`;
   const find = /^find\s+(.+)$/i.exec(text);
   if (find) return `/find ${find[1]}`;
   return text;
 }
 
-export default function CommandBar({ target, commands, componentNames, onPrompt, focusSignal, frozen, message, busy, onExit, voiceOut, onToggleVoice }: Props) {
+export default function CommandBar({
+  target,
+  commands,
+  componentNames,
+  onPrompt,
+  focusSignal,
+  frozen,
+  message,
+  busy,
+  onExit,
+  onCanvas,
+  onView,
+  voiceOut,
+  onToggleVoice,
+}: Props) {
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
@@ -88,12 +105,12 @@ export default function CommandBar({ target, commands, componentNames, onPrompt,
     const argText = rest.join(" ").toLowerCase();
     const exact = commands.find((c) => c.name === name);
 
-    // Completing an argument: `/go Proj` → ProjectCard, ProjectGrid.
+    // Completing an argument: `/select Proj` → ProjectCard, ProjectGrid.
     if (exact?.arg === "component" && text.includes(" ")) {
       return componentNames
         .filter((n) => n.toLowerCase().includes(argText))
         .slice(0, 8)
-        .map((n) => ({ value: `/go ${n}`, label: n, hint: "Select this component" }));
+        .map((n) => ({ value: `/${exact.name} ${n}`, label: n, hint: "Select this component" }));
     }
     if (text.includes(" ")) return [];
     return commands
@@ -213,6 +230,25 @@ export default function CommandBar({ target, commands, componentNames, onPrompt,
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <MousePointerClick size={12} className="shrink-0 text-amber-300" />
             <span className="shrink-0 font-semibold text-amber-300">Dev Mode</span>
+            <span role="group" aria-label="View" className="inline-flex shrink-0 rounded-md bg-white/10 p-0.5">
+              {(
+                [
+                  [true, "Canvas", "Show the page as cards (C)"],
+                  [false, "Live page", "Back to the live page (C)"],
+                ] as const
+              ).map(([canvas, label, title]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={onCanvas === canvas}
+                  title={title}
+                  onClick={() => onView(canvas)}
+                  className={`rounded px-1.5 py-px font-semibold ${onCanvas === canvas ? "bg-amber-400 text-black" : "text-white/60 hover:text-white"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </span>
             <span className="truncate text-white/50">{target ? `Editing: ${target}` : "Nothing selected"}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-2">

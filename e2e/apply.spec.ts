@@ -15,8 +15,10 @@ const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit in
 
 /** Dev Mode's overlay loads lazily: wait until it's on screen before clicking, or the click isn't picked up. */
 async function open(page: Page) {
+  // These tests work on the live page; Dev Mode otherwise opens on the canvas.
+  await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
   await page.goto("/?pointedit");
-  await expect(page.getByRole("complementary", { name: "Page map" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
 }
 
 async function pick(target: Locator) {
@@ -28,18 +30,26 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
   await open(page);
   const button = page.getByRole("button", { name: "Save changes", exact: true });
   await pick(button);
-  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await dock(page)
+    .getByRole("tab", { name: /Diagnose/ })
+    .click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
   await expect(page.getByLabel("AI preview")).toBeVisible();
   await page.keyboard.press("k");
 
-  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await dock(page)
+    .getByRole("tab", { name: /Changes/ })
+    .click();
   await dock(page).getByRole("button", { name: "Apply to code" }).click();
 
   const review = page.getByRole("region", { name: "Review changes before writing" });
   await expect(review).toContainText("src/components/Settings.tsx");
-  await expect(review).toContainText(`-        <button type="button" className="rounded-lg bg-slate-900 p-2 p-6 font-semibold text-white">`);
-  await expect(review).toContainText(`+        <button type="button" className="rounded-lg bg-slate-900 p-6 font-semibold text-white">`);
+  await expect(review).toContainText(
+    `-        <button type="button" className="rounded-lg bg-slate-900 p-2 p-6 font-semibold text-white">`,
+  );
+  await expect(review).toContainText(
+    `+        <button type="button" className="rounded-lg bg-slate-900 p-6 font-semibold text-white">`,
+  );
   expect(fs.readFileSync(FILE, "utf8")).toBe(original); // nothing written before confirming
 
   await review.getByRole("button", { name: "Write 1 file" }).click();
@@ -64,7 +74,11 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
   await page.route("**/__open-in-editor**", (route) => route.fulfill({ status: 200, body: "" }));
   await page.route("**/__point-edit/ai", (route) =>
     route.fulfill({
-      json: { ok: true, model: "test", patch: { summary: "Gold ring on this card", note: "", ops: [{ op: "addClass", classes: ["ring-2"] }] } },
+      json: {
+        ok: true,
+        model: "test",
+        patch: { summary: "Gold ring on this card", note: "", ops: [{ op: "addClass", classes: ["ring-2"] }] },
+      },
     }),
   );
   await open(page);
@@ -75,7 +89,9 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
   await expect(page.getByLabel("AI preview")).toBeVisible();
   await page.keyboard.press("k");
 
-  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await dock(page)
+    .getByRole("tab", { name: /Changes/ })
+    .click();
   await expect(dock(page)).toContainText("For your editor: Only one of 6 instances should change");
   await expect(dock(page).getByRole("button", { name: "Apply to code" })).toBeDisabled();
 
@@ -89,18 +105,25 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
   expect(fs.readFileSync(FILE, "utf8")).toBe(original);
 });
 
-test("Send to agent: an MCP client lists the change, edits the source and gets the page check back", async ({ page, baseURL }) => {
+test("Send to agent: an MCP client lists the change, edits the source and gets the page check back", async ({
+  page,
+  baseURL,
+}) => {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 
   await open(page);
   const button = page.getByRole("button", { name: "Save changes", exact: true });
   await pick(button);
-  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await dock(page)
+    .getByRole("tab", { name: /Diagnose/ })
+    .click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
   await expect(page.getByLabel("AI preview")).toBeVisible();
   await page.keyboard.press("k");
-  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await dock(page)
+    .getByRole("tab", { name: /Changes/ })
+    .click();
   await dock(page).getByRole("button", { name: "Send to agent" }).click();
 
   // The preview comes off the page, so what shows next comes from source.

@@ -1,0 +1,144 @@
+import type { ApplyPlan } from "./apply.js";
+import type { CodeCheck, CodeReview } from "./source.js";
+
+/**
+ * Compose: new components drafted by the AI from a description, previewed
+ * live on the canvas before any project file is written, then linked into the
+ * page: placed inside, before or after a component or element, or wired to an
+ * element (a button that shows it or opens it in a dialog).
+ */
+
+export const DEV_COMPOSE_ENDPOINT = "/__point-edit/compose";
+
+/**
+ * Where a link starts or ends: a draft (or an element inside it, by its line and
+ * column in the draft's code), or a tagged element of the page (its data-pe-id).
+ */
+/** The `nth` use of a component in a file, counted inside the element at `within`. */
+export type ComponentUse = { file: string; nth: number; within?: { line: number; column: number } };
+
+export type ComposeEnd =
+  | { draftId: string; line?: number; column?: number }
+  | {
+      file: string;
+      line: number;
+      column: number;
+      component?: string;
+      /**
+       * Set when the element is the outer element of `component`: where the
+       * component may be used, nearest first. Putting something before or
+       * after it (or replacing it) edits the file that renders it.
+       */
+      usage?: ComponentUse[];
+    };
+
+/** Elements you can drop into a component from the canvas palette. */
+export const ELEMENT_KINDS = ["heading", "text", "button", "link", "input", "image", "badge", "divider", "list", "box"] as const;
+export type ElementKind = (typeof ELEMENT_KINDS)[number];
+
+/**
+ * A new element. `className` is copied from a similar element on the page when
+ * there is one (so it matches), else Tailwind defaults; `tag` picks a heading level.
+ */
+export type ElementSpec = { kind: ElementKind; tag?: string; className?: string; text?: string };
+
+export type PlacePosition = "before" | "after" | "inside-start" | "inside-end";
+export type WireBehaviour = "toggle" | "dialog";
+
+export type Draft = {
+  id: string;
+  /** PascalCase component name. */
+  name: string;
+  /** Project file it becomes when written, e.g. src/components/PricingCard.tsx. */
+  file: string;
+  description: string;
+  summary: string;
+  code: string;
+  /** URL the dev server serves the live preview from: the draft's file in `.point-edit/drafts/`, never your source. */
+  previewUrl: string;
+  /** CSS for the draft's Tailwind classes, for the preview. */
+  css: string | null;
+  checks: CodeCheck[];
+  review: CodeReview;
+  model: string;
+  attempts: number;
+  context: string[];
+  /** Drafts placed inside this one; written with it. */
+  children: string[];
+};
+
+export type ComposeRequest =
+  | {
+      action: "draft";
+      description: string;
+      name?: string;
+      /** A component file to keep the new one next to and match in style. */
+      near?: string;
+    }
+  | { action: "revise"; draftId: string; request: string }
+  | { action: "list" }
+  | { action: "discard"; draftId: string }
+  /** Write a draft (and drafts inside it) as new files without linking it anywhere. */
+  | { action: "create"; draftId: string }
+  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition }
+  /** An empty component to build by dropping elements into it; no AI. */
+  | { action: "blank"; name: string; near?: string }
+  /**
+   * A new element placed at the target: written from the spec with no AI, or,
+   * with `request`, by the AI (through the same checks as any code change).
+   */
+  | {
+      action: "element";
+      element: ElementSpec;
+      target: ComposeEnd;
+      position: PlacePosition;
+      request?: string;
+      /** How the overlay names the target, for the summary, e.g. `button “Read the docs”`. */
+      label?: string;
+    }
+  | { action: "wire"; source: ComposeEnd; target: ComposeEnd; behaviour: WireBehaviour; request?: string }
+  /** Put a component (a draft or an existing one) where the target is. */
+  | { action: "replace"; source: ComposeEnd; target: ComposeEnd }
+  /**
+   * Move or copy an existing element, in its file or to another one; no AI.
+   * `spacing` swaps its margin classes for ones that fit the new neighbours.
+   * A copy with `request` is adapted by the AI (say how to fill in what it
+   * can't bring along).
+   */
+  | {
+      action: "move";
+      source: ComposeEnd;
+      target: ComposeEnd;
+      position: PlacePosition;
+      copy?: boolean;
+      spacing?: string;
+      request?: string;
+      /** How the overlay names the element, and the one it goes next to or into, for the summary. */
+      label?: string;
+      near?: string;
+    }
+  /** The AI suggests a better layout for a component: classes and order only, reviewed like any change. */
+  | { action: "tidy"; target: ComposeEnd; problems?: string[] };
+
+export type ComposeResponse =
+  | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
+  | { ok: true; action: "list"; drafts: Draft[] }
+  | { ok: true; action: "discard" }
+  /** Placing a draft inside another draft changes the draft, not your files. */
+  | { ok: true; action: "draft-updated"; draft: Draft }
+  /** A reviewable plan, written through the code endpoint's write action. */
+  | ({
+      ok: true;
+      action: "plan";
+      summary: string;
+      checks: CodeCheck[];
+      review: CodeReview;
+      context: string[];
+      model: string;
+      attempts: number;
+      /** Drafts this plan writes; they leave the canvas once written. */
+      drafts: string[];
+      /** The file whose rendering proves the link worked (the target's file). */
+      file: string;
+    } & ApplyPlan)
+  | { ok: false; error: string; checks?: CodeCheck[] };

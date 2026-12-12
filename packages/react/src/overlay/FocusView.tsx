@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MonitorPlay, X } from "lucide-react";
+import type { MapNode } from "../inspect/pageMap";
+import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
+import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
+import { describe } from "./describe";
+import { insertionAt, type Insertion } from "./compose/elements";
+import { InsertionMark } from "./compose/Palette";
+import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
+
+/** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
+export type DropResolver = (x: number, y: number, moving?: Element) => (Insertion & { scope: Element }) | null;
+
+/**
+ * One screen of the canvas at its real size (scaled down only if it doesn't
+ * fit), over the board. Components are outlined in purple dashes and UI
+ * elements in blue, each with a tag. Hover outlines the part under the
+ * pointer; a click selects it, the same as clicking it on the live page, and
+ * a drag moves it within the layout.
+ */
+
+export type Area = { left: number; top: number; width: number; height: number };
+
+type Props = {
+  node: MapNode;
+  el: Element;
+  selected: Element | null;
+  version: number;
+  background: string;
+  area: Area;
+  onSelectElement: (el: Element) => void;
+  onShowPage: () => void;
+  onClose: () => void;
+  /** An element from the palette is being dragged here. */
+  dragging?: { x: number; y: number } | null;
+  registerDrop?: (resolve: DropResolver | null) => void;
+  /** Moving parts and tidying the layout, when the dev server can change the code. */
+  tools?: PartTools;
+  onMove?: (el: Element, drop: PartDrop) => void;
+};
+
+const HEADER = 44;
+const PAD = 28;
+
+const STYLE: Record<MarkerKind, { border: string; tag: string; name: string }> = {
+  component: { border: "1.5px dashed #a855f7", tag: "bg-purple-500 text-white", name: "Components" },
+  element: { border: "1px solid #38bdf8", tag: "bg-sky-500 text-white", name: "Elements" },
+};
+
+type OutlineProps = { box: Box; scale: number; border: string; tag?: string; tagClass?: string; inside?: boolean; kind?: string };
+
+function Outline({ box, scale, border, tag, tagClass, inside, kind }: OutlineProps) {
+  return (
+    <div
+      data-marker={kind}
+      className="pointer-events-none absolute"
+      style={{
+        left: box.x * scale,
+        top: box.y * scale,
+        width: box.w * scale,
+        height: box.h * scale,
+        outline: border,
+        outlineOffset: -1,
+      }}
+    >
+      {tag && (
+        <span
+          className={`absolute left-0 whitespace-nowrap rounded-sm px-1 font-mono text-[10px] leading-[14px] ${tagClass}`}
+          style={{ top: inside ? 0 : -15 }}
+        >
+          {tag}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export default function FocusView(props: Props) {
+  const {
+    node,
+    el,
+    selected,
+    version,
+    background,
+    area,
+    onSelectElement,
+    onShowPage,
+    onClose,
+    dragging,
+    registerDrop,
+    tools,
+    onMove,
+  } = props;
+  const screen = useRef<HTMLDivElement | null>(null);
+  const host = useRef<HTMLDivElement | null>(null);
+  const [result, setResult] = useState<SnapshotResult>("ok");
+  const [size, setSize] = useState({ w: 0, h: 0, scale: 1 });
+  // Tags stay off until asked for: the preview shows the component as it looks.
+  const [show, setShow] = useState<Record<MarkerKind, boolean>>({ component: false, element: false });
+  const [hover, setHover] = useState<Element | null>(null);
+  const bodyW = area.width - PAD * 2;
+  const bodyH = area.height - HEADER - PAD * 2;
+
+  useLayoutEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    setResult(drawSnapshot(node, el, bodyW, bodyH));
+    const rect = el.getBoundingClientRect();
+    setSize({
+      w: rect.width,
+      h: rect.height,
+      scale: Math.min(1, bodyW / Math.max(1, rect.width), bodyH / Math.max(1, rect.height)),
+    });
+  }, [el, version, bodyW, bodyH]);
+
+  // Boxes are measured on the live page, so they line up with the copy drawn from it.
+  const markers = useMemo(() => markersIn(el), [el, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const boxes = useMemo(() => boxesIn(el), [el, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const boxOf = (target: Element | null) => (target ? boxes.find((b) => b.el === target)?.box : undefined);
+
+  const { scale } = size;
+
+  // Palette drops: the live page's layout, mapped onto this picture of it.
+  const resolve = useCallback<DropResolver>(
+    (x, y, moving) => {
+      const s = screen.current?.getBoundingClientRect();
+      if (!s || x < s.left || y < s.top || x > s.right || y > s.bottom || !el.isConnected) return null;
+      const origin = el.getBoundingClientRect();
+      const rectOf = (t: Element) => {
+        const r = t.getBoundingClientRect();
+        return {
+          left: s.left + (r.left - origin.left) * scale,
+          top: s.top + (r.top - origin.top) * scale,
+          width: r.width * scale,
+          height: r.height * scale,
+        };
+      };
+      const ins = insertionAt(el, x, y, rectOf, moving);
+      return ins && { ...ins, scope: el };
+    },
+    [el, scale],
+  );
+  useEffect(() => {
+    registerDrop?.(resolve);
+    return () => registerDrop?.(null);
+  }, [resolve, registerDrop]);
+  const hit = (x: number, y: number) => {
+    const r = screen.current?.getBoundingClientRect();
+    return r ? hitTest(boxes, (x - r.left) / scale, (y - r.top) / scale) : null;
+  };
+  const parts = usePartDrag({ root: () => el, selected, hit, resolve, onSelect: onSelectElement, onMove });
+  const insertion = dragging ? resolve(dragging.x, dragging.y) : parts.insertion;
+  const hoverBox = hover && hover !== selected ? boxOf(hover) : undefined;
+  const selectedBox = boxOf(selected);
+  const count = node.elements.length;
+
+  return (
+    <div className="absolute inset-0" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="pointer-events-none absolute inset-0 bg-black/55" />
+      <section
+        aria-label={`${node.label}, full size`}
+        className="absolute flex flex-col overflow-hidden rounded-xl border border-white/15 bg-neutral-900 shadow-2xl"
+        style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
+      >
+        <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
+          <span className="truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
+          {node.detail && <span className="truncate text-white/45">{node.detail}</span>}
+          {count > 1 && (
+            <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
+          )}
+          <span className="shrink-0 font-mono text-[11px] text-white/40">
+            {scale < 1 ? `${Math.round(scale * 100)}%` : "actual size"}
+          </span>
+          <span className="flex-1" />
+          {tools && <PartToolbar tools={tools} />}
+          <div role="group" aria-label="Show outlines" className="flex items-center gap-1">
+            {(["component", "element"] as const).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={show[kind]}
+                onClick={() => setShow((s) => ({ ...s, [kind]: !s[kind] }))}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 ${show[kind] ? "bg-white/10 text-white" : "text-white/40 hover:text-white/70"}`}
+              >
+                <span className={`h-2 w-2 rounded-full ${kind === "component" ? "bg-purple-500" : "bg-sky-400"}`} />
+                {STYLE[kind].name}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={onShowPage}
+            className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
+          >
+            <MonitorPlay size={12} /> On the page
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close full size view"
+            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+          >
+            <X size={15} />
+          </button>
+        </header>
+        <div className="flex flex-1 items-center justify-center overflow-hidden" style={{ background, padding: PAD }}>
+          <div className="relative" style={{ width: Math.ceil(size.w * scale), height: Math.ceil(size.h * scale) }}>
+            <div ref={host} aria-hidden="true" {...{ inert: "" }} />
+            {result === "ok" && (
+              <div
+                role="application"
+                aria-label={`Parts of ${node.label}: hover to outline, click to select, drag to move`}
+                data-screen=""
+                ref={screen}
+                className={`absolute inset-0 ${parts.drag ? "cursor-grabbing" : "cursor-crosshair"}`}
+                {...parts.handlers}
+                onPointerMove={(e) => {
+                  parts.handlers.onPointerMove(e);
+                  const target = hit(e.clientX, e.clientY);
+                  setHover((prev) => (prev === target ? prev : target));
+                }}
+                onPointerLeave={() => setHover(null)}
+              >
+                {markers
+                  .filter((m) => show[m.kind])
+                  .map((m, i) => (
+                    <Outline
+                      key={i}
+                      box={m.box}
+                      scale={scale}
+                      border={STYLE[m.kind].border}
+                      tag={m.label}
+                      tagClass={STYLE[m.kind].tag}
+                      inside={m.kind === "element" || m.box.y * scale < 15}
+                      kind={m.kind}
+                    />
+                  ))}
+                {selectedBox && <Outline box={selectedBox} scale={scale} border="2px solid #fbbf24" />}
+                {insertion && screen.current && (
+                  <InsertionMark insertion={insertion} origin={screen.current.getBoundingClientRect()} />
+                )}
+                {hoverBox && hover && !parts.drag && (
+                  <Outline
+                    box={hoverBox}
+                    scale={scale}
+                    border="2px solid #fde68a"
+                    tag={describe(hover)}
+                    tagClass="bg-amber-300 text-black"
+                    inside={hoverBox.y * scale < 15}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+          {result !== "ok" && (
+            <span className="text-sm text-slate-500">
+              {result === "hidden" ? "Not visible on the page right now" : "Too large to preview"}
+            </span>
+          )}
+        </div>
+      </section>
+      {parts.drag && <MoveChip drag={parts.drag} />}
+    </div>
+  );
+}

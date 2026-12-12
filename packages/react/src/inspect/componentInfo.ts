@@ -65,10 +65,20 @@ export function componentChain(el: Element): ChainEntry[] {
   return chain.reverse();
 }
 
-/** Every element rendered from the same JSX line (e.g. each card in a .map()). */
-export function instancesOf(id: string): Element[] {
-  return Array.from(document.querySelectorAll(`[${POINT_EDIT.attr}="${CSS.escape(id)}"]`));
+/** Shadow roots that show drafts at full size: their elements are selected, changed and checked like the page's. */
+export const draftRoots = new Set<ShadowRoot>();
+
+/** Tagged elements on the page, and in an open draft. */
+export function queryTagged(id?: string): Element[] {
+  const selector = id === undefined ? `[${POINT_EDIT.attr}]` : `[${POINT_EDIT.attr}="${CSS.escape(id)}"]`;
+  return [document, ...draftRoots].flatMap((root) => Array.from(root.querySelectorAll(selector)));
 }
+
+/** Every element rendered from the same JSX line (e.g. each card in a .map()). */
+export const instancesOf = (id: string): Element[] => queryTagged(id);
+
+/** The draft an element belongs to, when it's in a draft's preview. */
+export const draftIdOf = (file: string | undefined) => /(?:^|\/)\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file ?? "")?.[1];
 
 export function parentTarget(el: Element): Element | null {
   const parent = el.parentElement;

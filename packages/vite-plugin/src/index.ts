@@ -6,14 +6,30 @@ import {
   DEV_AGENT_ENDPOINT,
   DEV_AI_ENDPOINT,
   DEV_APPLY_ENDPOINT,
+  DEV_SOURCE_ENDPOINT,
+  DEV_CODE_ENDPOINT,
+  DEV_COMPOSE_ENDPOINT,
+  type ComposeRequest,
   DEV_CSS_ENDPOINT,
   DEV_MCP_ENDPOINT,
   type AgentRequest,
   type AiResponse,
   type ApplyRequest,
   type ElementContext,
+  type SourceViewRequest,
+  type CodeEndpointRequest,
 } from "@point-edit/core";
-import { compileUtilities, createAgentHub, createApplyService, createMcpHandler, suggestPatch } from "@point-edit/server";
+import {
+  compileUtilities,
+  createAgentHub,
+  createApplyService,
+  createMcpHandler,
+  readSourceView,
+  suggestCodeChange,
+  createComposeService,
+  suggestPatch,
+  writeCodeChange,
+} from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 
 /**
@@ -68,6 +84,11 @@ export type PointEditRuntimeConfig = {
   applyEndpoint?: string;
   /** Dev only: shares changes with coding agents and reports page checks. */
   agentEndpoint?: string;
+  /** Dev only: the code behind the selection. */
+  sourceEndpoint?: string;
+  /** Dev only: code changes styling can't make (the AI rewrites the file; you review the diff). */
+  codeEndpoint?: string;
+  composeEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -75,17 +96,102 @@ export type PointEditRuntimeConfig = {
 // a dashed prop on them is treated as a nested property path, so any name that
 // could be a Three.js intrinsic is left out.
 const HTML_TAGS = new Set([
-  "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "blockquote",
-  "body", "button", "canvas", "caption", "cite", "code", "col", "colgroup",
-  "data", "datalist", "dd", "del", "details", "dfn", "dialog", "div", "dl", "dt",
-  "em", "embed", "fieldset", "figcaption", "figure", "footer", "form", "h1",
-  "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "i", "iframe", "img",
-  "input", "ins", "kbd", "label", "legend", "li", "main", "map", "mark", "menu",
-  "meter", "nav", "object", "ol", "optgroup", "option", "output", "p",
-  "picture", "pre", "progress", "q", "rp", "rt", "ruby", "s", "samp", "search",
-  "section", "select", "small", "span", "strong", "sub", "summary", "sup",
-  "table", "tbody", "td", "textarea", "tfoot", "th", "thead", "time", "tr", "u",
-  "ul", "var", "video", "svg",
+  "a",
+  "abbr",
+  "address",
+  "article",
+  "aside",
+  "b",
+  "bdi",
+  "bdo",
+  "blockquote",
+  "body",
+  "button",
+  "canvas",
+  "caption",
+  "cite",
+  "code",
+  "col",
+  "colgroup",
+  "data",
+  "datalist",
+  "dd",
+  "del",
+  "details",
+  "dfn",
+  "dialog",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "embed",
+  "fieldset",
+  "figcaption",
+  "figure",
+  "footer",
+  "form",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hgroup",
+  "hr",
+  "i",
+  "iframe",
+  "img",
+  "input",
+  "ins",
+  "kbd",
+  "label",
+  "legend",
+  "li",
+  "main",
+  "map",
+  "mark",
+  "menu",
+  "meter",
+  "nav",
+  "object",
+  "ol",
+  "optgroup",
+  "option",
+  "output",
+  "p",
+  "picture",
+  "pre",
+  "progress",
+  "q",
+  "rp",
+  "rt",
+  "ruby",
+  "s",
+  "samp",
+  "search",
+  "section",
+  "select",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "textarea",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+  "video",
+  "svg",
 ]);
 
 const JSX_FILE = /\.[jt]sx$/;
@@ -119,23 +225,17 @@ export function pointEditBabelPlugin(root: string) {
         const nameNode = p.node.name;
         if (!t.isJSXIdentifier(nameNode) || !HTML_TAGS.has(nameNode.name)) return;
 
-        const alreadyTagged = p.node.attributes.some(
-          (a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: PE_ATTR }),
-        );
+        const alreadyTagged = p.node.attributes.some((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: PE_ATTR }));
         if (alreadyTagged || !p.node.loc) return;
 
         const file = path.relative(root, filename).split(path.sep).join("/");
         // Only the project's own files: linked packages and monorepo siblings outside the root aren't the app's source.
         if (file.startsWith("../") || path.isAbsolute(file)) return;
-        const component =
-          enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
+        const component = enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
         const { line, column } = p.node.loc.start;
 
         p.node.attributes.push(
-          t.jsxAttribute(
-            t.jsxIdentifier(PE_ATTR),
-            t.stringLiteral(`${file}:${line}:${column + 1}:${component}`),
-          ),
+          t.jsxAttribute(t.jsxIdentifier(PE_ATTR), t.stringLiteral(`${file}:${line}:${column + 1}:${component}`)),
         );
       },
     },
@@ -199,6 +299,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+/** Drafts (and their manifest) live in `.point-edit/`. */
+const isDraftFile = (root: string, file: string) => path.relative(root, file).split(path.sep)[0] === ".point-edit";
+
 /** Safe to embed in an inline <script>. */
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
@@ -245,12 +348,83 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
       const apply = createApplyService(root);
+
+      // New components drafted by the AI, previewed live, then placed or wired through reviewed plans.
+      const compose = provider ? createComposeService(root, provider, apply) : null;
+      // The canvas imports a draft as soon as it hears back, before Vite's watcher has seen the new file.
+      const draftTimes = new Map<string, number>();
+      const refreshDrafts = () => {
+        for (const [file, modules] of server.moduleGraph.fileToModulesMap) {
+          if (!isDraftFile(root, file)) continue;
+          const changed = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+          if (draftTimes.get(file) === changed) continue;
+          draftTimes.set(file, changed);
+          // Marked as a hot update, so drafts that import this one get its new version too.
+          for (const mod of modules) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+        }
+      };
+      server.middlewares.use(DEV_COMPOSE_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        if (!compose) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
+        try {
+          const result = await compose.handle(JSON.parse(await readBody(req)) as ComposeRequest);
+          refreshDrafts();
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
+      // Code changes styling can't make: the AI rewrites the file into a plan; writing goes through `apply`.
+      server.middlewares.use(DEV_CODE_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
+        try {
+          const body = JSON.parse(await readBody(req)) as CodeEndpointRequest;
+          if (body.action === "write") {
+            // Compile the written file through Vite's own pipeline; a failure undoes the write.
+            const compile = async (file: string) => {
+              const absolute = path.resolve(root, file);
+              for (const mod of server.moduleGraph.getModulesByFile(absolute) ?? []) server.moduleGraph.invalidateModule(mod);
+              await server.transformRequest(`/${path.relative(root, absolute).split(path.sep).join("/")}`);
+            };
+            const result = await writeCodeChange(apply, String(body.planId), compile);
+            return sendJson(res, result.ok ? 200 : 409, result);
+          }
+          if (body.action === "undo") {
+            const result = apply.undo(String(body.applyId));
+            return sendJson(
+              res,
+              "error" in result ? 409 : 200,
+              "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result },
+            );
+          }
+          const result = await suggestCodeChange(root, body, provider, apply);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
       server.middlewares.use(DEV_APPLY_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
           const result = apply.handle(JSON.parse(await readBody(req)) as ApplyRequest);
           sendJson(res, result.ok ? 200 : 409, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
+      // The code behind the selection, read-only.
+      server.middlewares.use(DEV_SOURCE_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const result = readSourceView(root, JSON.parse(await readBody(req)) as SourceViewRequest);
+          sendJson(res, result.ok ? 200 : 404, result);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
         }
@@ -276,7 +450,12 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const raw = req.method === "POST" ? await readBody(req) : "";
           await mcp(req, res, raw ? JSON.parse(raw) : undefined);
         } catch (err) {
-          if (!res.headersSent) sendJson(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: err instanceof Error ? err.message : "Bad request" }, id: null });
+          if (!res.headersSent)
+            sendJson(res, 400, {
+              jsonrpc: "2.0",
+              error: { code: -32700, message: err instanceof Error ? err.message : "Bad request" },
+              id: null,
+            });
         }
       });
       server.httpServer?.once("listening", () => {
@@ -296,6 +475,15 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "Bad request" });
         }
       });
+    },
+
+    // Tailwind watches every file it scans, so saving a draft would reload the whole page and lose
+    // what's open on the canvas. The canvas loads a draft's new code itself.
+    hotUpdate: {
+      order: "pre",
+      handler({ file }) {
+        if (isDraftFile(config.root, file)) return [];
+      },
     },
 
     async transform(code, id) {
@@ -326,6 +514,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         cssEndpoint: config.command === "serve" ? DEV_CSS_ENDPOINT : undefined,
         applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
         agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
+        sourceEndpoint: config.command === "serve" ? DEV_SOURCE_ENDPOINT : undefined,
+        codeEndpoint: config.command === "serve" && ai !== false ? DEV_CODE_ENDPOINT : undefined,
+        composeEndpoint: config.command === "serve" && ai !== false ? DEV_COMPOSE_ENDPOINT : undefined,
       };
       return [
         {

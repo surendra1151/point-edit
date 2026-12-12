@@ -63,6 +63,8 @@ export async function ensureCss(classes: string[]): Promise<string[]> {
     }
     // The compiler returns CSS for every class requested so far, so replace rather than append.
     style.textContent = css;
+    // An open draft copies the page's CSS into its shadow root.
+    window.dispatchEvent(new Event("pe:css"));
   } catch {
     return missing;
   }

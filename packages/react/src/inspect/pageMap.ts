@@ -19,6 +19,8 @@ export type MapNode = {
   kind: string;
   /** One entry per instance on the page (e.g. 6 cards from one JSX line). */
   elements: Element[];
+  /** A component's other outer elements, when it returns a fragment. */
+  parts?: Element[];
   source: SourceLocation | null;
   /** No instance takes up space (display: none, closed menus, collapsed panels). */
   hidden: boolean;
@@ -58,7 +60,19 @@ function groupBy<T>(items: T[], keyOf: (item: T) => string): Map<string, T[]> {
 // Components view
 // ---------------------------------------------------------------------------
 
-type Instance = { component: string; root: Element; source: SourceLocation; children: Instance[] };
+type Instance = {
+  component: string;
+  /** Its outer elements: one, or several when it returns a fragment. */
+  roots: Element[];
+  source: SourceLocation;
+  children: Instance[];
+};
+
+/** The outer element that stands for a component: the one with the most in it, so a toast next to a section doesn't. */
+const mainRoot = ({ roots }: Instance): Element => {
+  const size = (el: Element) => (isRendered(el) ? el.getElementsByTagName("*").length : -1);
+  return roots.length < 2 ? roots[0] : roots.reduce((a, b) => (size(b) > size(a) ? b : a));
+};
 
 /**
  * Walk the DOM once. A tagged element whose component differs from the
@@ -73,9 +87,21 @@ export function buildComponentTree(root: Element = document.body): MapNode[] {
     let current = parent;
     const source = sourceOf(el);
     if (source && (!parent || parent.component !== source.component)) {
-      const instance: Instance = { component: source.component, root: el, source, children: [] };
-      (parent ? parent.children : top).push(instance);
-      current = instance;
+      const list = parent ? parent.children : top;
+      // Another outer element right after, from another line: the same component returned a fragment.
+      const last = list[list.length - 1];
+      const continues =
+        last?.component === source.component &&
+        last.source.file === source.file &&
+        last.roots[0].parentElement === el.parentElement &&
+        !last.roots.some((r) => sourceOf(r)?.id === source.id);
+      if (continues) {
+        last.roots.push(el);
+        current = last;
+      } else {
+        current = { component: source.component, roots: [el], source, children: [] };
+        list.push(current);
+      }
     }
     for (const child of Array.from(el.children)) walk(child, current);
   };
@@ -85,14 +111,17 @@ export function buildComponentTree(root: Element = document.body): MapNode[] {
     Array.from(groupBy(instances, (i) => `${i.component}@${i.source.id}`)).map(([groupKey, list]) => {
       const first = list[0];
       const key = `${path}/${groupKey}`;
+      const elements = list.map(mainRoot);
+      const source = sourceOf(elements[0]) ?? first.source;
       return {
         key,
         label: first.component,
-        detail: `${fileName(first.source.file)}:${first.source.line}`,
+        detail: `${fileName(source.file)}:${source.line}`,
         kind: "component",
-        elements: list.map((i) => i.root),
-        source: first.source,
-        hidden: !list.some((i) => isRendered(i.root)),
+        elements,
+        parts: list.flatMap((i) => i.roots).filter((r) => !elements.includes(r)),
+        source,
+        hidden: !list.some((i) => i.roots.some(isRendered)),
         // Children of every instance merge, so nested repeats add up (Badge ×6).
         children: toNodes(
           list.flatMap((i) => i.children),
@@ -175,7 +204,8 @@ function classify(el: Element): UiClass | null {
   }
   if (tag === "A") return { kind: "link", label: "Link", container: false, detail: aria || excerpt(el) || undefined };
   if (/^H[1-3]$/.test(tag)) return { kind: "heading", label: "Heading", container: false, detail: excerpt(el) };
-  if (tag === "IMG") return { kind: "media", label: "Image", container: false, detail: (el as HTMLImageElement).alt || undefined };
+  if (tag === "IMG")
+    return { kind: "media", label: "Image", container: false, detail: (el as HTMLImageElement).alt || undefined };
   if (tag === "VIDEO") return { kind: "media", label: "Video", container: false };
   if (tag === "CANVAS") return { kind: "media", label: "Canvas (3D or chart)", container: false };
   if (tag === "SVG") {
@@ -215,26 +245,26 @@ export function buildUiTree(root: Element = document.body): MapNode[] {
   for (const child of Array.from(root.children)) walk(child, null);
 
   const toNodes = (items: RawUi[], path: string): MapNode[] =>
-    Array.from(
-      groupBy(items, (i) => `${i.kind}:${i.label}:${i.el.getAttribute(POINT_EDIT.attr) ?? i.el.tagName}`),
-    ).map(([groupKey, list]) => {
-      const first = list[0];
-      const key = `${path}/${groupKey}`;
-      return {
-        key,
-        label: first.label,
-        // A shared detail (one heading text) only makes sense for a single instance.
-        detail: list.length === 1 ? first.detail : undefined,
-        kind: first.kind,
-        elements: list.map((i) => i.el),
-        source: nearestSource(first.el).source,
-        hidden: !list.some((i) => isRendered(i.el)),
-        children: toNodes(
-          list.flatMap((i) => i.children),
+    Array.from(groupBy(items, (i) => `${i.kind}:${i.label}:${i.el.getAttribute(POINT_EDIT.attr) ?? i.el.tagName}`)).map(
+      ([groupKey, list]) => {
+        const first = list[0];
+        const key = `${path}/${groupKey}`;
+        return {
           key,
-        ),
-      };
-    });
+          label: first.label,
+          // A shared detail (one heading text) only makes sense for a single instance.
+          detail: list.length === 1 ? first.detail : undefined,
+          kind: first.kind,
+          elements: list.map((i) => i.el),
+          source: nearestSource(first.el).source,
+          hidden: !list.some((i) => isRendered(i.el)),
+          children: toNodes(
+            list.flatMap((i) => i.children),
+            key,
+          ),
+        };
+      },
+    );
 
   return toNodes(top, "u");
 }
@@ -274,7 +304,7 @@ export function findPath(nodes: MapNode[], el: Element): string[] {
   const visit = (list: MapNode[], path: string[]) => {
     for (const node of list) {
       const exact = node.elements.includes(el);
-      const contains = exact || node.elements.some((e) => e.contains(el));
+      const contains = exact || [...node.elements, ...(node.parts ?? [])].some((e) => e.contains(el));
       if (!contains) continue;
       const here = [...path, node.key];
       if ((exact && (!bestExact || here.length > best.length)) || (!bestExact && here.length > best.length)) {

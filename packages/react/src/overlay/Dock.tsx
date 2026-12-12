@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
-import { POINT_EDIT } from "../config";
+import { POINT_EDIT, runtimeConfig } from "../config";
 import {
   componentChain,
   componentProps,
@@ -22,11 +22,17 @@ import {
   type EditorChoice,
 } from "../inspect/openSource";
 import type { ChangeRecord } from "../patch/changes";
-import ChangesPanel, { ChangeItem, type ApplyActions } from "./ChangesPanel";
+import type { ApplyActions } from "./ChangesPanel";
 import { isCanvas } from "./describe";
 import { canvasDetail } from "../inspect/canvas";
 import { diagnose, type Fix } from "../inspect/diagnose";
 import Diagnose from "./Diagnose";
+
+// The code view loads only once something with source is selected.
+const CodeView = lazy(() => import("./CodeView"));
+// The change lists load with the first change worth listing.
+const ChangesPanel = lazy(() => import("./ChangesPanel"));
+const ChangeItem = lazy(() => import("./ChangesPanel").then((m) => ({ default: m.ChangeItem })));
 
 export type DockTab = "inspect" | "diagnose" | "changes" | "history";
 /** "component": edits change the component's source, so every instance changes. "instance": just this one. */
@@ -314,16 +320,20 @@ function ElementDock({
         {tab === "diagnose" && (
           <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
         )}
-        {tab === "changes" && <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />}
+        {tab === "changes" && (
+          <Suspense fallback={null}>
+            <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
+          </Suspense>
+        )}
         {tab === "history" &&
           (history.length === 0 ? (
             <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
           ) : (
-            <ul>
+            <Suspense fallback={null}><ul>
               {history.map((c) => (
                 <ChangeItem key={c.id} change={c} />
               ))}
-            </ul>
+            </ul></Suspense>
           ))}
         {tab === "inspect" && (<>
         {info.chain.length > 0 && (
@@ -366,6 +376,14 @@ function ElementDock({
             <p className="text-xs text-white/60">No source information for this element.</p>
           )}
         </Section>
+
+        {info.source && runtimeConfig().sourceEndpoint && (
+          <Section title="Code">
+            <Suspense fallback={<p className="text-xs text-white/50">Loading code…</p>}>
+              <CodeView source={info.source} />
+            </Suspense>
+          </Section>
+        )}
 
 
         {info.classes.length > 0 && (
@@ -492,15 +510,17 @@ function ChangesOnly({
       </div>
       <div className="flex-1 overflow-y-auto pb-2">
         {current === "changes" ? (
-          <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
+          <Suspense fallback={null}>
+            <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
+          </Suspense>
         ) : history.length === 0 ? (
           <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
         ) : (
-          <ul>
+          <Suspense fallback={null}><ul>
             {history.map((c) => (
               <ChangeItem key={c.id} change={c} />
             ))}
-          </ul>
+          </ul></Suspense>
         )}
       </div>
     </aside>

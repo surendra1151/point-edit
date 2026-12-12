@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { POINT_EDIT } from "../config";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { POINT_EDIT, runtimeConfig } from "../config";
 import {
   childTarget,
+  draftIdOf,
   componentChain,
   fileName,
   parsePeId,
@@ -9,6 +10,7 @@ import {
   isOverlayNode,
   nearestSource,
   parentTarget,
+  queryTagged,
   sourceOf,
 } from "../inspect/componentInfo";
 import { isTyping } from "../inspect/events";
@@ -21,7 +23,16 @@ import { hush, say } from "./useSpeech";
 import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
-import { handoffPrompt, planApply, sourceEditOf, undoApply, verifyApplied, waitForChecks, writeApply, writeIssueOf } from "../patch/applyToCode";
+import {
+  handoffPrompt,
+  planApply,
+  sourceEditOf,
+  undoApply,
+  verifyApplied,
+  waitForChecks,
+  writeApply,
+  writeIssueOf,
+} from "../patch/applyToCode";
 import { agentAvailable, pollTasks, reportCheck, shareTasks, taskOf, withdrawTask } from "../patch/agent";
 import type { ApplyStage } from "./ChangesPanel";
 import { buildContext } from "../patch/context";
@@ -31,11 +42,20 @@ import ActionBar from "./ActionBar";
 import { describe } from "./describe";
 import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
-import PageMap from "./PageMap";
 import CommandBar, { type BarCommand } from "./CommandBar";
 import PreviewCard from "./PreviewCard";
+import type { CodeJob, CodeOffer } from "./CodeChangeCard";
 
 type Props = { onExit: () => void };
+
+// The canvas (cards on a pan-and-zoom board) loads with Dev Mode's first frame.
+const Canvas = lazy(() => import("./Canvas"));
+// The warning and diff review for changes styling can't make; loads the first time one is needed.
+
+const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
+// Offered after a kept change, when other elements looked the same.
+const TwinCard = lazy(() => import("./TwinCard"));
+const VIEW_KEY = "pe:view";
 
 type Selection = {
   el: Element;
@@ -45,8 +65,7 @@ type Selection = {
 };
 
 const ACTIVE_ATTR = "data-pe-active";
-// Panel widths (Tailwind w-[272px] and w-[360px]) plus their 16px inset.
-const MAP_WIDTH = 272;
+// The dock's width (Tailwind w-[360px]).
 const DOCK_WIDTH = 360;
 
 // While Dev Mode is on, the host page shows a crosshair. The overlay lives in a
@@ -58,12 +77,50 @@ const VOICE_KEY = "point-edit:voice";
 /** Lets the page follow along (see PointEditEventType). */
 const emit = (type: PointEditEventType) => window.dispatchEvent(new CustomEvent("point-edit", { detail: { type } }));
 /** A question about the selection rather than a change request. */
-const QUESTION = /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
+const QUESTION =
+  /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
+
+/** A code change for the selected element, when the dev server can make one and the element has a source. */
+function codeOfferFor(el: Element, request: string, note = ""): CodeOffer | null {
+  const { source } = nearestSource(el);
+  if (!source || !runtimeConfig().codeEndpoint) return null;
+  return {
+    request,
+    note,
+    file: source.file,
+    line: source.line,
+    column: source.column,
+    component: source.component,
+    target: source.component,
+  };
+}
 
 function usedInOf(el: Element): ChangeRecord["usedIn"] {
   const chain = componentChain(el);
   const parent = chain[chain.length - 2];
   return parent ? { component: parent.component, file: parent.source.file, line: parent.source.line } : undefined;
+}
+
+/**
+ * Other elements that had exactly the classes a changed element had, e.g. the
+ * same button in a parent and in its children, one group per JSX line.
+ */
+function twinsOf(change: ChangeRecord): Element[][] {
+  if (!change.own || !change.peId || !change.patch.ops.some((op) => op.op !== "setText")) return [];
+  const on = change.applied.applied;
+  change.applied.revert();
+  const sample = instancesOf(change.peId)[change.instanceIndex];
+  const classes = sample?.getAttribute("class");
+  const groups = new Map<string, Element[]>();
+  if (classes) {
+    for (const el of queryTagged()) {
+      const id = el.getAttribute(POINT_EDIT.attr)!;
+      if (id === change.peId || el.tagName !== sample.tagName || el.getAttribute("class") !== classes) continue;
+      groups.set(id, [...(groups.get(id) ?? []), el]);
+    }
+  }
+  if (on) change.applied.reapply();
+  return [...groups.values()];
 }
 
 function groupOf(el: Element): Element[] {
@@ -86,20 +143,34 @@ function selectionLabel({ el, group, scope }: Selection): string {
 }
 
 /**
- * Dev Mode: the page map on the left, the selection with its action bar on the
- * page, the inspector dock on the right. While active, page clicks select
- * instead of navigating, so links, buttons and 3D controls don't fire.
+ * Dev Mode: the page as cards on a canvas, the inspector dock on the right.
+ * C shows the live page, where the selection gets its action bar. While
+ * active, page clicks select instead of navigating, so links, buttons and 3D controls don't fire.
  *
  * Rendered inside the shadow root set up by <PointEdit>.
  */
 export default function PointEditOverlay({ onExit }: Props) {
   const [hovered, setHovered] = useState<Element | null>(null);
-  const [mapHover, setMapHover] = useState<MapNode | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [tab, setTab] = useState<DockTab>("inspect");
   const [announcement, setAnnouncement] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
-  const [mapCollapsed, setMapCollapsed] = useState(false);
+  // Dev Mode opens on the canvas; C switches to the live page and back. The choice sticks.
+  const [onCanvas, setOnCanvasState] = useState(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) !== "page";
+    } catch {
+      return true;
+    }
+  });
+  const setOnCanvas = useCallback((next: boolean) => {
+    setOnCanvasState(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next ? "canvas" : "page");
+    } catch {
+      // Storage can be blocked; the choice just won't persist.
+    }
+  }, []);
   const [mapQuery, setMapQuery] = useState("");
   const [focusSignal, setFocusSignal] = useState(0);
   const [frozen, setFrozenState] = useState(isFrozen);
@@ -108,6 +179,12 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [thinking, setThinking] = useState<Element[] | null>(null);
   const [diagHover, setDiagHover] = useState<Element | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [codeOffer, setCodeOffer] = useState<CodeOffer | null>(null);
+  // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
+  const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
+  const [draftsVersion, setDraftsVersion] = useState(0);
+  /** Elements that looked like the one just changed: offered the same change. */
+  const [twins, setTwins] = useState<{ change: ChangeRecord; groups: Element[][] } | null>(null);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   // Speak answers and preview summaries aloud. Off by default: no surprise audio.
   const [voiceOut, setVoiceOut] = useState(() => localStorage.getItem(VOICE_KEY) === "on");
@@ -272,12 +349,30 @@ export default function PointEditOverlay({ onExit }: Props) {
   const keepPreview = useCallback(() => {
     const current = previewRef.current;
     if (!current) return;
+    const twins = twinsOf(current);
+    setTwins(twins.length ? { change: current, groups: twins } : null);
     current.applied.reapply(); // In case "before" was showing.
     setStatus(current.id, "kept");
     emit("keep");
     setShowingBefore(false);
     notify(`Kept: ${current.patch.summary}`);
   }, [setStatus, notify]);
+
+  /** The kept styling on every element that looked the same, so a parent and its children stay alike. */
+  const updateTwins = useCallback(async () => {
+    if (!twins) return;
+    setTwins(null);
+    const { request, patch, model } = twins.change;
+    const ops = patch.ops.filter((op) => op.op !== "setText");
+    const more: ChangeRecord[] = [];
+    for (const group of twins.groups) {
+      const scope: Scope = group.length > 1 ? "component" : "instance";
+      const record = await recordFor(request, { ...patch, ops }, { el: group[0], group, scope }, model);
+      more.push({ ...record, status: "kept" });
+    }
+    setChanges((list) => [...list, ...more]);
+    notify(`Updated ${more.length} matching element${more.length === 1 ? "" : "s"} too.`);
+  }, [twins, notify]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleBefore = useCallback(() => {
     const current = previewRef.current;
@@ -297,44 +392,66 @@ export default function PointEditOverlay({ onExit }: Props) {
     [setStatus],
   );
 
+  /** Puts a patch on the page and describes it as a change. */
+  const recordFor = useCallback(async (request: string, patch: Patch, sel: Selection, model: string): Promise<ChangeRecord> => {
+    const targets = sel.scope === "component" ? sel.group : [sel.el];
+    const label = selectionLabel(sel).split(" · ");
+    const { source, own } = nearestSource(sel.el);
+    const missingCss = await ensureCss(addedClasses(patch));
+    const applied = applyPatch(patch, targets);
+    return {
+      id: newChangeId(),
+      request,
+      patch,
+      target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
+      file: source?.file,
+      line: source?.line,
+      column: source?.column,
+      peId: source?.id,
+      own,
+      instances: sel.group.length,
+      instanceIndex: Math.max(0, sel.group.indexOf(sel.el)),
+      tag: sel.el.tagName.toLowerCase(),
+      usedIn: usedInOf(sel.el),
+      component: source?.component,
+      kind: "change",
+      scope: sel.scope,
+      status: "previewing" as const,
+      applied,
+      missingCss,
+      model,
+      at: Date.now(),
+    };
+  }, []);
+
   /** Applies a patch as a preview on the selection: keep, compare or discard it. */
-  const startPreview = useCallback(
-    async (request: string, patch: Patch, sel: Selection, model: string) => {
-      const targets = sel.scope === "component" ? sel.group : [sel.el];
-      const label = selectionLabel(sel).split(" · ");
-      const { source, own } = nearestSource(sel.el);
-      const missingCss = await ensureCss(addedClasses(patch));
-      const applied = applyPatch(patch, targets);
-      const record: ChangeRecord = {
-        id: newChangeId(),
-        request,
-        patch,
-        target: label.length === 3 ? `${label[0]} (${label[1]})` : label[0],
-        file: source?.file,
-        line: source?.line,
-        column: source?.column,
-        peId: source?.id,
-        own,
-        instances: sel.group.length,
-        instanceIndex: Math.max(0, sel.group.indexOf(sel.el)),
-        tag: sel.el.tagName.toLowerCase(),
-        usedIn: usedInOf(sel.el),
-        component: source?.component,
-        kind: "change",
-        scope: sel.scope,
-        status: "previewing",
-        applied,
-        missingCss,
-        model,
-        at: Date.now(),
-      };
-      setChanges((list) => [...list, record]);
-      setShowingBefore(false);
-      setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
-      if (voiceRef.current) say(patch.summary);
-      emit("preview");
+  const startPreview = useCallback(async (request: string, patch: Patch, sel: Selection, model: string) => {
+    const record = await recordFor(request, patch, sel, model);
+    setTwins(null);
+    setChanges((list) => [...list, record]);
+    setShowingBefore(false);
+    setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
+    if (voiceRef.current) say(patch.summary);
+    emit("preview");
+  }, []);
+
+  /** A change only code can make, in a draft: the AI rewrites the draft itself (your files don't change). */
+  const reviseDraft = useCallback(
+    (el: Element, request: string) => {
+      const { source } = nearestSource(el);
+      const draftId = draftIdOf(source?.file);
+      if (!draftId || !source) return false;
+      notify("Rewriting the draft…");
+      const where = `the <${el.tagName.toLowerCase()}> on line ${source.line}`;
+      void import("./compose/Compose")
+        .then((m) => m.compose({ action: "revise", draftId, request: `On ${where}: ${request}` }))
+        .then((r) => {
+          notify(r.ok ? "Updated the draft." : r.error, true);
+          if (r.ok) setDraftsVersion((v) => v + 1);
+        });
+      return true;
     },
-    [],
+    [notify],
   );
 
   const askAI = useCallback(
@@ -363,7 +480,13 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       if (result.patch.ops.length === 0) {
-        notify(result.patch.note || "The AI suggested no change for that.", true);
+        // Styling can't do it (new elements, state or behaviour): warn, and offer to change the code.
+        const offer = result.patch.note ? codeOfferFor(sel.el, request, result.patch.note) : null;
+        if (reviseDraft(sel.el, request)) return;
+        if (offer) {
+          setCodeOffer(offer);
+          if (voiceRef.current) say("That needs a code change. Want me to make it?");
+        } else notify(result.patch.note || "The AI suggested no change for that.", true);
         return;
       }
       await startPreview(request, result.patch, sel, result.model);
@@ -428,6 +551,17 @@ export default function PointEditOverlay({ onExit }: Props) {
     setFrozenState(next);
     notify(next ? "Page frozen: animations, transitions, frame loops and videos are paused. F resumes." : "Page unfrozen.");
   }, [notify]);
+
+  // C switches between the canvas and the live page (not while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "c") return;
+      e.preventDefault();
+      setOnCanvas(!onCanvas);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onCanvas, setOnCanvas]);
 
   // F toggles Freeze (not while typing).
   useEffect(() => {
@@ -587,12 +721,15 @@ export default function PointEditOverlay({ onExit }: Props) {
     }
     patchChanges((c) => (ids.includes(c.id) ? { status: "applied", applyId: result.applyId } : null));
     emit("apply");
+    if (result.files.some((f) => draftIdOf(f))) setDraftsVersion((v) => v + 1);
     const verified = await verifyApplied(targets);
     patchChanges((c) => (verified.has(c.id) ? { verified: verified.get(c.id)! } : null));
     const count = [...verified.values()].filter(Boolean).length;
     if (count) emit("verified");
     setApplyState({ stage: "done", applyId: result.applyId, files: result.files, ids, verified: count });
-    notify(`Wrote ${result.files.length} file${result.files.length === 1 ? "" : "s"}; the page shows ${count} of ${ids.length} changes.`);
+    notify(
+      `Wrote ${result.files.length} file${result.files.length === 1 ? "" : "s"}; the page shows ${count} of ${ids.length} changes.`,
+    );
   }, [applyState, patchChanges, notify]);
 
   const undoApplied = useCallback(
@@ -605,6 +742,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
+      if (result.files.some((f) => draftIdOf(typeof f === "string" ? f : f.file))) setDraftsVersion((v) => v + 1);
       setApplyState({ stage: "idle" });
       notify(`Restored ${result.files.join(", ")}.`);
     },
@@ -652,7 +790,9 @@ export default function PointEditOverlay({ onExit }: Props) {
     const ids = new Set(kept.map((c) => c.id));
     patchChanges((c) => (ids.has(c.id) ? { status: "sent", agent: { status: "pending" } } : null));
     emit("send");
-    notify(`Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`);
+    notify(
+      `Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`,
+    );
   }, [patchChanges, notify]);
 
   /** "/agent make this a modal": a free-form request about the selection, for changes a patch can't make. */
@@ -767,14 +907,32 @@ export default function PointEditOverlay({ onExit }: Props) {
       { name: "diagnose", hint: "Why does this look wrong?", needsSelection: true, run: () => setTab("diagnose") },
       { name: "voice", hint: voiceOut ? "Stop reading answers aloud" : "Read answers aloud", run: toggleVoice },
       { name: "open", hint: "Open the source in your editor", needsSelection: true, run: () => void openSelected() },
-      { name: "go", hint: "Select a component by name", arg: "component", run: goToComponent },
+      { name: "select", hint: "Select a component by name", arg: "component", run: goToComponent },
+      { name: "go", hint: "Same as /select", arg: "component", run: goToComponent },
       {
         name: "find",
         hint: "Search the page map",
         arg: "text",
         run: (text) => {
-          setMapCollapsed(false);
+          setOnCanvas(true);
           setMapQuery(text);
+        },
+      },
+      {
+        name: "code",
+        hint: "Change the code: new elements, state or behaviour (you review the diff)",
+        arg: "text",
+        needsSelection: true,
+        run: (text) => {
+          if (selected && text.trim() && reviseDraft(selected, text.trim())) return;
+          const offer = selected && text.trim() ? codeOfferFor(selected, text.trim()) : null;
+          if (offer) setCodeOffer(offer);
+          else
+            notify(
+              text.trim()
+                ? "Code changes need the dev server and a tagged element."
+                : "Say what to change, e.g. /code make it a dropdown",
+            );
         },
       },
       { name: "parent", hint: "Select the parent element", needsSelection: true, run: goToParent },
@@ -821,10 +979,27 @@ export default function PointEditOverlay({ onExit }: Props) {
           void sendChanges();
         },
       },
-      { name: "map", hint: mapCollapsed ? "Show the page map" : "Hide the page map", run: () => setMapCollapsed((v) => !v) },
+      { name: "canvas", hint: onCanvas ? "Show the live page" : "Show the page as cards", run: () => setOnCanvas(!onCanvas) },
       { name: "exit", hint: "Leave Dev Mode", run: onExit },
     ],
-    [frozen, voiceOut, toggleVoice, mapCollapsed, goToComponent, goToParent, openSelected, toggleFreeze, onExit, openChanges, planChanges, sendChanges, askAgent, notify],
+    [
+      frozen,
+      voiceOut,
+      toggleVoice,
+      onCanvas,
+      setOnCanvas,
+      goToComponent,
+      goToParent,
+      openSelected,
+      toggleFreeze,
+      onExit,
+      openChanges,
+      planChanges,
+      sendChanges,
+      askAgent,
+      notify,
+      selected,
+    ],
   );
 
   // "ProjectCard (all 6)", "ProjectCard (2 of 6)" or "ProjectCard": what a request would change.
@@ -834,11 +1009,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     return parts.length === 3 ? `${parts[0]} (${parts[1]})` : parts[0];
   }, [selection]);
 
-  const hoveredList = useMemo(
-    () => (!mapHover && hovered && hovered !== selected ? [hovered] : []),
-    [hovered, selected, mapHover],
-  );
-  const mapHoverList = useMemo(() => mapHover?.elements ?? [], [mapHover]);
+  const hoveredList = useMemo(() => (hovered && hovered !== selected ? [hovered] : []), [hovered, selected]);
   const selectedList = useMemo(() => (selected ? [selected] : []), [selected]);
   const diagHoverList = useMemo(() => (diagHover && diagHover.isConnected ? [diagHover] : []), [diagHover]);
   const instanceList = useMemo(
@@ -848,38 +1019,38 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   return (
     <>
-      <Highlighter elements={instanceList} variant="instance" />
-      <Highlighter elements={hoveredList} variant="hover" label={hovered ? describe(hovered) : undefined} />
-      <Highlighter
-        elements={mapHoverList}
-        variant="hover"
-        label={mapHover ? `${mapHover.label}${mapHover.elements.length > 1 ? ` ×${mapHover.elements.length}` : ""}` : undefined}
-      />
-      <Highlighter elements={selectedList} variant="selected" />
-      <Highlighter elements={diagHoverList} variant="hover" label={diagHover ? describe(diagHover) : undefined} />
-      {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
+      {onCanvas ? (
+        <Suspense fallback={null}>
+          <Canvas
+            selected={selected}
+            onPick={pickFromMap}
+            onSelectElement={(el) => select(el)}
+            query={mapQuery}
+            onQueryChange={setMapQuery}
+            onShowPage={() => setOnCanvas(false)}
+            rightInset={selection || changesOpen ? DOCK_WIDTH + 16 : 0}
+            onReview={(job, ids) => setComposeJob({ job, ids, written: false, key: Date.now() })}
+            hiddenDrafts={composeJob?.written ? composeJob.ids : []}
+            draftsVersion={draftsVersion}
+          />
+        </Suspense>
+      ) : (
+        <>
+          <Highlighter elements={instanceList} variant="instance" />
+          <Highlighter elements={hoveredList} variant="hover" label={hovered ? describe(hovered) : undefined} />
+          <Highlighter elements={selectedList} variant="selected" />
+          <Highlighter elements={diagHoverList} variant="hover" label={diagHover ? describe(diagHover) : undefined} />
+          {thinking && <Highlighter elements={thinking} variant="thinking" label="Thinking…" />}
+        </>
+      )}
 
-      <PageMap
-        selected={selected}
-        onHover={setMapHover}
-        onPick={pickFromMap}
-        collapsed={mapCollapsed}
-        onCollapsedChange={setMapCollapsed}
-        query={mapQuery}
-        onQueryChange={setMapQuery}
-      />
-
-      {selection && (
+      {selection && !onCanvas && (
         <ActionBar
           element={selection.el}
           label={selectionLabel(selection)}
-          canOpen={nearestSource(selection.el).source !== null}
           canGoUp={parentTarget(selection.el) !== null}
-          onAskAI={() => setFocusSignal((n) => n + 1)}
-          onDiagnose={() => setTab("diagnose")}
-          onOpen={openSelected}
           onParent={goToParent}
-          minLeft={mapCollapsed ? 8 : MAP_WIDTH + 24}
+          minLeft={8}
           maxRight={window.innerWidth - DOCK_WIDTH - 24}
         />
       )}
@@ -929,6 +1100,62 @@ export default function PointEditOverlay({ onExit }: Props) {
         />
       )}
 
+      {twins && !preview && (
+        <Suspense fallback={null}>
+          <TwinCard
+            tag={twins.change.tag}
+            groups={twins.groups}
+            onSkip={() => setTwins(null)}
+            onUpdate={() => void updateTwins()}
+          />
+        </Suspense>
+      )}
+
+      {codeOffer && (
+        <Suspense fallback={null}>
+          <CodeChangeCard
+            key={`${codeOffer.file}:${codeOffer.request}`}
+            offer={codeOffer}
+            onClose={() => setCodeOffer(null)}
+            onWritten={(summary) => {
+              notify(`Written to ${fileName(codeOffer.file)}: ${summary}`);
+              emit("apply");
+            }}
+          />
+        </Suspense>
+      )}
+
+      {composeJob && (
+        <Suspense fallback={null}>
+          <CodeChangeCard
+            key={composeJob.key}
+            job={composeJob.job}
+            onClose={() => {
+              // Written drafts are real components now: drop them from the canvas.
+              const endpoint = runtimeConfig().composeEndpoint;
+              if (composeJob.written && endpoint) {
+                for (const draftId of composeJob.ids) {
+                  void fetch(endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "discard", draftId }),
+                  }).catch(() => {});
+                }
+              }
+              setComposeJob(null);
+              // Only a write changes which drafts exist.
+              if (composeJob.written) setDraftsVersion((v) => v + 1);
+            }}
+            onWritten={(summary) => {
+              notify(`Written: ${summary}`);
+              emit("apply");
+              setComposeJob((j) => (j ? { ...j, written: true } : j));
+            }}
+            onUndone={() => setComposeJob((j) => (j ? { ...j, written: false } : j))}
+          />
+        </Suspense>
+      )}
+
       <CommandBar
         target={target}
         commands={commands}
@@ -941,6 +1168,8 @@ export default function PointEditOverlay({ onExit }: Props) {
         frozen={frozen}
         message={notice}
         onExit={onExit}
+        onCanvas={onCanvas}
+        onView={setOnCanvas}
       />
 
       <p className="sr-only" aria-live="polite">

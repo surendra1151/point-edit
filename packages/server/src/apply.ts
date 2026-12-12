@@ -12,7 +12,16 @@ import { editSource } from "./sourceEdit.js";
  * Plans and undo history live in memory for this dev server session.
  */
 
-type FileChange = { absolute: string; file: string; before: string; after: string };
+/** `before` is null for a file the change creates; undo deletes it again. */
+type FileChange = { absolute: string; file: string; before: string | null; after: string };
+
+const readOrNull = (file: string) => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
 
 const JSX_FILE = /\.[jt]sx$/;
 const MAX_KEPT = 20;
@@ -69,14 +78,66 @@ export function createApplyService(root: string) {
     return { planId, files, outcomes };
   }
 
+  /** A plan for a whole new file (an AI code change), reviewed and written like any other plan. */
+  function planRewrite(file: string, after: string): ApplyPlan | { error: string } {
+    const absolute = resolveProjectFile(root, file);
+    if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
+    const before = readOrNull(absolute);
+    if (before === null) return { error: `Couldn't read ${file}.` };
+    if (before === after) return { error: "The AI returned the file unchanged." };
+    const planId = randomUUID();
+    remember(plans, planId, { at: Date.now(), changes: [{ absolute, file, before, after }] });
+    return { planId, files: [{ file, ...unifiedDiff(file, before, after) }], outcomes: [] };
+  }
+
+  /**
+   * A plan over several files at once, some of them new (a component and the
+   * parent that renders it). New files must not exist yet and may not live in
+   * a hidden folder.
+   */
+  function planFiles(entries: { file: string; after: string; create?: boolean }[]): ApplyPlan | { error: string } {
+    const changes: FileChange[] = [];
+    for (const { file, after, create } of entries) {
+      const absolute = resolveProjectFile(root, file);
+      if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
+      if (
+        path
+          .relative(root, absolute)
+          .split(path.sep)
+          .some((part) => part.startsWith("."))
+      ) {
+        return { error: `${file} is in a hidden folder.` };
+      }
+      const before = readOrNull(absolute);
+      if (create && before !== null) return { error: `${file} already exists. Pick another name.` };
+      if (!create && before === null) return { error: `Couldn't read ${file}.` };
+      if (before === after) continue;
+      changes.push({ absolute, file, before, after });
+    }
+    if (!changes.length) return { error: "Nothing would change." };
+    const planId = randomUUID();
+    remember(plans, planId, { at: Date.now(), changes });
+    return {
+      planId,
+      files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after) })),
+      outcomes: [],
+    };
+  }
+
   function write(planId: string): { files: string[]; applyId: string } | { error: string } {
     const planned = plans.get(planId);
     if (!planned || Date.now() - planned.at > PLAN_TTL_MS) return { error: "That review expired. Open Apply to code again." };
     for (const change of planned.changes) {
-      const current = fs.readFileSync(change.absolute, "utf8");
-      if (current !== change.before) return { error: `${change.file} changed after the review. Open Apply to code again.` };
+      const current = readOrNull(change.absolute);
+      if (current !== change.before) {
+        return { error: `${change.file} ${change.before === null ? "was created" : "changed"} after the review. Open it again.` };
+      }
     }
-    for (const change of planned.changes) fs.writeFileSync(change.absolute, change.after);
+    // New files first, so a parent that imports one never compiles without it.
+    for (const change of [...planned.changes].sort((a, b) => Number(a.before !== null) - Number(b.before !== null))) {
+      fs.mkdirSync(path.dirname(change.absolute), { recursive: true });
+      fs.writeFileSync(change.absolute, change.after);
+    }
     plans.delete(planId);
     const applyId = randomUUID();
     remember(applied, applyId, planned.changes);
@@ -87,10 +148,14 @@ export function createApplyService(root: string) {
     const changes = applied.get(applyId);
     if (!changes) return { error: "Nothing to undo for that apply (the dev server may have restarted)." };
     for (const change of changes) {
-      const current = fs.readFileSync(change.absolute, "utf8");
+      const current = readOrNull(change.absolute);
       if (current !== change.after) return { error: `${change.file} was edited after applying, so undo it in your editor.` };
     }
-    for (const change of changes) fs.writeFileSync(change.absolute, change.before);
+    // Parents first, so nothing imports a file that is gone.
+    for (const change of [...changes].sort((a, b) => Number(a.before === null) - Number(b.before === null))) {
+      if (change.before === null) fs.rmSync(change.absolute);
+      else fs.writeFileSync(change.absolute, change.before);
+    }
     applied.delete(applyId);
     return { files: changes.map((c) => c.file) };
   }
@@ -116,5 +181,5 @@ export function createApplyService(root: string) {
     }
   }
 
-  return { plan, write, undo, handle };
+  return { plan, planRewrite, planFiles, write, undo, handle };
 }
