@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { CodeCheck, CodeReview, ComposeEnd, ComposeRequest, ComposeResponse, Draft } from "@point-edit/core";
+import type {
+  CodeCheck,
+  CodeReview,
+  ComposeEnd,
+  ComposeRequest,
+  ComposeResponse,
+  Draft,
+  ElementSpec,
+  PlacePosition,
+} from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "../apply.js";
 import { failed, runChecks } from "../code/checks.js";
 import { gatherCodeContext } from "../code/context.js";
@@ -10,6 +19,7 @@ import { suggestCodeChange } from "../codeChange.js";
 import { unifiedDiff } from "../diff.js";
 import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "../handler.js";
 import { compileUtilities } from "../tailwind.js";
+import { blankComponent, elementJsx, elementLabel, isElementSpec } from "./elements.js";
 import { exportKind, importLine, importPath, placeJsx } from "./place.js";
 
 /**
@@ -477,6 +487,147 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return { ...result, action: "plan", drafts: draftIds, file: target.file };
   }
 
+  /** Where new component files go, next to `near` when given. */
+  function folderFor(near?: string) {
+    const nearFile = near && resolveProjectFile(root, near) && fs.existsSync(path.resolve(root, near)) ? near : null;
+    const folder = nearFile
+      ? path.posix.dirname(nearFile)
+      : fs.existsSync(path.join(root, "src", "components"))
+        ? "src/components"
+        : "src";
+    return { folder, ext: nearFile?.endsWith(".jsx") ? ".jsx" : ".tsx" };
+  }
+
+  async function blank(name: string, near?: string): Promise<ComposeResponse> {
+    if (!NAME.test(name ?? "")) return { ok: false, error: "Name it in PascalCase, like PricingCard." };
+    const { folder, ext } = folderFor(near);
+    const file = `${folder}/${name}${ext}`;
+    const taken =
+      fs.existsSync(path.resolve(root, file)) || [...drafts.values()].some((s) => s.draft.name === name || s.draft.file === file);
+    if (taken) return { ok: false, error: `${name} already exists. Pick another name.` };
+    const code = blankComponent(name);
+    const checks = await runChecks({
+      root,
+      file,
+      absolute: path.resolve(root, file),
+      before: "",
+      after: code,
+      packages: new Set<string>(),
+    });
+    const id = randomUUID().slice(0, 8);
+    const description = `${name}: a component built by hand from elements.`;
+    const draft: Draft = {
+      id,
+      name,
+      file,
+      description,
+      summary: "Blank. Drag elements into it.",
+      code,
+      previewUrl: `/${DRAFT_DIR.split(path.sep).join("/")}/${id}${ext}`,
+      css: null,
+      checks,
+      review: { verdict: "unavailable", issues: [] },
+      model: "none",
+      attempts: 1,
+      context: ["blank, no AI"],
+      children: [],
+    };
+    // Revising a blank draft later starts from its code, like any draft.
+    drafts.set(id, {
+      draft,
+      messages: [
+        { role: "system", content: DRAFT_SYSTEM_PROMPT },
+        { role: "user", content: `The file will be ${file}. Name it ${name}. ${description}` },
+      ],
+    });
+    return { ok: true, action: "blank", draft: await finish(draft) };
+  }
+
+  const WHERE: Record<PlacePosition, string> = {
+    before: "right before",
+    after: "right after",
+    "inside-start": "at the start of",
+    "inside-end": "at the end of",
+  };
+
+  /** A new element at the target: from the spec with no AI, or by the AI when there's a request. */
+  async function element(
+    spec: ElementSpec,
+    target: ComposeEnd,
+    position: PlacePosition,
+    request?: string,
+    targetLabel?: string,
+  ): Promise<ComposeResponse> {
+    if (!isElementSpec(spec)) return { ok: false, error: "Unknown element." };
+    const named = targetLabel?.replace(/[^\p{L}\p{N}\s“”"'.,:!?&()/-]/gu, "").slice(0, 60);
+    const label = elementLabel(spec.kind);
+    const ask = request?.trim().slice(0, 600);
+
+    if ("draftId" in target) {
+      const state = drafts.get(target.draftId);
+      if (!state) return { ok: false, error: "That draft is gone." };
+      const at = target.line && target.column ? { line: target.line, column: target.column } : ("root" as const);
+      if (ask) {
+        const where =
+          at === "root"
+            ? `${WHERE[position]} the component's outer element`
+            : `${WHERE[position]} the element on line ${at.line}`;
+        return revise(target.draftId, `Add a ${label} ${where}: ${ask}. Change nothing else.`);
+      }
+      const placed = placeJsx(
+        state.draft.code,
+        state.draft.file,
+        at,
+        at === "root" ? insideOnly(position) : position,
+        elementJsx(spec),
+      );
+      if ("error" in placed) return { ok: false, error: placed.error };
+      const checks = await runChecks({
+        root,
+        file: state.draft.file,
+        absolute: path.resolve(root, state.draft.file),
+        before: state.draft.code,
+        after: placed.code,
+        packages: new Set<string>(),
+      });
+      if (failed(checks).length)
+        return { ok: false, error: `That wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
+      state.draft.code = placed.code;
+      state.draft.checks = checks;
+      return { ok: true, action: "draft-updated", draft: await finish(state.draft) };
+    }
+
+    const absolute = resolveProjectFile(root, target.file);
+    if (!absolute) return { ok: false, error: `${target.file} isn't a JSX file inside this project.` };
+    const where = `${WHERE[position]} ${target.component ? `this element in ${target.component}` : "this element"}`;
+    if (ask) {
+      const result = await suggestCodeChange(
+        root,
+        {
+          request: `Add a new ${label} ${where}: ${ask}. Put it exactly there and change nothing else.`,
+          file: target.file,
+          line: target.line,
+          column: target.column,
+          component: target.component,
+        },
+        config,
+        apply,
+      );
+      if (!result.ok) return { ok: false, error: result.error, checks: result.checks };
+      return { ...result, action: "plan", drafts: [], file: target.file };
+    }
+    const before = fs.readFileSync(absolute, "utf8");
+    const placed = placeJsx(before, target.file, { line: target.line, column: target.column }, position, elementJsx(spec));
+    if ("error" in placed) return { ok: false, error: placed.error };
+    return checkedPlan(
+      [{ file: target.file, after: placed.code }],
+      target.file,
+      before,
+      [],
+      `Add a ${label} ${WHERE[position]} ${named ? `the ${named}${target.component ? ` in ${target.component}` : ""}` : (target.component ?? "the element")} (${target.file.split("/").pop()}:${target.line})`,
+    );
+  }
+
   async function create(draftId: string): Promise<ComposeResponse> {
     if (!drafts.has(draftId)) return { ok: false, error: "That draft is gone." };
     const files = extraFor(draftId);
@@ -514,6 +665,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           return await create(request.draftId);
         case "place":
           return await place(request.source, request.target, request.position);
+        case "blank":
+          return await blank(request.name, request.near);
+        case "element":
+          return await element(request.element, request.target, request.position, request.request, request.label);
         case "wire":
           return await wire(
             request.source,
@@ -531,6 +686,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
 
   return { handle, drafts: () => [...drafts.values()].map((s) => s.draft) };
 }
+
+const insideOnly = (position: PlacePosition): PlacePosition =>
+  position === "inside-start" || position === "before" ? "inside-start" : "inside-end";
 
 /** The folder previews live in. */
 export const draftDir = (root: string) => path.join(root, DRAFT_DIR);

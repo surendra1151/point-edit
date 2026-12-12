@@ -10,8 +10,16 @@ import { pageSheet } from "../../inspect/snapshot";
  * yet), laid out at a page-like width and scaled down to the card.
  */
 
-const FRAME_W = 720;
-const PREVIEW_CSS = `:host { display: block; } [data-frame] { width: ${FRAME_W}px; padding: 24px; box-sizing: border-box; }`;
+export const FRAME_W = 720;
+const PREVIEW_CSS = `:host { all: initial; display: block; } [data-frame] { width: ${FRAME_W}px; padding: 24px; box-sizing: border-box; }`;
+
+/** The page's own text styles, so text inherits them here as it would on the page (not the overlay's). */
+function pageText(frame: HTMLElement) {
+  const body = getComputedStyle(document.body);
+  for (const prop of ["color", "font-family", "font-size", "line-height", "font-weight", "letter-spacing"] as const) {
+    frame.style.setProperty(prop, body.getPropertyValue(prop));
+  }
+}
 
 class Boundary extends Component<{ onError: (message: string) => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -26,9 +34,17 @@ class Boundary extends Component<{ onError: (message: string) => void; children:
   }
 }
 
-type Props = { draft: Draft; revision: number; width: number; maxHeight: number; background: string };
+type Props = {
+  draft: Draft;
+  revision: number;
+  width: number;
+  maxHeight: number;
+  background: string;
+  /** Full size: you can use it and scroll it. Otherwise it's a picture-like thumbnail. */
+  live?: boolean;
+};
 
-export default function DraftPreview({ draft, revision, width, maxHeight, background }: Props) {
+export default function DraftPreview({ draft, revision, width, maxHeight, background, live = false }: Props) {
   const host = useRef<HTMLDivElement | null>(null);
   const root = useRef<{ react: Root; frame: HTMLElement } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +57,7 @@ export default function DraftPreview({ draft, revision, width, maxHeight, backgr
     const shadow = el.shadowRoot ?? el.attachShadow({ mode: "open" });
     const frame = document.createElement("div");
     frame.setAttribute("data-frame", "");
+    pageText(frame);
     shadow.replaceChildren(frame);
     const react = createRoot(frame);
     root.current = { react, frame };
@@ -93,10 +110,13 @@ export default function DraftPreview({ draft, revision, width, maxHeight, backgr
 
   return (
     <div
-      className="relative overflow-hidden"
+      className={`relative ${live ? "overflow-auto" : "overflow-hidden"}`}
       style={{ background, width, height: Math.min(maxHeight, Math.max(60, height * scale)) }}
     >
-      <div style={{ width: FRAME_W, transform: `scale(${scale})`, transformOrigin: "top left" }}>
+      <div
+        className={live ? undefined : "pointer-events-none"}
+        style={{ width: FRAME_W, transform: scale === 1 ? undefined : `scale(${scale})`, transformOrigin: "top left" }}
+      >
         <div ref={host} data-draft-preview={draft.id} />
       </div>
       {error && (

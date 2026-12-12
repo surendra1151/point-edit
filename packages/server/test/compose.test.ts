@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { classCandidates, createApplyService, createComposeService, draftDir, placeJsx } from "../src/index";
+import { classCandidates, createApplyService, createComposeService, draftDir, elementJsx, placeJsx } from "../src/index";
 
 const WELCOME = `export default function Welcome() {
   return (
@@ -84,7 +84,7 @@ describe("placeJsx", () => {
     expect("code" in root && root.code).toMatch(
       /return \(\n    <>\n    <section[\s\S]*<\/section>\n    <PricingCard \/>\n    <\/>/,
     );
-    expect(placeIn("inside-end", 5, 7)).toMatchObject({ error: expect.stringContaining("can't hold children") });
+    expect(placeIn("inside-end", 5, 7)).toMatchObject({ error: expect.stringContaining("can't hold") });
     expect(placeIn("before", 40, 1)).toMatchObject({ error: expect.stringContaining("Couldn't find") });
   });
 });
@@ -255,6 +255,82 @@ describe("compose service", () => {
     await compose.handle({ action: "discard", draftId: b.draft.id });
     expect(fs.existsSync(path.join(root, b.draft.previewUrl))).toBe(false);
     expect(await compose.handle({ action: "list" })).toMatchObject({ ok: true, drafts: [] });
+  });
+});
+
+describe("elements", () => {
+  const service = () => createComposeService(root, config, createApplyService(root));
+
+  it("writes a new element from the palette with no AI: matched classes, cleaned text, the right tag", () => {
+    expect(elementJsx({ kind: "button" })).toBe(
+      '<button type="button" className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700">New button</button>',
+    );
+    expect(elementJsx({ kind: "heading", tag: "h3", className: 'text-2xl" onClick={x}', text: "Hi {there} <b>" })).toBe(
+      '<h3 className="text-2xl onClick=x">Hi there b</h3>',
+    );
+    expect(elementJsx({ kind: "heading", tag: "script" })).toMatch(/^<h2 /);
+    expect(elementJsx({ kind: "input", className: "w-[calc(100%-2rem)]" })).toBe(
+      '<input type="text" aria-label="New field" placeholder="Type here" className="w-[calc(100%-2rem)]" />',
+    );
+    expect(elementJsx({ kind: "list" })).toContain("<li>First item</li>");
+  });
+
+  it("places an element in a project file through a checked plan, and refuses children in a void element", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const compose = service();
+    const plan = await compose.handle({
+      action: "element",
+      element: { kind: "button", className: "btn" },
+      target: { file: "src/components/Welcome.tsx", line: 4, column: 7, component: "Welcome" },
+      position: "after",
+    });
+    expect(plan).toMatchObject({ ok: true, action: "plan", model: "none", file: "src/components/Welcome.tsx" });
+    if (!(plan.ok && plan.action === "plan")) throw new Error("no plan");
+    expect(plan.summary).toBe("Add a button right after Welcome (Welcome.tsx:4)");
+    expect(plan.files[0].diff).toContain('+      <button type="button" className="btn">New button</button>');
+    expect(plan.checks.find((c) => c.id === "a11y")?.status).toBe("pass");
+    expect(fetch).not.toHaveBeenCalled();
+
+    const intoImage = await compose.handle({
+      action: "element",
+      element: { kind: "text" },
+      target: { file: "src/components/Welcome.tsx", line: 5, column: 7 },
+      position: "inside-end",
+    });
+    expect(intoImage).toMatchObject({ ok: false, error: expect.stringContaining("<img> can't hold anything") });
+  });
+
+  it("starts a blank draft, fills it with elements, and refuses a taken name", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const compose = service();
+    const made = await compose.handle({ action: "blank", name: "Plans" });
+    if (!(made.ok && made.action === "blank")) throw new Error(JSON.stringify(made));
+    expect(made.draft).toMatchObject({ name: "Plans", file: "src/components/Plans.tsx", model: "none" });
+    expect(fs.readFileSync(path.join(draftDir(root), `${made.draft.id}.tsx`), "utf8")).toContain("<h2");
+
+    const added = await compose.handle({
+      action: "element",
+      element: { kind: "button" },
+      target: { draftId: made.draft.id },
+      position: "inside-end",
+    });
+    if (!(added.ok && added.action === "draft-updated")) throw new Error(JSON.stringify(added));
+    expect(added.draft.code).toMatch(/<\/h2>\n\s+<button type="button"[^>]*>New button<\/button>\n\s+<\/section>/);
+
+    // An element inside the draft, by its line and column (as the preview's data-pe-id gives them).
+    const before = await compose.handle({
+      action: "element",
+      element: { kind: "badge", text: "Beta" },
+      target: { draftId: made.draft.id, line: 4, column: 7 },
+      position: "before",
+    });
+    if (!(before.ok && before.action === "draft-updated")) throw new Error(JSON.stringify(before));
+    expect(before.draft.code).toMatch(/>Beta<\/span>\n\s+<h2/);
+    expect(fs.readFileSync(path.join(draftDir(root), `${made.draft.id}.tsx`), "utf8")).toContain(">Beta</span>");
+
+    expect(await compose.handle({ action: "blank", name: "Welcome" })).toMatchObject({ ok: false });
+    expect(await compose.handle({ action: "blank", name: "plans" })).toMatchObject({ ok: false });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 

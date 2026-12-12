@@ -1,9 +1,14 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MonitorPlay, SquareArrowOutUpRight, X } from "lucide-react";
 import type { MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
 import { describe } from "./describe";
+import { insertionAt, type Insertion } from "./compose/elements";
+import { InsertionMark } from "./compose/Palette";
+
+/** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
+export type DropResolver = (x: number, y: number) => (Insertion & { scope: Element }) | null;
 
 /**
  * One screen of the canvas at its real size (scaled down only if it doesn't
@@ -26,6 +31,9 @@ type Props = {
   onSelectElement: (el: Element) => void;
   onShowPage: () => void;
   onClose: () => void;
+  /** An element from the palette is being dragged here. */
+  dragging?: { x: number; y: number } | null;
+  registerDrop?: (resolve: DropResolver | null) => void;
 };
 
 const HEADER = 44;
@@ -65,7 +73,22 @@ function Outline({ box, scale, border, tag, tagClass, inside, kind }: OutlinePro
 }
 
 export default function FocusView(props: Props) {
-  const { node, el, selected, version, background, area, canEnter, onEnter, onSelectElement, onShowPage, onClose } = props;
+  const {
+    node,
+    el,
+    selected,
+    version,
+    background,
+    area,
+    canEnter,
+    onEnter,
+    onSelectElement,
+    onShowPage,
+    onClose,
+    dragging,
+    registerDrop,
+  } = props;
+  const screen = useRef<HTMLDivElement | null>(null);
   const host = useRef<HTMLDivElement | null>(null);
   const [result, setResult] = useState<SnapshotResult>("ok");
   const [size, setSize] = useState({ w: 0, h: 0, scale: 1 });
@@ -92,6 +115,31 @@ export default function FocusView(props: Props) {
   const boxOf = (target: Element | null) => (target ? boxes.find((b) => b.el === target)?.box : undefined);
 
   const { scale } = size;
+
+  // Palette drops: the live page's layout, mapped onto this picture of it.
+  const resolve = useCallback<DropResolver>(
+    (x, y) => {
+      const s = screen.current?.getBoundingClientRect();
+      if (!s || x < s.left || y < s.top || x > s.right || y > s.bottom || !el.isConnected) return null;
+      const origin = el.getBoundingClientRect();
+      const ins = insertionAt(el, x, y, (t) => {
+        const r = t.getBoundingClientRect();
+        return {
+          left: s.left + (r.left - origin.left) * scale,
+          top: s.top + (r.top - origin.top) * scale,
+          width: r.width * scale,
+          height: r.height * scale,
+        };
+      });
+      return ins && { ...ins, scope: el };
+    },
+    [el, scale],
+  );
+  useEffect(() => {
+    registerDrop?.(resolve);
+    return () => registerDrop?.(null);
+  }, [resolve, registerDrop]);
+  const insertion = dragging ? resolve(dragging.x, dragging.y) : null;
   const pointAt = (e: React.PointerEvent | React.MouseEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
     return hitTest(boxes, (e.clientX - r.left) / scale, (e.clientY - r.top) / scale);
@@ -166,6 +214,7 @@ export default function FocusView(props: Props) {
                 role="application"
                 aria-label={`Parts of ${node.label}: hover to outline, click to select`}
                 data-screen=""
+                ref={screen}
                 className="absolute inset-0 cursor-crosshair"
                 onPointerMove={(e) => {
                   const target = pointAt(e);
@@ -192,6 +241,9 @@ export default function FocusView(props: Props) {
                     />
                   ))}
                 {selectedBox && <Outline box={selectedBox} scale={scale} border="2px solid #fbbf24" />}
+                {insertion && screen.current && (
+                  <InsertionMark insertion={insertion} origin={screen.current.getBoundingClientRect()} />
+                )}
                 {hoverBox && hover && (
                   <Outline
                     box={hoverBox}

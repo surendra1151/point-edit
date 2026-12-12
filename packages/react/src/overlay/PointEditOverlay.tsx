@@ -1070,7 +1070,8 @@ export default function PointEditOverlay({ onExit }: Props) {
                 }
               }
               setComposeJob(null);
-              setDraftsVersion((v) => v + 1);
+              // Only a write changes which drafts exist.
+              if (composeJob.written) setDraftsVersion((v) => v + 1);
             }}
             onWritten={(summary) => {
               notify(`Written: ${summary}`);

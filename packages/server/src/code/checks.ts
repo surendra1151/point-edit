@@ -518,4 +518,4 @@ export async function runChecks(input: CheckInput): Promise<Check[]> {
   ];
 }
 
-export const failed = (checks: Check[]) => checks.filter((c) => c.status === "fail");
+export const failed = <C extends { status: string }>(checks: C[]) => checks.filter((c) => c.status === "fail");

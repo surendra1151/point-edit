@@ -1,0 +1,369 @@
+import type { ElementKind, ElementSpec, PlacePosition } from "@point-edit/core";
+import { POINT_EDIT, runtimeConfig } from "../../config";
+import { sourceOf } from "../../inspect/componentInfo";
+import { ensureCss } from "../../patch/css";
+
+/**
+ * New elements from the canvas palette: where a drop puts one (an insertion
+ * line between the elements under the pointer), how it should look (copied
+ * from a similar element nearby), and whether it fits: before anything is
+ * written, a stand-in element is put in the real layout for a moment and
+ * measured for overlaps, spilling out of its container and clipping.
+ */
+
+export const PALETTE: { kind: ElementKind; label: string }[] = [
+  { kind: "heading", label: "Heading" },
+  { kind: "text", label: "Text" },
+  { kind: "button", label: "Button" },
+  { kind: "link", label: "Link" },
+  { kind: "input", label: "Field" },
+  { kind: "image", label: "Image" },
+  { kind: "badge", label: "Badge" },
+  { kind: "list", label: "List" },
+  { kind: "divider", label: "Divider" },
+  { kind: "box", label: "Box" },
+];
+export const kindLabel = (kind: ElementKind) => PALETTE.find((p) => p.kind === kind)?.label ?? kind;
+
+// Must match the server's templates (packages/server/src/compose/elements.ts), so the stand-in is measured as written.
+const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: string }> = {
+  heading: { tag: "h2", className: "text-xl font-semibold text-slate-900", text: "New heading" },
+  text: { tag: "p", className: "text-sm text-slate-600", text: "New text. Say what this part is about." },
+  button: {
+    tag: "button",
+    className: "rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700",
+    text: "New button",
+  },
+  link: { tag: "a", className: "text-sm font-medium text-indigo-600 hover:underline", text: "New link" },
+  input: { tag: "input", className: "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" },
+  image: { tag: "img", className: "h-auto max-w-full rounded-lg" },
+  badge: {
+    tag: "span",
+    className: "inline-flex w-fit items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700",
+    text: "New",
+  },
+  divider: { tag: "hr", className: "border-slate-200" },
+  list: { tag: "ul", className: "list-disc space-y-1 pl-5 text-sm text-slate-600" },
+  box: { tag: "div", className: "min-h-16 rounded-lg border border-dashed border-slate-300 p-4", text: "New box" },
+};
+
+const SIMILAR: Record<ElementKind, string[]> = {
+  heading: ["h2", "h3", "h4", "h1", "h5", "h6"],
+  text: ["p"],
+  button: ["button"],
+  link: ["a[href]"],
+  input: ['input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"])', "textarea"],
+  image: ["img"],
+  badge: ['span[class*="rounded-full"]', 'span[class*="rounded-md"][class*="px-"]'],
+  divider: ["hr"],
+  list: ["ul", "ol"],
+  box: [],
+};
+
+const tagged = (el: Element) => el.hasAttribute(POINT_EDIT.attr) && !el.closest(`[${POINT_EDIT.overlayAttr}]`);
+
+/**
+ * The element to add: classes (and heading level) copied from a similar
+ * element, nearest first (the one it's dropped next to, its siblings, then
+ * the component, then the page), else defaults.
+ */
+export function matchStyle(kind: ElementKind, near: Element[], scopes: ParentNode[]): ElementSpec & { matched: boolean } {
+  const like = (el: Element) => tagged(el) && el.getAttribute("class") && SIMILAR[kind].some((sel) => el.matches(sel));
+  const found =
+    near.find(like) ??
+    scopes
+      .map((scope) => SIMILAR[kind].map((sel) => Array.from(scope.querySelectorAll(sel)).find(like)).find(Boolean))
+      .find(Boolean);
+  if (!found) return { kind, matched: false };
+  return {
+    kind,
+    tag: kind === "heading" ? found.tagName.toLowerCase() : undefined,
+    className: found.getAttribute("class")!.trim(),
+    matched: true,
+  };
+}
+
+/** A stand-in for the element as it will be written, to measure in the real layout. */
+function standIn(spec: ElementSpec): HTMLElement {
+  const d = DEFAULTS[spec.kind];
+  const tag = spec.kind === "heading" && /^h[1-6]$/.test(spec.tag ?? "") ? spec.tag! : d.tag;
+  const el = document.createElement(tag);
+  el.className = spec.className ?? d.className;
+  if (spec.kind === "list") el.innerHTML = "<li>First item</li><li>Second item</li>";
+  else if (d.text) el.textContent = spec.text ?? d.text;
+  if (spec.kind === "image") {
+    el.setAttribute("width", "320");
+    el.setAttribute("height", "180");
+    el.setAttribute("alt", "");
+  }
+  if (spec.kind === "input") el.setAttribute("placeholder", "Type here");
+  if (spec.kind === "button") el.setAttribute("type", "button");
+  el.setAttribute("data-pe-standin", "");
+  return el;
+}
+export const classesOf = (spec: ElementSpec) => (spec.className ?? DEFAULTS[spec.kind].className).split(/\s+/).filter(Boolean);
+
+// ── Where a drop goes ─────────────────────────────────────────────────────────
+
+export type Rect = { left: number; top: number; width: number; height: number };
+export type Insertion = {
+  anchor: Element;
+  position: PlacePosition;
+  /** The insertion line (or the box, when dropping into an empty container), in the same coordinates as `rectOf`. */
+  line: Rect;
+};
+
+const LEAF = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "BUTTON",
+  "A",
+  "INPUT",
+  "IMG",
+  "SPAN",
+  "HR",
+  "LABEL",
+  "TEXTAREA",
+  "SELECT",
+  "SVG",
+  "LI",
+  "CANVAS",
+  "VIDEO",
+]);
+const fileOf = (el: Element | null) => (el ? sourceOf(el)?.file : undefined);
+const contains = (r: Rect, x: number, y: number) => x >= r.left && y >= r.top && x <= r.left + r.width && y <= r.top + r.height;
+
+/** Do these children flow left to right (a row) rather than top to bottom? */
+function flowsAcross(kids: Rect[]): boolean {
+  if (kids.length < 2) return false;
+  const [a, b] = kids;
+  return Math.abs(a.top - b.top) < Math.min(a.height, b.height) / 2 && b.left >= a.left + a.width / 2;
+}
+
+const edge = (r: Rect, across: boolean, end: boolean): Rect =>
+  across
+    ? { left: end ? r.left + r.width : r.left, top: r.top, width: 0, height: r.height }
+    : { left: r.left, top: end ? r.top + r.height : r.top, width: r.width, height: 0 };
+
+/**
+ * Where a drop at x,y inside `root` goes: before or after the element under
+ * the pointer, or between a container's children. Only tagged elements count,
+ * and a neighbour from another file (a child component's own root) is never
+ * the anchor, so the element lands in the file you're looking at.
+ */
+export function insertionAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null): Insertion | null {
+  let hit: Element | null = null;
+  let area = Infinity;
+  for (const el of [root, ...root.querySelectorAll(`[${POINT_EDIT.attr}]`)]) {
+    if (!tagged(el) && el !== root) continue;
+    // Tooltips, menus and badges positioned over the layout aren't places in it.
+    if (el !== root && /absolute|fixed/.test(getComputedStyle(el).position)) continue;
+    const r = rectOf(el);
+    if (!r || r.width < 1 || r.height < 1 || !contains(r, x, y)) continue;
+    const a = r.width * r.height;
+    if (a <= area) {
+      area = a;
+      hit = el;
+    }
+  }
+  if (!hit || !sourceOf(hit)) return null;
+
+  const visibleKids = (parent: Element) =>
+    Array.from(parent.children)
+      .filter(tagged)
+      .map((el) => ({ el, r: rectOf(el) }))
+      .filter((k): k is { el: Element; r: Rect } => Boolean(k.r && k.r.width > 0 && k.r.height > 0));
+
+  // On a leaf (a button, a heading…): before or after it, unless it's another file's root.
+  if (hit !== root && (LEAF.has(hit.tagName.toUpperCase()) || visibleKids(hit).length === 0)) {
+    const parent = hit.parentElement;
+    if (parent && fileOf(parent) === fileOf(hit)) {
+      const across = flowsAcross(visibleKids(parent).map((k) => k.r));
+      const r = rectOf(hit)!;
+      const before = across ? x < r.left + r.width / 2 : y < r.top + r.height / 2;
+      if (LEAF.has(hit.tagName.toUpperCase()) || !contains(inset(r, 12), x, y)) {
+        return { anchor: hit, position: before ? "before" : "after", line: edge(r, across, !before) };
+      }
+    }
+    if (!LEAF.has(hit.tagName.toUpperCase())) return { anchor: hit, position: "inside-end", line: rectOf(hit)! };
+    if (parent && (root.contains(parent) || parent === root)) hit = parent;
+  }
+
+  // In a container: between its children, along the way they flow.
+  const kids = visibleKids(hit);
+  if (!kids.length) return { anchor: hit, position: "inside-end", line: rectOf(hit)! };
+  const across = flowsAcross(kids.map((k) => k.r));
+  const at = across ? x : y;
+  let index = kids.findIndex((k) => at < (across ? k.r.left + k.r.width / 2 : k.r.top + k.r.height / 2));
+  if (index === -1) index = kids.length;
+  const line = index < kids.length ? edge(kids[index].r, across, false) : edge(kids[kids.length - 1].r, across, true);
+  const file = fileOf(hit);
+  const same = kids.map((k) => fileOf(k.el) === file);
+  // The nearest neighbour from this file: the one after the gap, else the one before it.
+  const nextSame = same.findIndex((ok, i) => ok && i >= index);
+  if (nextSame !== -1) return { anchor: kids[nextSame].el, position: "before", line };
+  const prevSame = [...kids.keys()].reverse().find((i) => i < index && same[i]);
+  if (prevSame !== undefined) return { anchor: kids[prevSame].el, position: "after", line };
+  return { anchor: hit, position: index === 0 ? "inside-start" : "inside-end", line };
+}
+
+const inset = (r: Rect, by: number): Rect => ({
+  left: r.left + by,
+  top: r.top + by,
+  width: Math.max(0, r.width - by * 2),
+  height: Math.max(0, r.height - by * 2),
+});
+
+// ── Does it fit? ──────────────────────────────────────────────────────────────
+
+type Box = { left: number; top: number; right: number; bottom: number };
+const boxOf = (el: Element): Box => {
+  const r = el.getBoundingClientRect();
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+};
+const overlapArea = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+  Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+const visible = (b: Box) => b.right - b.left >= 1 && b.bottom - b.top >= 1;
+const sticksOut = (inner: Box, outer: Box) =>
+  inner.left < outer.left - 1 || inner.top < outer.top - 1 || inner.right > outer.right + 1 || inner.bottom > outer.bottom + 1;
+const clips = (el: Element) => /hidden|clip|auto|scroll/.test(getComputedStyle(el).overflow);
+
+/** A short name for an element in a problem: `the button “Read the docs”`. */
+export function nameOf(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const kind = /^h[1-6]$/.test(tag)
+    ? "heading"
+    : tag === "a"
+      ? "link"
+      : tag === "p"
+        ? "text"
+        : tag === "img"
+          ? "image"
+          : tag === "input"
+            ? "field"
+            : tag;
+  const text = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
+  return text ? `the ${kind} “${text.length > 28 ? `${text.slice(0, 27)}…` : text}”` : `the ${kind}`;
+}
+
+/**
+ * Overlaps and spills among the tagged elements in `scope`, as readable
+ * strings, so a layout can be compared before and after a change.
+ */
+export function layoutIssues(scope: Element, skip?: Element): Set<string> {
+  const els = [scope, ...scope.querySelectorAll(`[${POINT_EDIT.attr}]`)]
+    .filter((el) => el !== skip && !skip?.contains(el) && tagged(el))
+    .slice(0, 250)
+    .map((el) => ({ el, box: boxOf(el) }))
+    .filter((x) => visible(x.box));
+  const out = new Set<string>();
+  for (let i = 0; i < els.length; i++) {
+    const a = els[i];
+    const parent = a.el.parentElement;
+    if (parent && a.el !== scope && !clips(parent) && sticksOut(a.box, boxOf(parent)))
+      out.add(`${nameOf(a.el)} sticks out of its container`);
+    for (let j = i + 1; j < els.length; j++) {
+      const b = els[j];
+      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      // Report a pair once, as the outermost elements that overlap.
+      if (
+        overlapArea(a.box, b.box) > 4 &&
+        !(
+          a.el.parentElement &&
+          els.some((p) => p.el === a.el.parentElement && overlapArea(p.box, b.box) > 4 && !p.el.contains(b.el))
+        )
+      ) {
+        out.add(`${nameOf(a.el)} overlaps ${nameOf(b.el)}`);
+      }
+    }
+  }
+  return out;
+}
+
+/** Puts the stand-in where the element would go. */
+function insert(anchor: Element, position: PlacePosition, el: Element) {
+  if (position === "before") anchor.before(el);
+  else if (position === "after") anchor.after(el);
+  else if (position === "inside-start") anchor.prepend(el);
+  else anchor.append(el);
+}
+
+async function cssText(classes: string[]): Promise<string | null> {
+  const endpoint = runtimeConfig().cssEndpoint;
+  if (!endpoint) return null;
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ classes }),
+    });
+    return ((await res.json()) as { css: string | null }).css;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Measures the element in the real layout before it's written: a stand-in
+ * goes in for a moment (styled, with CSS compiled for classes the page
+ * doesn't use yet) and comes straight out. Returns what would go wrong.
+ */
+export async function checkFit(anchor: Element, position: PlacePosition, spec: ElementSpec, scope: Element): Promise<string[]> {
+  if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
+  const root = anchor.getRootNode();
+  let extra: CSSStyleSheet | null = null;
+  if (root instanceof ShadowRoot) {
+    const css = await cssText(classesOf(spec));
+    if (css) {
+      extra = new CSSStyleSheet();
+      try {
+        extra.replaceSync(css);
+        root.adoptedStyleSheets = [...root.adoptedStyleSheets, extra];
+      } catch {
+        extra = null;
+      }
+    }
+  } else {
+    await ensureCss(classesOf(spec));
+  }
+  const before = layoutIssues(scope);
+  const el = standIn(spec);
+  insert(anchor, position, el);
+  const problems: string[] = [];
+  try {
+    const box = boxOf(el);
+    const name = `The new ${kindLabel(spec.kind).toLowerCase()}`;
+    if (!visible(box)) problems.push(`${name} would have no size, so nobody would see it.`);
+    else {
+      const parent = el.parentElement!;
+      let cut: Element | null = null;
+      for (let a: Element | null = parent; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+        if (clips(a) && sticksOut(box, boxOf(a))) {
+          cut = a;
+          break;
+        }
+      }
+      if (cut) problems.push(`${name} would be cut off by ${cut === parent ? "its container" : nameOf(cut)}.`);
+      else if (sticksOut(box, boxOf(parent))) problems.push(`${name} would stick out of its container.`);
+      const hits = [scope, ...scope.querySelectorAll(`[${POINT_EDIT.attr}]`)]
+        .filter((other) => tagged(other) && !other.contains(el) && visible(boxOf(other)))
+        .filter((other) => overlapArea(box, boxOf(other)) > 4);
+      // Only the outermost of the elements it overlaps.
+      for (const other of hits.filter((o) => !hits.some((p) => p !== o && p.contains(o))).slice(0, 3)) {
+        problems.push(`${name} would overlap ${nameOf(other)}.`);
+      }
+      for (const issue of layoutIssues(scope, el))
+        if (!before.has(issue)) problems.push(`It would push things around: ${issue}.`);
+    }
+  } finally {
+    el.remove();
+    if (extra && root instanceof ShadowRoot) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== extra);
+  }
+  return problems;
+}

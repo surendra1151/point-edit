@@ -19,7 +19,7 @@ type Stage =
   | { stage: "working" }
   | { stage: "review"; plan: Plan }
   | { stage: "writing"; plan: Plan }
-  | { stage: "written"; applyId: string; summary: string }
+  | { stage: "written"; applyId: string; summary: string; layout?: string[] }
   | { stage: "undone" }
   | { stage: "error"; error: string; retry: boolean; checks?: CodeCheck[] };
 
@@ -29,6 +29,10 @@ type Plan = Extract<CodeChangeResponse, { ok: true }>;
 export type CodeJob = {
   file: string;
   run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
+  /** Measured in the page before writing (a new element's fit). A failure blocks Write until you choose to place it anyway. */
+  layout?: CodeCheck;
+  /** Checked after writing: what the change broke in the layout, if anything. */
+  afterWrite?: () => Promise<string[]>;
 };
 
 type Props = {
@@ -108,6 +112,9 @@ const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-x
 
 export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndone }: Props) {
   const [state, setState] = useState<Stage>({ stage: job ? "working" : "offer" });
+  const [anyway, setAnyway] = useState(false);
+  const layout = job?.layout;
+  const blocked = layout?.status === "fail" && !anyway;
   const targetFile = job?.file ?? offer?.file ?? "";
 
   const start = async () => {
@@ -157,7 +164,8 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
       });
       return;
     }
-    setState({ stage: "written", applyId: result.applyId, summary: plan.summary });
+    const moved = job?.afterWrite ? await job.afterWrite().catch(() => []) : [];
+    setState({ stage: "written", applyId: result.applyId, summary: plan.summary, layout: moved.length ? moved : undefined });
     onWritten(plan.summary);
   };
   const undo = async (applyId: string) => {
@@ -205,7 +213,25 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
                 {state.plan.model}
                 {state.plan.attempts > 1 ? ` · passed on try ${state.plan.attempts}` : ""}
               </p>
-              <Checklist checks={state.plan.checks} reviewed={state.plan.review.verdict} />
+              <Checklist
+                checks={layout ? [...state.plan.checks, layout] : state.plan.checks}
+                reviewed={state.plan.review.verdict}
+              />
+              {layout?.status === "fail" && (
+                <div
+                  role="alert"
+                  className="mt-1.5 rounded-md border border-red-400/30 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-100"
+                >
+                  <ul className="list-disc pl-4">
+                    {layout.problems.map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                  <label className="mt-1 flex items-center gap-1.5 text-red-100/80">
+                    <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} /> Place it anyway
+                  </label>
+                </div>
+              )}
               {state.plan.review.issues.length > 0 && (
                 <ul aria-label="Review notes" className="mt-1.5 list-disc pl-4 text-[11px] text-amber-100/80">
                   {state.plan.review.issues.map((i) => (
@@ -226,6 +252,11 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
           {state.stage === "written" && (
             <p>
               <span className="font-semibold">Written:</span> {state.summary}. It compiled and the page rendered it.
+              {state.layout && (
+                <span role="alert" className="mt-1 block text-xs text-amber-100">
+                  But the layout changed: {state.layout.join("; ")}. Undo if that's not what you want.
+                </span>
+              )}
             </p>
           )}
           {state.stage === "undone" && <p>Undone: {file} is back as it was.</p>}
@@ -264,9 +295,10 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
             </button>
             <button
               type="button"
-              disabled={state.stage === "writing"}
+              disabled={state.stage === "writing" || blocked}
+              title={blocked ? "It doesn't fit; tick “Place it anyway” to write it regardless" : undefined}
               onClick={() => state.stage === "review" && void write(state.plan)}
-              className={`${button} bg-amber-400 text-black hover:bg-amber-300 disabled:opacity-60`}
+              className={`${button} ${layout?.status === "fail" ? "bg-red-500 text-white hover:bg-red-400" : "bg-amber-400 text-black hover:bg-amber-300"} disabled:opacity-60`}
             >
               <Check size={13} /> Write to {file}
             </button>

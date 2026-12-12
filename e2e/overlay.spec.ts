@@ -21,6 +21,33 @@ async function open(page: Page) {
   await expect(page.getByRole("button", { name: "Canvas" })).toBeVisible();
 }
 
+/** A palette drag: press on `from`, move to x,y (optionally checking mid-drag), release. */
+async function dragTo(page: Page, from: Locator, x: number, y: number, during?: () => Promise<void>) {
+  const b = (await from.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 10 });
+  if (during) await during();
+  await page.mouse.up();
+}
+
+const PASS = ["parse", "types", "react", "safety", "a11y"].map((id) => ({ id, label: id, status: "pass", problems: [] }));
+const planFor = (summary: string) => ({
+  ok: true,
+  action: "plan",
+  summary,
+  checks: PASS,
+  review: { verdict: "unavailable", issues: [] },
+  context: ["placed by Point-and-Edit (no AI)"],
+  model: "none",
+  attempts: 1,
+  drafts: [],
+  file: "src/components/Welcome.tsx",
+  planId: "p-element",
+  outcomes: [],
+  files: [{ file: "src/components/Welcome.tsx", additions: 1, deletions: 0, diff: "--- a\n+++ b\n@@ -1,1 +1,2 @@\n+<button />" }],
+});
+
 async function diagnose(page: Page, target: Locator) {
   await pick(target);
   await dock(page)
@@ -386,7 +413,10 @@ test.describe("Canvas", () => {
     await page.route("**/__point-edit/compose", (route) => {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       asked.push(body);
-      if (body.action === "list") return route.fulfill({ json: { ok: true, action: "list", drafts: [] } });
+      if (body.action === "list")
+        return route.fulfill({
+          json: { ok: true, action: "list", drafts: asked.some((a) => a.action === "draft") ? [draft] : [] },
+        });
       if (body.action === "draft") return route.fulfill({ json: { ok: true, action: "draft", draft } });
       return route.fulfill({
         json: {
@@ -451,6 +481,120 @@ test.describe("Canvas", () => {
     await review.getByRole("button", { name: "Discard" }).click();
     await expect(review).toHaveCount(0);
     await expect(card).toBeVisible();
+  });
+
+  test("an element dragged from the palette lands exactly where the line shows, styled like its neighbour, with its fit measured", async ({
+    page,
+  }) => {
+    const asked: Record<string, unknown>[] = [];
+    await page.route("**/__point-edit/compose", (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      asked.push(body);
+      if (body.action === "list") return route.fulfill({ json: { ok: true, action: "list", drafts: [] } });
+      return route.fulfill({ json: planFor("Add a button right after the button “Read the docs” in Welcome (Welcome.tsx:14)") });
+    });
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "Add element" }).click();
+    await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
+    const full = page.getByRole("region", { name: "Welcome, full size" });
+    const docs = full.locator("[data-marker=element]").filter({ hasText: "Button" }).nth(1);
+    const box = (await docs.boundingBox())!;
+
+    await dragTo(
+      page,
+      page.getByRole("button", { name: "Button: drag it where it goes" }),
+      box.x + box.width - 6,
+      box.y + box.height / 2,
+      () => expect(full.locator('[data-insertion="after"]')).toBeVisible(),
+    );
+    await expect.poll(() => asked.at(-1)?.action).toBe("element");
+    const docsClass = await page.getByRole("button", { name: "Read the docs" }).getAttribute("class");
+    expect(asked.at(-1)).toMatchObject({
+      element: { kind: "button", className: docsClass },
+      target: { file: "src/components/Welcome.tsx", component: "Welcome" },
+      position: "after",
+      label: "button “Read the docs”",
+    });
+    const review = page.getByRole("region", { name: "Code change" });
+    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✓");
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeEnabled();
+    await review.getByRole("button", { name: "Discard" }).click();
+  });
+
+  test("an element that would overlap what's there is measured in the real layout and blocked until you place it anyway", async ({
+    page,
+  }) => {
+    await page.route("**/__point-edit/compose", (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      if (body.action === "list") return route.fulfill({ json: { ok: true, action: "list", drafts: [] } });
+      return route.fulfill({ json: planFor("Add a text right before the div “Beacon alert resolved” in Activity") });
+    });
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "Add element" }).click();
+    await page.getByRole("treeitem", { name: "Activity", exact: true }).getByRole("button", { name: "Select Activity" }).click();
+    const full = page.getByRole("region", { name: "Activity, full size" });
+    await expect(full).toContainText("actual size");
+    // The gap above the "Beacon" row, where Atlas's absolutely positioned tooltip hangs.
+    const gap = await page.evaluate(() => {
+      const section = document.querySelector('[data-pe-id^="src/components/Activity.tsx:3:"]')!.getBoundingClientRect();
+      const row = Array.from(document.querySelectorAll("span")).find((s) => s.textContent === "Beacon")!.parentElement!;
+      const r = row.getBoundingClientRect();
+      return { x: r.left - section.left + r.width / 2, y: r.top - section.top - 4 };
+    });
+    const screen = (await full.locator("[data-screen]").boundingBox())!;
+    await dragTo(page, page.getByRole("button", { name: "Text: drag it where it goes" }), screen.x + gap.x, screen.y + gap.y);
+
+    const review = page.getByRole("region", { name: "Code change" });
+    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✕");
+    await expect(review.getByRole("alert")).toContainText("The new text would overlap the span “Deployed by Priya”");
+    const write = review.getByRole("button", { name: "Write to Activity.tsx" });
+    await expect(write).toBeDisabled();
+    await review.getByRole("checkbox", { name: "Place it anyway" }).check();
+    await expect(write).toBeEnabled();
+    await review.getByRole("button", { name: "Discard" }).click();
+  });
+
+  test("a blank component is built by dropping elements on its card and into its full-size view, with no AI", async ({
+    page,
+  }) => {
+    const name = `Plan${Date.now() % 100000}`;
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "New component" }).click();
+    const composer = page.getByRole("region", { name: "New component" });
+    await composer.getByRole("textbox", { name: "Name" }).fill(name);
+    await composer.getByRole("button", { name: "Start blank" }).click();
+
+    const card = page.getByRole("article", { name: `Draft ${name}` });
+    await expect(card).toContainText("Blank. Drag elements into it.");
+    await expect(card.getByRole("heading", { name })).toBeVisible();
+    // Starting blank opens the palette.
+    await expect(page.getByRole("region", { name: "Elements" })).toBeVisible();
+
+    const cardBox = (await card.boundingBox())!;
+    await dragTo(page, page.getByRole("button", { name: "Button: drag it where it goes" }), cardBox.x + 60, cardBox.y + 60);
+    await page
+      .getByRole("dialog", { name: `Add Button to ${name}` })
+      .getByRole("button", { name: "At the bottom" })
+      .click();
+    await expect(card.getByRole("button", { name: "New button" })).toBeVisible();
+
+    await card.getByRole("button", { name: `Open ${name} full size` }).click();
+    const full = page.getByRole("region", { name: `Draft ${name}, full size` });
+    const heading = (await full.getByRole("heading", { name }).boundingBox())!;
+    const button = (await full.getByRole("button", { name: "New button" }).boundingBox())!;
+    const between = (heading.y + heading.height + button.y) / 2;
+    await dragTo(page, page.getByRole("button", { name: "Text: drag it where it goes" }), heading.x + 40, between, () =>
+      expect(full.locator('[data-insertion="before"]')).toBeVisible(),
+    );
+    await expect(full.getByText("New text. Say what this part is about.")).toBeVisible();
+    // In order: heading, the new text, then the button.
+    const textBox = (await full.getByText("New text. Say what this part is about.").boundingBox())!;
+    expect(textBox.y).toBeGreaterThan(heading.y);
+    expect(textBox.y).toBeLessThan((await full.getByRole("button", { name: "New button" }).boundingBox())!.y);
+
+    await full.getByRole("button", { name: "Close full size" }).click();
+    await card.getByRole("button", { name: `Discard ${name}` }).click();
+    await expect(card).toHaveCount(0);
   });
 });
 

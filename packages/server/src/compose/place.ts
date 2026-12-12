@@ -102,6 +102,8 @@ export function importLine(name: string, kind: "default" | "named", from: string
   return kind === "default" ? `import ${name} from "${from}";` : `import { ${name} } from "${from}";`;
 }
 
+const VOID = new Set(["input", "img", "hr", "br", "textarea", "select", "meta", "link", "source", "track", "wbr", "area", "col"]);
+
 const indentOf = (code: string, offset: number) => {
   const lineStart = code.lastIndexOf("\n", offset - 1) + 1;
   return /^[ \t]*/.exec(code.slice(lineStart))![0];
@@ -124,15 +126,15 @@ export function addImport(code: string, file: string, name: string, line: string
   return { code: `${line}\n${code}` };
 }
 
-/** Puts `jsx` before, after or inside the element at the target, and adds `importText` for `name`. */
+/** Puts `jsx` before, after or inside the element at the target, and adds `importText` for `name` (when it needs one). */
 export function placeJsx(
   code: string,
   file: string,
   target: { line: number; column: number } | "root",
   position: PlacePosition,
   jsx: string,
-  name: string,
-  importText: string,
+  name?: string,
+  importText?: string,
 ): { code: string } | { error: string } {
   let ast: t.File;
   try {
@@ -143,6 +145,10 @@ export function placeJsx(
   const hit = target === "root" ? findRootJsx(ast) : findJsxAt(ast, target.line, target.column);
   if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
   const el = hit.node;
+  const tag = el.openingElement.name.type === "JSXIdentifier" ? el.openingElement.name.name : "";
+  if ((position === "inside-start" || position === "inside-end") && VOID.has(tag)) {
+    return { error: `<${tag}> can't hold anything. Place it before or after instead.` };
+  }
   const start = el.start!;
   const end = el.end!;
   const indent = indentOf(code, start);
@@ -173,5 +179,5 @@ export function placeJsx(
       next = `${code.slice(0, start)}<>\n${indent}${pair}\n${indent}</>${code.slice(end)}`;
     }
   }
-  return addImport(next, file, name, importText);
+  return name && importText ? addImport(next, file, name, importText) : { code: next };
 }

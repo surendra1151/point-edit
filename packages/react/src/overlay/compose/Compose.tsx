@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowRightToLine, FilePlus2, Link2, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRightToLine, FilePlus2, Link2, Loader2, Maximize2, Plus, Sparkles, SquareDashed, Trash2, X } from "lucide-react";
 import type { ComposeEnd, ComposeRequest, ComposeResponse, Draft, PlacePosition, WireBehaviour } from "@point-edit/core";
 import { runtimeConfig } from "../../config";
 import { Checklist } from "../CodeChangeCard";
-import DraftPreview from "./DraftPreview";
+import DraftPreview, { FRAME_W } from "./DraftPreview";
+import { sourceOf } from "../../inspect/componentInfo";
+import type { DropResolver } from "../FocusView";
+import { insertionAt } from "./elements";
+import { InsertionMark } from "./Palette";
 
 /**
  * Compose on the canvas: describe a component and the AI drafts it (checked
@@ -116,6 +120,18 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
       onClose();
     } else if (!r.ok) setResult(r);
   };
+  const startBlank = async () => {
+    if (busy) return;
+    if (!name.trim()) return setResult({ ok: false, error: "Give the blank component a name, like PricingCard." });
+    setBusy(true);
+    setResult(null);
+    const r = await compose({ action: "blank", name: name.trim(), near });
+    setBusy(false);
+    if (r.ok && r.action === "blank") {
+      onDrafted(r.draft);
+      onClose();
+    } else if (!r.ok) setResult(r);
+  };
 
   return (
     <section
@@ -152,7 +168,7 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Optional, e.g. PricingCard"
+          placeholder={into ? "Optional, e.g. StatsRow" : "e.g. PricingCard (needed to start blank)"}
           className="flex-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 font-mono text-xs text-white outline-none placeholder:text-white/30"
         />
       </label>
@@ -168,7 +184,18 @@ export function ComposerPanel({ into, near, onDrafted, onClose }: ComposerProps)
           {result.checks && <Checklist checks={result.checks} />}
         </div>
       )}
-      <div className="mt-3 flex justify-end">
+      <div className="mt-3 flex items-center justify-end gap-2">
+        {!into && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void startBlank()}
+            title="An empty component you fill by dragging elements in. No AI."
+            className={`${button} mr-auto text-white/70 hover:bg-white/10 disabled:opacity-50`}
+          >
+            <SquareDashed size={12} /> Start blank
+          </button>
+        )}
         <button
           type="button"
           disabled={busy || !description.trim()}
@@ -194,6 +221,7 @@ type DraftCardProps = {
   onCreate: () => void;
   onLinkTo: (target: End) => void;
   onStartDrag: (e: React.PointerEvent) => void;
+  onOpen: () => void;
 };
 
 export function DraftCard({
@@ -207,6 +235,7 @@ export function DraftCard({
   onCreate,
   onLinkTo,
   onStartDrag,
+  onOpen,
 }: DraftCardProps) {
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
@@ -239,9 +268,19 @@ export function DraftCard({
         </span>
         <span className="truncate font-mono font-medium">{draft.name}</span>
         <span className="ml-auto truncate text-[10px] text-white/40">{draft.file}</span>
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`Open ${draft.name} full size`}
+          title="Full size"
+          className="shrink-0 rounded p-0.5 text-white/60 hover:bg-white/10 hover:text-white"
+        >
+          <Maximize2 size={12} />
+        </button>
       </header>
-      <div className="overflow-hidden">
-        <DraftPreview draft={draft} revision={draft.revision} width={DRAFT_W - 4} maxHeight={260} background={background} />
+      {/* Click the preview to open it full size; the header's button does the same from the keyboard. */}
+      <div onClick={onOpen} title="Open full size" className="cursor-zoom-in overflow-hidden">
+        <DraftPreview draft={draft} revision={draft.revision} width={DRAFT_W - 4} maxHeight={320} background={background} />
       </div>
       <div className="space-y-1.5 border-t border-white/10 p-2 text-[11px]">
         <p className="text-white/80">{draft.summary}</p>
@@ -399,6 +438,107 @@ export function LinkMenu({ source, target, at, onChoose, onClose }: LinkMenuProp
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+type DraftFocusProps = {
+  draft: DraftEntry;
+  background: string;
+  area: { left: number; top: number; width: number; height: number };
+  onClose: () => void;
+  dragging?: { x: number; y: number } | null;
+  registerDrop?: (resolve: DropResolver | null) => void;
+};
+
+/** A draft at its real size, usable (type in it, open its menus), over the board. */
+export function DraftFocus({ draft, background, area, onClose, dragging, registerDrop }: DraftFocusProps) {
+  const HEADER = 44;
+  const PAD = 24;
+  const width = Math.min(FRAME_W, area.width - PAD * 2);
+  const body = useRef<HTMLDivElement | null>(null);
+  /** The draft's own outer element, inside its preview's shadow root. */
+  const draftRoot = () =>
+    body.current?.querySelector(`[data-draft-preview="${draft.id}"]`)?.shadowRoot?.querySelector("[data-frame] > *") ?? null;
+  const resolve = useCallback<DropResolver>(
+    (x, y) => {
+      const root = draftRoot();
+      const frame = body.current?.getBoundingClientRect();
+      if (!root || !frame || x < frame.left || y < frame.top || x > frame.right || y > frame.bottom) return null;
+      const ins = insertionAt(root, x, y, (t) => {
+        const r = t.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height };
+      });
+      // Outside the draft's own box but over its frame: at its end.
+      const fallback = sourceOf(root)
+        ? { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect() }
+        : null;
+      const hit = ins ?? fallback;
+      return hit && { ...hit, scope: root };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [draft.id],
+  );
+  useEffect(() => {
+    registerDrop?.(resolve);
+    return () => registerDrop?.(null);
+  }, [resolve, registerDrop]);
+  const insertion = dragging ? resolve(dragging.x, dragging.y) : null;
+  const bodyRect = body.current?.getBoundingClientRect();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="absolute inset-0" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="pointer-events-none absolute inset-0 bg-black/55" />
+      <section
+        aria-label={`Draft ${draft.name}, full size`}
+        className="absolute flex flex-col overflow-hidden rounded-xl border-2 border-dashed border-amber-300/70 bg-neutral-900 shadow-2xl"
+        style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
+      >
+        <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
+          <span className="rounded bg-amber-400/20 px-1 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+            Draft
+          </span>
+          <span className="truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
+          <span className="truncate text-white/45">{draft.file}</span>
+          <span className="shrink-0 font-mono text-[11px] text-white/40">
+            {width < FRAME_W ? `${Math.round((width / FRAME_W) * 100)}%` : "actual size"}
+          </span>
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close full size"
+            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+          >
+            <X size={14} />
+          </button>
+        </header>
+        <div ref={body} className="relative flex flex-1 justify-center overflow-auto" style={{ padding: PAD }}>
+          {insertion && bodyRect && body.current && (
+            <InsertionMark
+              insertion={insertion}
+              origin={{
+                left: bodyRect.left - body.current.scrollLeft,
+                top: bodyRect.top - body.current.scrollTop,
+                width: 0,
+                height: 0,
+              }}
+            />
+          )}
+          <DraftPreview
+            draft={draft}
+            revision={draft.revision}
+            width={width}
+            maxHeight={area.height - HEADER - PAD * 2}
+            background={background}
+            live
+          />
+        </div>
+      </section>
     </div>
   );
 }

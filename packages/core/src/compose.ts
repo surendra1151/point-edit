@@ -10,8 +10,22 @@ import type { CodeCheck, CodeReview } from "./source.js";
 
 export const DEV_COMPOSE_ENDPOINT = "/__point-edit/compose";
 
-/** Where a link starts or ends: a draft, or a tagged element of the page (its data-pe-id). */
-export type ComposeEnd = { draftId: string } | { file: string; line: number; column: number; component?: string };
+/**
+ * Where a link starts or ends: a draft (or an element inside it, by its line and
+ * column in the draft's code), or a tagged element of the page (its data-pe-id).
+ */
+export type ComposeEnd =
+  { draftId: string; line?: number; column?: number } | { file: string; line: number; column: number; component?: string };
+
+/** Elements you can drop into a component from the canvas palette. */
+export const ELEMENT_KINDS = ["heading", "text", "button", "link", "input", "image", "badge", "divider", "list", "box"] as const;
+export type ElementKind = (typeof ELEMENT_KINDS)[number];
+
+/**
+ * A new element. `className` is copied from a similar element on the page when
+ * there is one (so it matches), else Tailwind defaults; `tag` picks a heading level.
+ */
+export type ElementSpec = { kind: ElementKind; tag?: string; className?: string; text?: string };
 
 export type PlacePosition = "before" | "after" | "inside-start" | "inside-end";
 export type WireBehaviour = "toggle" | "dialog";
@@ -52,10 +66,25 @@ export type ComposeRequest =
   /** Write a draft (and drafts inside it) as new files without linking it anywhere. */
   | { action: "create"; draftId: string }
   | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition }
+  /** An empty component to build by dropping elements into it; no AI. */
+  | { action: "blank"; name: string; near?: string }
+  /**
+   * A new element placed at the target: written from the spec with no AI, or,
+   * with `request`, by the AI (through the same checks as any code change).
+   */
+  | {
+      action: "element";
+      element: ElementSpec;
+      target: ComposeEnd;
+      position: PlacePosition;
+      request?: string;
+      /** How the overlay names the target, for the summary, e.g. `button “Read the docs”`. */
+      label?: string;
+    }
   | { action: "wire"; source: ComposeEnd; target: ComposeEnd; behaviour: WireBehaviour; request?: string };
 
 export type ComposeResponse =
-  | { ok: true; action: "draft" | "revise"; draft: Draft }
+  | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }
   /** Placing a draft inside another draft changes the draft, not your files. */

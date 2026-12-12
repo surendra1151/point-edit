@@ -10,15 +10,19 @@ import {
   Search,
   SquarePlus,
   SquareArrowOutUpRight,
+  Shapes,
 } from "lucide-react";
+import type { ElementKind, PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
-import FocusView from "./FocusView";
+import FocusView, { type DropResolver } from "./FocusView";
+import { checkFit, kindLabel, layoutIssues, matchStyle, nameOf } from "./compose/elements";
+import { DragChip, ElementMenu, ElementPalette } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { isTyping } from "../inspect/events";
-import { nearestSource } from "../inspect/componentInfo";
+import { nearestSource, sourceOf } from "../inspect/componentInfo";
 import type { CodeJob } from "./CodeChangeCard";
 import {
   compose,
@@ -26,6 +30,7 @@ import {
   DRAFT_GAP,
   DRAFT_W,
   DraftCard,
+  DraftFocus,
   LinkMenu,
   useDrafts,
   type End,
@@ -446,10 +451,11 @@ export default function Canvas({
 
   const strip = ({ label: _l, draft: _d, element: _e, ...end }: End) => end;
   /** Runs a compose request that returns a reviewable plan through the review card. */
-  const review = (file: string, run: () => ReturnType<typeof compose>) => {
+  const review = (file: string, run: () => ReturnType<typeof compose>, extra: Partial<CodeJob> = {}) => {
     const ids: string[] = [];
     onReview(
       {
+        ...extra,
         file,
         run: async () => {
           const r = await run();
@@ -494,9 +500,179 @@ export default function Canvas({
     );
   };
 
+  // ── Elements from the palette ──────────────────────────────────────────────
+  type Drop = { anchor: Element; position: PlacePosition; scope: Element };
+  const [palette, setPalette] = useState(false);
+  const [elementRequest, setElementRequest] = useState("");
+  const [elementDrag, setElementDrag] = useState<{ kind: ElementKind; x: number; y: number } | null>(null);
+  const [elementMenu, setElementMenu] = useState<{
+    kind: ElementKind;
+    label: string;
+    anchor: Element;
+    draft: boolean;
+    at: { x: number; y: number };
+  } | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; problems: string[]; go: () => void } | null>(null);
+  const dropZone = useRef<DropResolver | null>(null);
+  const registerDrop = useCallback((resolve: DropResolver | null) => {
+    dropZone.current = resolve;
+  }, []);
+
+  /** A page or draft element as a compose end; draft previews are tagged with their preview file. */
+  const endOf = useCallback(
+    (el: Element): End | null => {
+      const src = sourceOf(el);
+      if (!src) return null;
+      const label = nameOf(el).replace(/^the /, "");
+      const inDraft = /(?:^|\/)\.point-edit\/drafts\/([\w-]+)\.[jt]sx?$/.exec(src.file);
+      if (inDraft) {
+        const d = drafts.find((x) => x.id === inDraft[1]);
+        return {
+          draftId: inDraft[1],
+          line: src.line,
+          column: src.column,
+          label: d ? `${label} in ${d.name}` : label,
+          draft: true,
+        };
+      }
+      return { file: src.file, line: src.line, column: src.column, component: src.component, label, element: true };
+    },
+    [drafts],
+  );
+  /** The root of the component an element belongs to: what a new element's fit is checked in. */
+  const componentRoot = (el: Element) => {
+    const name = sourceOf(el)?.component;
+    let at = el;
+    while (at.parentElement && sourceOf(at.parentElement)?.component === name) at = at.parentElement;
+    return at;
+  };
+  /** A draft card's (or full-size view's) outer element, inside its preview. */
+  const draftRootEl = (draftId: string) => {
+    const scope = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
+    return (
+      (scope ?? document)
+        .querySelector(`[data-card="draft:${draftId}"] [data-draft-preview]`)
+        ?.shadowRoot?.querySelector("[data-frame] > *") ?? null
+    );
+  };
+
+  const addElement = async (kind: ElementKind, drop: Drop) => {
+    setElementMenu(null);
+    const end = endOf(drop.anchor);
+    if (!end) return setNote("That spot has no source tag, so there's nowhere to write the element.");
+    const request = elementRequest.trim() || undefined;
+    const near = [
+      ...(drop.position === "before" || drop.position === "after"
+        ? [drop.anchor, ...Array.from(drop.anchor.parentElement?.children ?? [])]
+        : Array.from(drop.anchor.children)),
+    ];
+    const { matched, ...spec } = matchStyle(kind, near, [drop.scope, document]);
+    const where = { before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[
+      drop.position
+    ];
+    const what = `${kindLabel(kind)} ${where} ${end.label}`;
+    const body = {
+      action: "element" as const,
+      element: spec,
+      target: strip(end),
+      position: drop.position,
+      request,
+      label: end.label,
+    };
+
+    if ("draftId" in end) {
+      const run = async () => {
+        setConfirm(null);
+        setNote(request ? `The AI is adding the ${what}…` : `Adding the ${what}…`);
+        const r = await compose(body);
+        if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
+          upsert(r.draft);
+          setNote(`Added the ${what}.${matched && !request ? " It copies the look of a similar element on the page." : ""}`);
+        } else setNote(r.ok ? null : r.error);
+      };
+      if (request) return void run();
+      const problems = await checkFit(drop.anchor, drop.position, spec, drop.scope);
+      if (problems.length) return setConfirm({ title: `The ${what} doesn't fit`, problems, go: () => void run() });
+      return void run();
+    }
+
+    // Your files: a reviewed plan, with the fit measured before (when it's from the palette) and after writing.
+    const scopeId = drop.scope.getAttribute(POINT_EDIT.attr);
+    const beforeIssues = layoutIssues(drop.scope);
+    const afterWrite = async () => {
+      const scope = scopeId ? document.querySelector(`[${POINT_EDIT.attr}="${CSS.escape(scopeId)}"]`) : null;
+      return scope ? [...layoutIssues(scope)].filter((i) => !beforeIssues.has(i)) : [];
+    };
+    const problems = request ? null : await checkFit(drop.anchor, drop.position, spec, drop.scope);
+    review(end.file, () => compose(body), {
+      afterWrite,
+      layout: problems
+        ? {
+            id: "layout",
+            label: "Fits",
+            status: problems.length ? "fail" : "pass",
+            problems,
+            note: "Measured in the page before writing",
+          }
+        : undefined,
+    });
+  };
+
+  const pickElement = (kind: ElementKind) => {
+    if (!selected) return setNote(`Select a card or a part first, or drag the ${kindLabel(kind).toLowerCase()} where it goes.`);
+    const end = endOf(selected);
+    if (!end) return setNote("That part has no source tag to add to.");
+    setElementMenu({ kind, label: end.label, anchor: selected, draft: false, at: { x: 270, y: 110 } });
+  };
+
+  useEffect(() => {
+    if (!elementDrag) return;
+    const kind = elementDrag.kind;
+    const move = (e: PointerEvent) => setElementDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY } : d));
+    const up = (e: PointerEvent) => {
+      setElementDrag(null);
+      const drop = dropZone.current?.(e.clientX, e.clientY);
+      if (drop) return void addElement(kind, drop);
+      const shadow = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
+      const hits = (shadow && "elementsFromPoint" in shadow ? shadow : document).elementsFromPoint(e.clientX, e.clientY);
+      const key = hits
+        .map((h) => h.closest("[data-card]"))
+        .find(Boolean)
+        ?.getAttribute("data-card");
+      if (!key) return;
+      const at = { x: e.clientX + 8, y: e.clientY + 8 };
+      if (key.startsWith("draft:")) {
+        const root = draftRootEl(key.slice(6));
+        const d = drafts.find((x) => x.id === key.slice(6));
+        if (root && d) setElementMenu({ kind, label: d.name, anchor: root, draft: true, at });
+        return;
+      }
+      const node = byKey.get(key)?.node;
+      const anchor = node?.elements[0];
+      const end = anchor && endOf(anchor);
+      if (!anchor || !end) return setNote("That card has no source tag to add to.");
+      setElementMenu({ kind, label: node.kind === "component" ? node.label : end.label, anchor, draft: false, at });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    // The dragged kind is fixed once it starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(elementDrag)]);
+
+  // The palette sits on the left; full-size views make room for it.
+  const paletteW = palette ? 252 : 0;
   const area = useCallback(
-    () => ({ left: SIDE, top: TOP, width: window.innerWidth - SIDE * 2 - rightInset, height: window.innerHeight - TOP - BOTTOM }),
-    [rightInset],
+    () => ({
+      left: SIDE + paletteW,
+      top: TOP,
+      width: window.innerWidth - SIDE * 2 - rightInset - paletteW,
+      height: window.innerHeight - TOP - BOTTOM,
+    }),
+    [rightInset, paletteW],
   );
 
   const fit = useCallback(() => {
@@ -654,6 +830,8 @@ export default function Canvas({
     // Once, when the draft shows up.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal, shownDrafts]);
+  const [draftOpen, setDraftOpen] = useState<string | null>(null);
+  const openDraft = draftOpen ? shownDrafts.find((d) => d.id === draftOpen) : undefined;
   const focusCard = focus ? byKey.get(focus.key) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
@@ -785,6 +963,10 @@ export default function Canvas({
                     })
                   }
                   onStartDrag={(e) => startLink(e, { draftId: draft.id, label: draft.name, draft: true })}
+                  onOpen={() => {
+                    setFocus(null);
+                    setDraftOpen(draft.id);
+                  }}
                 />
               );
             })}
@@ -820,8 +1002,21 @@ export default function Canvas({
           canEnter={!enteredNode && !groups && focusCard.node.kind === "component"}
           onEnter={() => enter(focusCard.node)}
           onSelectElement={onSelectElement}
+          dragging={elementDrag}
+          registerDrop={registerDrop}
           onShowPage={onShowPage}
           onClose={() => setFocus(null)}
+        />
+      )}
+
+      {openDraft && (
+        <DraftFocus
+          draft={openDraft}
+          background={background}
+          area={area()}
+          onClose={() => setDraftOpen(null)}
+          dragging={elementDrag}
+          registerDrop={registerDrop}
         />
       )}
 
@@ -910,6 +1105,15 @@ export default function Canvas({
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
+              aria-pressed={palette}
+              onClick={() => setPalette((p) => !p)}
+              title="Drag a heading, button, field… into a component"
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold ${palette ? "bg-sky-500 text-white" : "bg-white/10 hover:bg-white/15"}`}
+            >
+              <Shapes size={13} /> Add element
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 setComposer({ into: null, near: selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined })
               }
@@ -973,11 +1177,73 @@ export default function Canvas({
             setFocus(null);
             setReveal(draft.id);
             setNote(
-              `Drafted ${draft.name}. ${intent ? `Check it, then Add to ${intent.label}.` : "Drag its handle onto a card to link it."}`,
+              draft.model === "none"
+                ? `Started ${draft.name}. Open it full size and drag elements in from Add element.`
+                : `Drafted ${draft.name}. ${intent ? `Check it, then Add to ${intent.label}.` : "Drag its handle onto a card to link it."}`,
             );
+            if (draft.model === "none") setPalette(true);
           }}
           onClose={() => setComposer(null)}
         />
+      )}
+      {palette && !composer && (
+        <ElementPalette
+          request={elementRequest}
+          onRequest={setElementRequest}
+          onStartDrag={(e, kind) => {
+            e.preventDefault();
+            setElementDrag({ kind, x: e.clientX, y: e.clientY });
+          }}
+          onPick={pickElement}
+          onClose={() => setPalette(false)}
+        />
+      )}
+      {elementDrag && <DragChip kind={elementDrag.kind} x={elementDrag.x} y={elementDrag.y} />}
+      {elementMenu && (
+        <ElementMenu
+          kind={elementMenu.kind}
+          label={elementMenu.label}
+          draft={elementMenu.draft}
+          at={elementMenu.at}
+          onChoose={(position) =>
+            void addElement(elementMenu.kind, {
+              anchor: elementMenu.anchor,
+              position,
+              scope: elementMenu.draft ? elementMenu.anchor : componentRoot(elementMenu.anchor),
+            })
+          }
+          onClose={() => setElementMenu(null)}
+        />
+      )}
+      {confirm && (
+        <section
+          role="alertdialog"
+          aria-label={confirm.title}
+          className="absolute bottom-[136px] left-4 w-[380px] rounded-xl border border-red-400/40 bg-neutral-950/95 p-3 text-xs text-white shadow-2xl"
+        >
+          <p className="font-semibold text-red-100">{confirm.title}</p>
+          <ul className="mt-1 list-disc pl-4 text-red-100/80">
+            {confirm.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirm(null)}
+              className="rounded-md px-2 py-1 font-semibold text-white/70 hover:bg-white/10"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirm.go}
+              className="rounded-md bg-red-500/80 px-2 py-1 font-semibold hover:bg-red-500"
+            >
+              Place anyway
+            </button>
+          </div>
+        </section>
       )}
       {linkMenu && (
         <LinkMenu

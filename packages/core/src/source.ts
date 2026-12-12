@@ -36,7 +36,7 @@ export type CodeChangeRequest = {
 };
 
 export type CodeCheck = {
-  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y";
+  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout";
   label: string;
   status: "pass" | "fail" | "skipped";
   problems: string[];
