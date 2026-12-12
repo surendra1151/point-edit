@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CopyPlus, Loader2, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
+import { freeHolder } from "./free";
 
 /**
  * Working with the parts of a component at full size, on the page or in a
@@ -25,14 +26,15 @@ const THRESHOLD = 5;
 /** Pointer handlers for a layer over the component: a click selects, a drag moves the part (or the selected one around it). */
 export function usePartDrag({ root, selected, hit, resolve, onSelect, onMove }: DragOptions) {
   const start = useRef<{ x: number; y: number; part: Element; el: Element | null } | null>(null);
-  const [drag, setDrag] = useState<{ el: Element; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ el: Element; x: number; y: number; flip: boolean } | null>(null);
+  const options = (el: Element, flip: boolean) => ({ moving: el, from: start.current ?? undefined, flip });
   const end = () => {
     start.current = null;
     setDrag(null);
   };
   return {
     drag,
-    insertion: drag && resolve(drag.x, drag.y, drag.el),
+    insertion: drag && resolve(drag.x, drag.y, options(drag.el, drag.flip)),
     handlers: {
       onPointerDown(e: React.PointerEvent) {
         if (e.button !== 0) return;
@@ -41,21 +43,22 @@ export function usePartDrag({ root, selected, hit, resolve, onSelect, onMove }: 
         const top = root();
         // Like a design tool: dragging inside the selected part moves the whole of it.
         const el = selected && selected !== top && selected.contains(part) ? selected : taggedAt(part);
-        start.current = { x: e.clientX, y: e.clientY, part, el: el === top ? null : el };
+        start.current = { x: e.clientX, y: e.clientY, part, el: !el || el === top ? null : freeHolder(el) };
         e.currentTarget.setPointerCapture(e.pointerId);
       },
       onPointerMove(e: React.PointerEvent) {
         const s = start.current;
         if (!s?.el || !onMove) return;
-        if (drag || Math.hypot(e.clientX - s.x, e.clientY - s.y) >= THRESHOLD) setDrag({ el: s.el, x: e.clientX, y: e.clientY });
+        if (drag || Math.hypot(e.clientX - s.x, e.clientY - s.y) >= THRESHOLD)
+          setDrag({ el: s.el, x: e.clientX, y: e.clientY, flip: e.altKey });
       },
       onPointerUp(e: React.PointerEvent) {
         const s = start.current;
         const moved = drag;
+        const drop = s && moved && resolve(e.clientX, e.clientY, options(moved.el, e.altKey));
         end();
         if (!s) return;
         if (!moved) return onSelect(s.part);
-        const drop = resolve(e.clientX, e.clientY, moved.el);
         if (drop) onMove?.(moved.el, drop);
       },
       onPointerCancel: end,

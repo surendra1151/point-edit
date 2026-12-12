@@ -1,4 +1,12 @@
-import type { ComponentUse, ElementKind, ElementSpec, PlacePosition } from "@point-edit/core";
+import {
+  atPosition,
+  inFlow,
+  type ComponentUse,
+  type ElementKind,
+  type ElementSpec,
+  type FreePosition,
+  type PlacePosition,
+} from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
 import { ensureCss } from "../../patch/css";
@@ -108,7 +116,7 @@ const SIMILAR: Record<ElementKind, string[]> = {
   box: [],
 };
 
-const tagged = (el: Element) => el.hasAttribute(POINT_EDIT.attr) && !el.closest(`[${POINT_EDIT.overlayAttr}]`);
+export const tagged = (el: Element) => el.hasAttribute(POINT_EDIT.attr) && !el.closest(`[${POINT_EDIT.overlayAttr}]`);
 
 /**
  * The element to add: classes (and heading level) copied from a similar
@@ -159,9 +167,15 @@ export type Insertion = {
   position: PlacePosition;
   /** The insertion line (or the box, when dropping into an empty container), in the same coordinates as `rectOf`. */
   line: Rect;
+  /** Set for a free position: `anchor` is the container and `line` the box the element will fill. */
+  free?: FreePosition;
+  /** The container's inside, and how far the line or box is from each of its borders, in the page's pixels. */
+  within?: Rect;
+  gaps?: Gaps;
 };
+export type Gaps = { top: number; right: number; bottom: number; left: number };
 
-const LEAF = new Set([
+export const LEAF = new Set([
   "P",
   "H1",
   "H2",
@@ -184,10 +198,11 @@ const LEAF = new Set([
   "VIDEO",
 ]);
 const fileOf = (el: Element | null) => (el ? sourceOf(el)?.file : undefined);
-const contains = (r: Rect, x: number, y: number) => x >= r.left && y >= r.top && x <= r.left + r.width && y <= r.top + r.height;
+export const contains = (r: Rect, x: number, y: number) =>
+  x >= r.left && y >= r.top && x <= r.left + r.width && y <= r.top + r.height;
 
 /** Do these children flow left to right (a row) rather than top to bottom? */
-function flowsAcross(kids: Rect[]): boolean {
+export function flowsAcross(kids: Rect[]): boolean {
   if (kids.length < 2) return false;
   const [a, b] = kids;
   return Math.abs(a.top - b.top) < Math.min(a.height, b.height) / 2 && b.left >= a.left + a.width / 2;
@@ -371,7 +386,13 @@ async function cssText(classes: string[]): Promise<string | null> {
  * goes in for a moment (styled, with CSS compiled for classes the page
  * doesn't use yet) and comes straight out. Returns what would go wrong.
  */
-export async function checkFit(anchor: Element, position: PlacePosition, spec: ElementSpec, scope: Element): Promise<string[]> {
+export async function checkFit(
+  anchor: Element,
+  position: PlacePosition,
+  spec: ElementSpec,
+  scope: Element,
+  free?: FreePosition,
+): Promise<string[]> {
   if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
   const root = anchor.getRootNode();
   let extra: CSSStyleSheet | null = null;
@@ -391,17 +412,44 @@ export async function checkFit(anchor: Element, position: PlacePosition, spec: E
   }
   const el = standIn(spec);
   try {
-    return measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`);
+    return measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`, free);
   } finally {
     if (extra && root instanceof ShadowRoot) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== extra);
   }
 }
 
+/** The classes of a free position as inline styles (the page may not have CSS for them yet). Returns the undo. */
+function freeStyles(el: Element, container: Element, free: FreePosition): () => void {
+  const own = el.getAttribute("style");
+  const outer = container.getAttribute("style");
+  const style = (el as HTMLElement).style;
+  style.position = "absolute";
+  for (const c of free.classes.split(" ")) {
+    const m = /^(top|right|bottom|left|w)-(?:\[(\d+)px\]|([\d.]+)|(full))$/.exec(c);
+    if (m) style.setProperty(m[1] === "w" ? "width" : m[1], m[4] ? "100%" : `${m[2] ?? Number(m[3]) * 4}px`);
+  }
+  if (free.relative) (container as HTMLElement).style.position = "relative";
+  const put = (e: Element, value: string | null) =>
+    value === null ? e.removeAttribute("style") : e.setAttribute("style", value);
+  return () => {
+    put(el, own);
+    put(container, outer);
+  };
+}
+
 /** Puts an element (a stand-in, or one that moves) at its new place for a moment and returns what would go wrong there. */
-function measureAt(el: Element, anchor: Element, position: PlacePosition, scope: Element, name: string): string[] {
+function measureAt(
+  el: Element,
+  anchor: Element,
+  position: PlacePosition,
+  scope: Element,
+  name: string,
+  free?: FreePosition,
+): string[] {
   const before = layoutIssues(scope, el);
   // Where it was, for an element that only moves here to be measured.
   const home = el.parentNode && { parent: el.parentNode, next: el.nextSibling };
+  const restore = free && freeStyles(el, anchor, free);
   insert(anchor, position, el);
   const problems: string[] = [];
   try {
@@ -431,6 +479,7 @@ function measureAt(el: Element, anchor: Element, position: PlacePosition, scope:
   } finally {
     if (home) home.parent.insertBefore(el, home.next);
     else el.remove();
+    restore?.();
   }
   return problems;
 }
@@ -441,19 +490,31 @@ export function checkMove(
   anchor: Element,
   position: PlacePosition,
   scope: Element,
-  options: { copy?: boolean; spacing?: string } = {},
+  options: { copy?: boolean; spacing?: string; free?: FreePosition } = {},
 ): string[] {
   if (!anchor.isConnected || !el.isConnected) return ["That element is gone. Try again."];
   const moving = options.copy ? (el.cloneNode(true) as Element) : el;
   const classes = moving.getAttribute("class");
-  if (options.spacing !== undefined) moving.setAttribute("class", respace(classes ?? "", options.spacing));
+  const { free, spacing } = options;
+  if (free) moving.setAttribute("class", atPosition(classes ?? "", free.classes));
+  else if (spacing !== undefined) moving.setAttribute("class", respace(inFlow(classes ?? ""), spacing));
+  else if (classes) moving.setAttribute("class", inFlow(classes));
   const name = nameOf(el);
   try {
-    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1));
+    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1), free);
   } finally {
     if (classes === null) moving.removeAttribute("class");
     else moving.setAttribute("class", classes);
   }
+}
+
+/** A component placed freely: a box of its size, since its own code may not run here yet. */
+export function checkBox(anchor: Element, free: FreePosition, size: { w: number; h: number }, scope: Element, name: string) {
+  if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
+  const box = document.createElement("div");
+  box.style.width = `${size.w}px`;
+  box.style.height = `${size.h}px`;
+  return measureAt(box, anchor, "inside-end", scope, name, free);
 }
 
 // ── Spacing ───────────────────────────────────────────────────────────────────

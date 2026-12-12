@@ -1,4 +1,5 @@
 import type { ApplyPlan } from "./apply.js";
+import type { FreePosition } from "./position.js";
 import type { CodeCheck, CodeReview } from "./source.js";
 
 /**
@@ -80,7 +81,11 @@ export type ComposeRequest =
   | { action: "discard"; draftId: string }
   /** Write a draft (and drafts inside it) as new files without linking it anywhere. */
   | { action: "create"; draftId: string }
-  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition }
+  /**
+   * With `free` (here and below), the target is the container and the new part
+   * sits at a distance from its borders instead of in the layout's flow.
+   */
+  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition; free?: FreePosition }
   /** An empty component to build by dropping elements into it; no AI. */
   | { action: "blank"; name: string; near?: string }
   /**
@@ -92,6 +97,7 @@ export type ComposeRequest =
       element: ElementSpec;
       target: ComposeEnd;
       position: PlacePosition;
+      free?: FreePosition;
       request?: string;
       /** How the overlay names the target, for the summary, e.g. `button “Read the docs”`. */
       label?: string;
@@ -110,6 +116,7 @@ export type ComposeRequest =
       source: ComposeEnd;
       target: ComposeEnd;
       position: PlacePosition;
+      free?: FreePosition;
       copy?: boolean;
       spacing?: string;
       request?: string;

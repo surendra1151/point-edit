@@ -261,6 +261,34 @@ export function placement(
   ];
 }
 
+/** The plain-string className of a tag, `null` when it has none, or "computed" when code builds it. */
+export function classNameOf(el: t.JSXElement): { value: string; start: number; end: number } | null | "computed" {
+  for (const a of el.openingElement.attributes) {
+    if (a.type !== "JSXAttribute" || a.name.name !== "className") continue;
+    const v = a.value?.type === "JSXExpressionContainer" ? a.value.expression : a.value;
+    return v?.type === "StringLiteral" ? { value: v.value, start: v.start!, end: v.end! } : "computed";
+  }
+  return null;
+}
+
+/** Makes the container at the target the reference for free positions inside it. */
+export function makeRelative(
+  code: string,
+  file: string,
+  target: { line: number; column: number } | Usage | "root",
+): Insertion[] | { error: string } {
+  const ast = parseCode(code, file);
+  const el =
+    target === "root" ? findRootJsx(ast)?.node : "usage" in target ? undefined : findJsxAt(ast, target.line, target.column)?.node;
+  if (!el) return { error: `Couldn't find that container in ${file}. Save the file and try again.` };
+  const cls = classNameOf(el);
+  if (cls === "computed")
+    return { error: "That container's classes are computed in code, so it can't hold free positions. Drop it on another one." };
+  if (!cls) return [{ at: el.openingElement.name.end!, text: ' className="relative"' }];
+  if (/(?:^|\s)(?:relative|absolute|fixed|sticky)(?:\s|$)/.test(cls.value)) return [];
+  return [{ at: cls.start + 1, text: cls.value.trim() ? "relative " : "relative" }];
+}
+
 /** Puts `jsx` before, after or inside the element at the target, and adds `importText` for `name` (when it needs one). */
 export function placeJsx(
   code: string,
@@ -270,10 +298,13 @@ export function placeJsx(
   jsx: string,
   name?: string,
   importText?: string,
+  relative?: boolean,
 ): { code: string } | { error: string } {
   const add = placement(code, file, target, position, jsx);
   if ("error" in add) return add;
-  const next = insertAll(code, add);
+  const ref = relative ? makeRelative(code, file, target) : [];
+  if ("error" in ref) return ref;
+  const next = insertAll(code, [...add, ...ref]);
   return name && importText ? addImport(next, file, name, importText) : { code: next };
 }
 

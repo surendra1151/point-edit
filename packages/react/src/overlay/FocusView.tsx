@@ -4,12 +4,13 @@ import type { MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
 import { describe } from "./describe";
-import { insertionAt, type Insertion } from "./compose/elements";
+import type { Insertion } from "./compose/elements";
+import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
 import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
-export type DropResolver = (x: number, y: number, moving?: Element) => (Insertion & { scope: Element }) | null;
+export type DropResolver = (x: number, y: number, options?: DropOptions) => (Insertion & { scope: Element }) | null;
 
 /**
  * One screen of the canvas at its real size (scaled down only if it doesn't
@@ -31,8 +32,8 @@ type Props = {
   onSelectElement: (el: Element) => void;
   onShowPage: () => void;
   onClose: () => void;
-  /** An element from the palette is being dragged here. */
-  dragging?: { x: number; y: number } | null;
+  /** An element or component from the palette is being dragged here. */
+  dragging?: ({ x: number; y: number } & DropOptions) | null;
   registerDrop?: (resolve: DropResolver | null) => void;
   /** Moving parts and tidying the layout, when the dev server can change the code. */
   tools?: PartTools;
@@ -122,7 +123,7 @@ export default function FocusView(props: Props) {
 
   // Palette drops: the live page's layout, mapped onto this picture of it.
   const resolve = useCallback<DropResolver>(
-    (x, y, moving) => {
+    (x, y, options) => {
       const s = screen.current?.getBoundingClientRect();
       if (!s || x < s.left || y < s.top || x > s.right || y > s.bottom || !el.isConnected) return null;
       const origin = el.getBoundingClientRect();
@@ -135,7 +136,7 @@ export default function FocusView(props: Props) {
           height: r.height * scale,
         };
       };
-      const ins = insertionAt(el, x, y, rectOf, moving);
+      const ins = dropAt(el, x, y, rectOf, options);
       return ins && { ...ins, scope: el };
     },
     [el, scale],
@@ -149,7 +150,7 @@ export default function FocusView(props: Props) {
     return r ? hitTest(boxes, (x - r.left) / scale, (y - r.top) / scale) : null;
   };
   const parts = usePartDrag({ root: () => el, selected, hit, resolve, onSelect: onSelectElement, onMove });
-  const insertion = dragging ? resolve(dragging.x, dragging.y) : parts.insertion;
+  const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
   const hoverBox = hover && hover !== selected ? boxOf(hover) : undefined;
   const selectedBox = boxOf(selected);
   const count = node.elements.length;
@@ -163,8 +164,8 @@ export default function FocusView(props: Props) {
         style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
-          <span className="truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
-          {node.detail && <span className="truncate text-white/45">{node.detail}</span>}
+          <span className="max-w-[220px] shrink-0 truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
+          {node.detail && <span className="min-w-0 truncate text-white/45">{node.detail}</span>}
           {count > 1 && (
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
           )}
@@ -190,7 +191,7 @@ export default function FocusView(props: Props) {
           <button
             type="button"
             onClick={onShowPage}
-            className="inline-flex items-center gap-1.5 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
           >
             <MonitorPlay size={12} /> On the page
           </button>

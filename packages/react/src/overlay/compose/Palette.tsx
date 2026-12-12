@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Component,
   Heading,
   Image,
   Link2,
@@ -35,23 +36,54 @@ const ICONS: Record<ElementKind, typeof Type> = {
   box: Square,
 };
 
+export type PaletteComponent = { key: string; label: string; draft: boolean };
+export type PaletteItem = { kind: ElementKind } | PaletteComponent;
+export const itemLabel = (item: PaletteItem) => ("kind" in item ? kindLabel(item.kind) : item.label);
+
+/** A tile you can drag, or press Enter on. */
+function Tile({ item, onStartDrag, onPick }: { item: PaletteItem } & Pick<PaletteProps, "onStartDrag" | "onPick">) {
+  const Icon = "kind" in item ? ICONS[item.kind] : Component;
+  const draft = !("kind" in item) && item.draft;
+  return (
+    <button
+      type="button"
+      aria-label={`${itemLabel(item)}: drag it where it goes`}
+      onPointerDown={(e) => {
+        if (e.button === 0) onStartDrag(e, item);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onPick(item);
+        }
+      }}
+      className="flex w-full cursor-grab touch-none items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-left hover:border-sky-400/60 hover:bg-sky-400/10 active:cursor-grabbing"
+    >
+      <Icon size={13} className={`shrink-0 ${"kind" in item ? "text-sky-300" : draft ? "text-amber-300" : "text-purple-300"}`} />
+      <span className="truncate">{itemLabel(item)}</span>
+    </button>
+  );
+}
+
 type PaletteProps = {
   request: string;
   onRequest: (request: string) => void;
-  onStartDrag: (e: React.PointerEvent, kind: ElementKind) => void;
+  /** Your drafts and the page's components, to drag in whole. */
+  components: PaletteComponent[];
+  onStartDrag: (e: React.PointerEvent, item: PaletteItem) => void;
   /** A click (or Enter) instead of a drag: add it to the selected card. */
-  onPick: (kind: ElementKind) => void;
+  onPick: (item: PaletteItem) => void;
   onClose: () => void;
 };
 
-export function ElementPalette({ request, onRequest, onStartDrag, onPick, onClose }: PaletteProps) {
+export function ElementPalette({ request, onRequest, components, onStartDrag, onPick, onClose }: PaletteProps) {
   return (
     <section
       aria-label="Elements"
-      className="absolute left-4 top-24 w-[236px] rounded-xl border border-white/15 bg-neutral-950/95 p-2.5 text-xs text-white shadow-2xl backdrop-blur"
+      className="absolute left-4 top-24 max-h-[calc(100vh-240px)] w-[236px] overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/95 p-2.5 text-xs text-white shadow-2xl backdrop-blur"
     >
       <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-sm font-semibold">Add an element</h2>
+        <h2 className="flex-1 text-sm font-semibold">Add to the page</h2>
         <button
           type="button"
           onClick={onClose}
@@ -61,31 +93,16 @@ export function ElementPalette({ request, onRequest, onStartDrag, onPick, onClos
           <X size={13} />
         </button>
       </div>
-      <p className="mt-0.5 text-[11px] text-white/50">Drag onto a card, or into a full-size view to place it exactly.</p>
+      <p className="mt-0.5 text-[11px] text-white/50">
+        Open a card full size and drag in: between items to join the layout, or in empty space to place it exactly there. Hold
+        Alt/Option to switch.
+      </p>
       <ul className="mt-2 grid grid-cols-2 gap-1.5">
-        {PALETTE.map(({ kind, label }) => {
-          const Icon = ICONS[kind];
-          return (
-            <li key={kind}>
-              <button
-                type="button"
-                aria-label={`${label}: drag it where it goes`}
-                onPointerDown={(e) => {
-                  if (e.button === 0) onStartDrag(e, kind);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onPick(kind);
-                  }
-                }}
-                className="flex w-full cursor-grab touch-none items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-left hover:border-sky-400/60 hover:bg-sky-400/10 active:cursor-grabbing"
-              >
-                <Icon size={13} className="text-sky-300" /> {label}
-              </button>
-            </li>
-          );
-        })}
+        {PALETTE.map(({ kind }) => (
+          <li key={kind}>
+            <Tile item={{ kind }} onStartDrag={onStartDrag} onPick={onPick} />
+          </li>
+        ))}
       </ul>
       <label className="mt-2 flex items-start gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1.5">
         <Sparkles size={12} className="mt-0.5 shrink-0 text-white/40" />
@@ -103,20 +120,32 @@ export function ElementPalette({ request, onRequest, onStartDrag, onPick, onClos
           ? "Next drop: the AI writes it (checked like any code change)."
           : "No AI: copies the look of a similar element on the page."}
       </p>
+      {components.length > 0 && (
+        <>
+          <h3 className="mt-3 font-semibold">Components</h3>
+          <ul aria-label="Components" className="mt-1.5 grid grid-cols-2 gap-1.5">
+            {components.map((c) => (
+              <li key={c.key} title={c.draft ? `${c.label} (draft)` : c.label}>
+                <Tile item={c} onStartDrag={onStartDrag} onPick={onPick} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
 
 /** The thing being dragged, under the pointer. */
-export function DragChip({ kind, x, y }: { kind: ElementKind; x: number; y: number }) {
-  const Icon = ICONS[kind];
+export function DragChip({ item, x, y }: { item: PaletteItem; x: number; y: number }) {
+  const Icon = "kind" in item ? ICONS[item.kind] : Component;
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed z-10 inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-2 py-1 text-xs font-semibold text-white shadow-xl"
       style={{ left: x + 12, top: y + 12 }}
     >
-      <Icon size={13} /> {kindLabel(kind)}
+      <Icon size={13} /> {itemLabel(item)}
     </div>
   );
 }
@@ -128,18 +157,66 @@ const WHERE: Record<PlacePosition, string> = {
   "inside-end": "At the end of",
 };
 
+/** Lines from the box (or the insertion line) to its container's four borders, with the distance in the page's pixels. */
+function Distances({ insertion, origin }: { insertion: Insertion; origin: Rect }) {
+  const { line, within, gaps } = insertion;
+  if (!within || !gaps) return null;
+  const x = line.left - origin.left + line.width / 2;
+  const y = line.top - origin.top + line.height / 2;
+  const top = line.top - origin.top;
+  const left = line.left - origin.left;
+  const edge = { left: within.left - origin.left, top: within.top - origin.top };
+  const guides = {
+    top: { left: x, top: edge.top, width: 0, height: top - edge.top },
+    bottom: { left: x, top: top + line.height, width: 0, height: edge.top + within.height - top - line.height },
+    left: { left: edge.left, top: y, width: left - edge.left, height: 0 },
+    right: { left: left + line.width, top: y, width: edge.left + within.width - left - line.width, height: 0 },
+  };
+  return (
+    <div data-distances="" className="pointer-events-none absolute inset-0">
+      <div
+        className="absolute"
+        style={{ ...edge, width: within.width, height: within.height, outline: "1px solid rgba(236,72,153,.6)" }}
+      />
+      {(["top", "right", "bottom", "left"] as const).map((side) => {
+        const g = guides[side];
+        const down = side === "top" || side === "bottom";
+        if ((down ? g.height : g.width) < 1) return null;
+        return (
+          <div
+            key={side}
+            data-distance={side}
+            className="absolute flex items-center justify-center"
+            style={{
+              left: g.left,
+              top: g.top,
+              width: g.width || 1,
+              height: g.height || 1,
+              [down ? "borderLeft" : "borderTop"]: "1px dashed #ec4899",
+            }}
+          >
+            <span className="shrink-0 rounded-sm bg-pink-500 px-1 font-mono text-[10px] leading-[14px] text-white">
+              {gaps[side]}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Where a drop will land, drawn over a full-size view: a line between elements, or a box when going inside. */
 export function InsertionMark({ insertion, origin }: { insertion: Insertion; origin: Rect }) {
-  const { line, position } = insertion;
+  const { line, position, free } = insertion;
   const flat = line.width === 0 || line.height === 0;
   const left = line.left - origin.left;
   const top = line.top - origin.top;
-  return (
+  const mark = (
     <div
-      data-insertion={position}
+      data-insertion={free ? "free" : position}
       className="pointer-events-none absolute"
       style={
-        flat
+        flat && !free
           ? {
               left: left - (line.width === 0 ? 1.5 : 0),
               top: top - (line.height === 0 ? 1.5 : 0),
@@ -149,13 +226,29 @@ export function InsertionMark({ insertion, origin }: { insertion: Insertion; ori
               boxShadow: "0 0 0 1px white",
               borderRadius: 2,
             }
-          : { left, top, width: line.width, height: line.height, outline: "2px dashed #0ea5e9", outlineOffset: -2 }
+          : {
+              left,
+              top,
+              width: line.width,
+              height: line.height,
+              outline: "2px dashed #0ea5e9",
+              outlineOffset: -2,
+              background: free && "rgba(14,165,233,.18)",
+            }
       }
     >
       <span className="absolute -top-5 left-0 whitespace-nowrap rounded-sm bg-sky-500 px-1 font-mono text-[10px] leading-[14px] text-white">
-        {WHERE[position]} {insertion.anchor.tagName.toLowerCase()}
+        {free
+          ? free.classes.replace(/^absolute | max-w-full$/g, "")
+          : `${WHERE[position]} ${insertion.anchor.tagName.toLowerCase()}`}
       </span>
     </div>
+  );
+  return (
+    <>
+      <Distances insertion={insertion} origin={origin} />
+      {mark}
+    </>
   );
 }
 

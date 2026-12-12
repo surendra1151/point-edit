@@ -1,9 +1,19 @@
 import path from "node:path";
 import traverseModule, { type NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import type { PlacePosition } from "@point-edit/core";
+import { atPosition, cleanPosition, inFlow, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { parseCode } from "../code/checks.js";
-import { addImport, findJsxAt, findUsage, insertAll, placement, removeImportIfUnused, type Usage } from "./place.js";
+import {
+  addImport,
+  classNameOf,
+  findJsxAt,
+  findUsage,
+  insertAll,
+  makeRelative,
+  placement,
+  removeImportIfUnused,
+  type Usage,
+} from "./place.js";
 
 /**
  * Moves or copies JSX that already exists, within a file or to another one,
@@ -106,22 +116,44 @@ export function jsxAt(spot: Spot): string {
   return "error" in hit ? "" : spot.code.slice(hit.path.node.start!, hit.path.node.end!);
 }
 
-/** Swaps the margin classes on the first tag for ones that fit the new neighbours. Only plain string classes. */
-function respace(jsx: string, spacing: string): string {
-  const margins = spacing
-    .split(/\s+/)
-    .filter((c) => /^-?m[tby]-[\w./[\]]+$/.test(c))
-    .join(" ");
-  const tag = /^<[\w.]+[^>]*?\sclassName="([^"]*)"/.exec(jsx);
-  if (!tag) return jsx;
-  const classes = tag[1].split(/\s+/).filter((c) => c && !/^-?m[tby]-/.test(c));
-  return (
-    tag[0].replace(/className="[^"]*"/, `className="${[...classes, margins].filter(Boolean).join(" ")}"`) +
-    jsx.slice(tag[0].length)
-  );
+/** Swaps the margins for ones that fit the new neighbours. */
+function respace(classes: string, spacing: string): string {
+  const margins = spacing.split(/\s+/).filter((c) => /^-?m[tby]-[\w./[\]]+$/.test(c));
+  return [...classes.split(/\s+/).filter((c) => c && !/^-?m[tby]-/.test(c)), ...margins].join(" ");
 }
 
-export function moveJsx(from: Spot, to: Spot, position: PlacePosition, copy: boolean, spacing?: string): Moved {
+/**
+ * The moved code with classes for its new place. A free position goes on the
+ * element itself when its classes are plain text, else on a wrapper (a
+ * component may not take a className).
+ */
+function restyle(code: string, element: t.JSXElement, slot: t.Node, indent: string, spacing?: string, free?: string): string {
+  const own = code.slice(slot.start!, slot.end!);
+  const cls = classNameOf(element);
+  const html = element.openingElement.name.type === "JSXIdentifier" && /^[a-z]/.test(element.openingElement.name.name);
+  if (free && (slot !== element || !html || cls === "computed")) {
+    const lines = own.split("\n").map((l, i) => (i && l.trim() ? `  ${l}` : l));
+    return `<div className="${free}">\n${indent}  ${lines.join("\n")}\n${indent}</div>`;
+  }
+  if (cls === "computed") return own;
+  if (!cls) {
+    const at = element.openingElement.name.end! - slot.start!;
+    return free ? `${own.slice(0, at)} className="${free}"${own.slice(at)}` : own;
+  }
+  let value = free ? atPosition(cls.value, free) : inFlow(cls.value);
+  if (!free && spacing !== undefined) value = respace(value, spacing);
+  if (value === cls.value) return own;
+  return `${code.slice(slot.start!, cls.start)}"${value}"${code.slice(cls.end, slot.end!)}`;
+}
+
+export function moveJsx(
+  from: Spot,
+  to: Spot,
+  position: PlacePosition,
+  copy: boolean,
+  spacing?: string,
+  free?: FreePosition,
+): Moved {
   const same = from.file === to.file;
   let ast: t.File;
   let toAst: t.File;
@@ -176,8 +208,8 @@ export function moveJsx(from: Spot, to: Spot, position: PlacePosition, copy: boo
   // Re-indent: later lines lose the old indent; placing adds the new one.
   const indentAt = (code: string, offset: number) => /^[ \t]*/.exec(code.slice(code.lastIndexOf("\n", offset - 1) + 1))![0];
   const oldIndent = indentAt(from.code, start);
-  const own = from.code.slice(start, end);
-  const lines = (spacing === undefined ? own : respace(own, spacing)).split("\n");
+  const place = free && cleanPosition(free.classes);
+  const lines = restyle(from.code, src.path.node as t.JSXElement, slot.node, oldIndent, spacing, place).split("\n");
   const fill = (code: string) => {
     const pos = code.indexOf(MARK);
     const indent = indentAt(code, pos);
@@ -187,8 +219,11 @@ export function moveJsx(from: Spot, to: Spot, position: PlacePosition, copy: boo
     return code.replace(MARK, () => text.join("\n"));
   };
 
-  const insertions = placement(to.code, to.file, to.at, position, MARK);
-  if ("error" in insertions) return insertions;
+  const placed = placement(to.code, to.file, to.at, position, MARK);
+  if ("error" in placed) return placed;
+  const ref = free?.relative ? makeRelative(to.code, to.file, to.at) : [];
+  if ("error" in ref) return ref;
+  const insertions = [...placed, ...ref];
   if (same && !copy) {
     const gone = cut(from.code, start, end);
     // Both edits are offsets in the same original text: insert after the cut first, then cut, then before it.
