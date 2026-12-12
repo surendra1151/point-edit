@@ -21,6 +21,9 @@ type Entry = Omit<Draft, "code" | "css" | "previewUrl">;
 
 export const previewUrl = (draft: Pick<Draft, "id" | "file">) => `/${URL_DIR}/${draft.id}${path.extname(draft.file) || ".tsx"}`;
 
+/** The draft a path in the drafts folder belongs to. */
+export const draftIdFrom = (file: string) => /^\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file)?.[1];
+
 const IMPORTS = /(from\s+|import\s*\(\s*)(["'])([^"']+)\2/g;
 const bare = (file: string) => file.replace(/\.[jt]sx?$/, "");
 

@@ -70,6 +70,14 @@ Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
 
+### Editing the code
+
+Select anything and press **Edit** on its code (or double-click it) to change the source right there, with or without AI. The editor takes the inspector's place, next to the page or the card, and follows what you select.
+
+- **Component or whole file.** It opens on the selected component with the element's lines marked; **Whole file** shows imports, types and helpers too. Drafts work the same way.
+- **Save** (Cmd/Ctrl+S) runs the parse, type, lint, React, safety and accessibility checks, writes the file, and the page hot-reloads. A syntax error is never written. Other problems are marked on their lines and wait for **Save anyway**. **Undo save** puts the file back.
+- **Nothing gets lost.** Unsaved edits survive a reload. If the file changed on disk since you opened it, you choose which version to keep. If a save stops the file compiling or blanks the page, the file is put back and your text stays in the editor.
+
 ### Apply to code and Send to editor
 
 Kept changes collect in the **Changes** tab (or type `/changes`).

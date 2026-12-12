@@ -15,7 +15,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: /apply\.spec\.ts/,
+      testIgnore: /(apply|edit)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
     },
     {
@@ -24,6 +24,14 @@ export default defineConfig({
       name: "apply",
       testMatch: /apply\.spec\.ts/,
       dependencies: ["chromium"],
+      fullyParallel: false,
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // The code editor writes source too, so it waits for those.
+      name: "edit",
+      testMatch: /edit\.spec\.ts/,
+      dependencies: ["apply"],
       fullyParallel: false,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
     },

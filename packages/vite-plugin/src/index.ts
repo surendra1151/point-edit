@@ -7,6 +7,8 @@ import {
   DEV_AI_ENDPOINT,
   DEV_APPLY_ENDPOINT,
   DEV_SOURCE_ENDPOINT,
+  DEV_EDIT_ENDPOINT,
+  type EditRequest,
   DEV_CODE_ENDPOINT,
   DEV_COMPOSE_ENDPOINT,
   type ComposeRequest,
@@ -27,6 +29,7 @@ import {
   readSourceView,
   suggestCodeChange,
   createComposeService,
+  createEditor,
   suggestPatch,
   writeCodeChange,
 } from "@point-edit/server";
@@ -86,6 +89,8 @@ export type PointEditRuntimeConfig = {
   agentEndpoint?: string;
   /** Dev only: the code behind the selection. */
   sourceEndpoint?: string;
+  /** Dev only: editing that code by hand. */
+  editEndpoint?: string;
   /** Dev only: code changes styling can't make (the AI rewrites the file; you review the diff). */
   codeEndpoint?: string;
   composeEndpoint?: string;
@@ -244,6 +249,8 @@ export function pointEditBabelPlugin(root: string) {
 
 const SNIPPET_RADIUS = 40;
 const MAX_BODY = 64 * 1024;
+/** The editor sends whole files. */
+const MAX_FILE_BODY = 2 * 1024 * 1024;
 
 /** Numbered source lines around the element, read from disk. Only for files inside the project. */
 function sourceSnippet(root: string, file: string | undefined, line: number | undefined): string | undefined {
@@ -263,17 +270,20 @@ function sourceSnippet(root: string, file: string | undefined, line: number | un
   }
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string> {
   return new Promise((resolve, reject) => {
-    let data = "";
+    // Joined before decoding: a character can be split between two chunks.
+    const chunks: Buffer[] = [];
+    let size = 0;
     req.on("data", (chunk: Buffer) => {
-      data += chunk.toString("utf8");
-      if (data.length > MAX_BODY) {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size > max) {
         reject(new Error("Request too large"));
         req.destroy();
       }
     });
-    req.on("end", () => resolve(data));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
 }
@@ -349,6 +359,13 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
       const apply = createApplyService(root);
 
+      /** Compiles a written file through Vite's own pipeline; a failure undoes the write. */
+      const compile = async (file: string) => {
+        const absolute = path.resolve(root, file);
+        for (const mod of server.moduleGraph.getModulesByFile(absolute) ?? []) server.moduleGraph.invalidateModule(mod);
+        await server.transformRequest(`/${path.relative(root, absolute).split(path.sep).join("/")}`);
+      };
+
       // New components drafted by the AI, previewed live, then placed or wired through reviewed plans.
       const compose = provider ? createComposeService(root, provider, apply) : null;
       // The canvas imports a draft as soon as it hears back, before Vite's watcher has seen the new file.
@@ -384,12 +401,6 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         try {
           const body = JSON.parse(await readBody(req)) as CodeEndpointRequest;
           if (body.action === "write") {
-            // Compile the written file through Vite's own pipeline; a failure undoes the write.
-            const compile = async (file: string) => {
-              const absolute = path.resolve(root, file);
-              for (const mod of server.moduleGraph.getModulesByFile(absolute) ?? []) server.moduleGraph.invalidateModule(mod);
-              await server.transformRequest(`/${path.relative(root, absolute).split(path.sep).join("/")}`);
-            };
             const result = await writeCodeChange(apply, String(body.planId), compile);
             return sendJson(res, result.ok ? 200 : 409, result);
           }
@@ -427,6 +438,20 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           sendJson(res, result.ok ? 200 : 404, result);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
+      // Editing that code by hand: checked, compiled, undoable. Works with AI off too.
+      const editor = createEditor({ root, apply, compose, compile });
+      server.middlewares.use(DEV_EDIT_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const result = await editor.handle(JSON.parse(await readBody(req, MAX_FILE_BODY)) as EditRequest);
+          refreshDrafts();
+          sendJson(res, result.ok ? 200 : result.reason === "conflict" ? 409 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, reason: "error", error: err instanceof Error ? err.message : "Bad request" });
         }
       });
 
@@ -515,6 +540,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
         agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
         sourceEndpoint: config.command === "serve" ? DEV_SOURCE_ENDPOINT : undefined,
+        editEndpoint: config.command === "serve" ? DEV_EDIT_ENDPOINT : undefined,
         codeEndpoint: config.command === "serve" && ai !== false ? DEV_CODE_ENDPOINT : undefined,
         composeEndpoint: config.command === "serve" && ai !== false ? DEV_COMPOSE_ENDPOINT : undefined,
       };

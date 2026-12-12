@@ -861,7 +861,28 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     }
   }
 
-  return { handle, drafts: all };
+  /** For the code editor: a draft as it is on disk now. */
+  async function codeOf(draftId: string): Promise<Draft | null> {
+    await sync();
+    return drafts.get(draftId)?.draft ?? null;
+  }
+  const checkCode = async (draftId: string, code: string) => {
+    const draft = drafts.get(draftId)?.draft;
+    return draft ? checkDraft(draft, code) : [];
+  };
+  /** Code written by hand. The checks were shown already; only what the canvas can't render is refused. */
+  async function setCode(draftId: string, code: string, checks: CodeCheck[]): Promise<string | null> {
+    const draft = drafts.get(draftId)?.draft;
+    if (!draft) return "That draft is gone.";
+    if (exportKind(code, draft.file, draft.name) !== "default")
+      return `Keep \`export default function ${draft.name}\`, so the canvas can show the draft.`;
+    draft.code = code;
+    draft.checks = checks;
+    await finish(draft);
+    return null;
+  }
+
+  return { handle, drafts: all, codeOf, checkCode, setCode };
 }
 
 /** A name the overlay sent for an element, safe to show in a summary. */

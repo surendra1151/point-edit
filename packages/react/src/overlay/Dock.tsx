@@ -53,6 +53,8 @@ type Props = {
   onUndo: (id: string) => void;
   onHoverElement: (el: Element | null) => void;
   onFix: (fix: Fix) => void;
+  /** Opens the code editor on this element's source. */
+  onEditCode: (source: SourceLocation) => void;
   busy: boolean;
   apply: ApplyActions;
 };
@@ -185,11 +187,12 @@ export default function Dock({
   onUndo,
   onHoverElement,
   onFix,
+  onEditCode,
   busy,
   apply,
 }: Props) {
   if (!selected) return <ChangesOnly {...{ tab, onTab, onClose, changes, onUndo, apply }} />;
-  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo, onHoverElement, onFix, busy, apply }} />;
+  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo, onHoverElement, onFix, onEditCode, busy, apply }} />;
 }
 
 function ElementDock({
@@ -205,6 +208,7 @@ function ElementDock({
   onUndo,
   onHoverElement,
   onFix,
+  onEditCode,
   busy,
   apply,
 }: Props & { selected: Element }) {
@@ -380,7 +384,10 @@ function ElementDock({
         {info.source && runtimeConfig().sourceEndpoint && (
           <Section title="Code">
             <Suspense fallback={<p className="text-xs text-white/50">Loading code…</p>}>
-              <CodeView source={info.source} />
+              <CodeView
+                source={info.source}
+                onEdit={runtimeConfig().editEndpoint ? () => onEditCode(info.source!) : undefined}
+              />
             </Suspense>
           </Section>
         )}

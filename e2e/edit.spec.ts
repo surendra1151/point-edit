@@ -1,0 +1,192 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+
+// Editing code in the page writes real files in the playground; they're put back afterwards.
+const FILE = path.resolve(import.meta.dirname, "../apps/playground/src/components/Topbar.tsx");
+const original = fs.readFileSync(FILE, "utf8");
+const onDisk = () => fs.readFileSync(FILE, "utf8");
+
+test.describe.configure({ mode: "serial" });
+test.afterEach(() => {
+  if (onDisk() !== original) fs.writeFileSync(FILE, original);
+});
+
+const editor = (page: Page) => page.getByRole("dialog", { name: "Code editor" });
+const text = (page: Page) => editor(page).getByRole("textbox", { name: /^Code of/ });
+const save = (page: Page) => editor(page).getByRole("button", { name: /^Save/ }).last();
+
+async function editHeading(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
+  await page.goto("/?pointedit");
+  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await page.getByRole("heading", { name: "Overview" }).dispatchEvent("click");
+  await page
+    .getByRole("figure", { name: /^Code of/ })
+    .getByRole("button", { name: "Edit" })
+    .click();
+  await expect(text(page)).toContainText("Overview");
+}
+
+/** Puts the cursor right after `after` and types. */
+async function typeAfter(page: Page, after: string, insert: string) {
+  const line = text(page).locator(".cm-line").filter({ hasText: after }).first();
+  await line.evaluate((el, after) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let left = el.textContent!.indexOf(after) + after.length;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const length = n.textContent!.length;
+      if (left <= length) {
+        const range = document.createRange();
+        range.setStart(n, left);
+        const r = range.getBoundingClientRect();
+        (el as HTMLElement).dataset.at = `${r.left},${r.top + r.height / 2}`;
+        return;
+      }
+      left -= length;
+    }
+  }, after);
+  const [x, y] = (await line.getAttribute("data-at"))!.split(",").map(Number);
+  await page.mouse.click(x, y);
+  await page.keyboard.type(insert);
+}
+
+test("typing in the code panel and saving updates the file and the page, and undoes", async ({ page }) => {
+  await editHeading(page);
+  await typeAfter(page, "Overview", " today");
+  await expect(editor(page)).toContainText("Unsaved");
+  expect(onDisk()).toBe(original);
+
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(editor(page)).toContainText("✓ Saved", { timeout: 20_000 });
+  expect(onDisk()).toBe(original.replace("Overview", "Overview today"));
+  await expect(page.getByRole("heading", { name: "Overview today" })).toBeVisible();
+
+  // The cursor stays put, so typing goes on where it was.
+  await page.keyboard.type("!");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByRole("heading", { name: "Overview today!" })).toBeVisible({ timeout: 20_000 });
+  await expect(editor(page)).toContainText("✓ Saved");
+
+  await editor(page).getByRole("button", { name: "Undo save" }).click();
+  await expect(editor(page)).toContainText("Undone");
+  expect(onDisk()).toBe(original.replace("Overview", "Overview today"));
+  await expect(page.getByRole("heading", { name: "Overview today", exact: true })).toBeVisible();
+});
+
+test("a syntax error is never written; other problems only with Save anyway", async ({ page }) => {
+  await editHeading(page);
+  await typeAfter(page, "Overview", "<b");
+  await save(page).click();
+  const problems = editor(page).getByRole("list", { name: "Problems" });
+  await expect(problems).toContainText("Parses", { timeout: 20_000 });
+  await expect(editor(page).getByRole("button", { name: "Save anyway" })).toHaveCount(0);
+  expect(onDisk()).toBe(original);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await text(page).focus();
+  for (let i = 0; i < 6 && (await text(page).textContent())!.includes("<b"); i++) await page.keyboard.press("ControlOrMeta+z");
+  await typeAfter(page, "Overview", "{missing}");
+  await save(page).click();
+  await expect(problems).toContainText("Cannot find name 'missing'", { timeout: 20_000 });
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/edit-problem.png` });
+  expect(onDisk()).toBe(original);
+  await expect(editor(page).getByRole("button", { name: "Save anyway" })).toBeVisible();
+
+  // Closing asks before dropping the edits.
+  await editor(page).getByRole("button", { name: "Close editor" }).click();
+  await editor(page).getByRole("button", { name: "Discard edits" }).click();
+  await expect(editor(page)).toHaveCount(0);
+});
+
+test("a save that crashes the app is undone, and the code is kept", async ({ page }) => {
+  await editHeading(page);
+  await typeAfter(page, "Overview", "{missing}");
+  await save(page).click();
+  await editor(page).getByRole("button", { name: "Save anyway" }).click({ timeout: 20_000 });
+  await expect.poll(onDisk, { timeout: 20_000 }).not.toBe(original);
+  await expect.poll(onDisk, { timeout: 20_000 }).toBe(original);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(text(page)).toContainText("{missing}");
+  await expect(editor(page)).toContainText("Your code is still here");
+});
+
+test("unsaved edits survive a reload, and a file changed elsewhere isn't overwritten", async ({ page }) => {
+  await editHeading(page);
+  await typeAfter(page, "Overview", " mine");
+  await page.reload();
+  await expect(text(page)).toContainText("Overview mine");
+  await expect(editor(page)).toContainText("Unsaved");
+
+  const theirs = original.replace("All systems normal", "All good");
+  fs.writeFileSync(FILE, theirs);
+  await save(page).click();
+  await expect(editor(page)).toContainText("This file changed since you opened it", { timeout: 20_000 });
+  expect(onDisk()).toBe(theirs);
+  await editor(page).getByRole("button", { name: "Load the new one" }).click();
+  await expect(text(page)).toContainText("All good");
+  await expect(text(page)).not.toContainText("mine");
+});
+
+test("shows one component or the whole file, and follows the selection", async ({ page }) => {
+  await editHeading(page);
+  const scope = editor(page).getByRole("radiogroup", { name: "How much to show" });
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/edit-page.png` });
+  await expect(scope.getByRole("radio", { name: "Component" })).toBeChecked();
+  await scope.getByRole("radio", { name: "Whole file" }).click();
+  await expect(scope.getByRole("radio", { name: "Whole file" })).toBeChecked();
+
+  await page.getByRole("heading", { name: "Welcome back, Sam" }).dispatchEvent("click");
+  await expect(editor(page)).toContainText("Welcome.tsx");
+  await typeAfter(page, "Welcome back", "!");
+  await page.getByRole("heading", { name: "Overview" }).dispatchEvent("click");
+  await expect(editor(page)).toContainText("Save or discard these edits to open it.");
+  await editor(page).getByRole("button", { name: "Discard and open" }).click();
+  await expect(editor(page)).toContainText("Topbar.tsx");
+});
+
+test("a draft's code is edited on the canvas and its card follows", async ({ page }) => {
+  const name = `E2eEdit${Date.now() % 100000}`;
+  await page.goto("/?pointedit");
+  const made = await page.evaluate(async (name) => {
+    const r = await fetch("/__point-edit/compose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "blank", name }),
+    });
+    return (await r.json()) as { draft: { id: string } };
+  }, name);
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: `Open ${name} full size` }).click();
+    const full = page.getByRole("region", { name: `Draft ${name}, full size` });
+    await page
+      .getByRole("figure", { name: /^Code of/ })
+      .getByRole("button", { name: "Edit" })
+      .click();
+    await expect(editor(page)).toContainText(`src/components/${name}.tsx`);
+    await text(page).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(
+      `export default function ${name}() {\n  return <section className="p-6"><h2 className="text-5xl">By hand</h2></section>;\n}`,
+    );
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect(editor(page)).toContainText("✓ Saved", { timeout: 20_000 });
+    await expect(full.getByRole("heading", { name: "By hand" })).toBeVisible();
+    // The preview's classes get their CSS too, and stays next to the editor, not under it.
+    await expect(full.getByRole("heading", { name: "By hand" })).toHaveCSS("font-size", "48px");
+    const right = (await full.boundingBox())!;
+    expect(right.x + right.width).toBeLessThanOrEqual((await editor(page).boundingBox())!.x);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/edit-draft.png` });
+  } finally {
+    await page.evaluate(
+      (draftId) =>
+        fetch("/__point-edit/compose", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "discard", draftId }),
+        }),
+      made.draft.id,
+    );
+  }
+});

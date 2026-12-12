@@ -27,6 +27,8 @@ export type CheckInput = {
   packages: Set<string>;
   /** Files that will exist once this change is written (absolute path → code), such as a new component it imports. */
   extraFiles?: Map<string, string>;
+  /** Typed by the user, not generated: any amount may change. */
+  byHand?: boolean;
 };
 
 const LABELS: Record<CheckId, string> = {
@@ -505,7 +507,7 @@ export async function runChecks(input: CheckInput): Promise<Check[]> {
     if (!exportedAfter.has(name)) safety.push(`removes the export "${name}", which other files may use`);
   }
   const changed = changedLines(input.before, input.after);
-  if (changed > MAX_CHANGED_LINES)
+  if (changed > MAX_CHANGED_LINES && !input.byHand)
     safety.push(`changes ${changed} lines; keep it under ${MAX_CHANGED_LINES} so it stays reviewable`);
 
   return [

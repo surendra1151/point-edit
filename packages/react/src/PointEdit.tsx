@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { MousePointerClick } from "lucide-react";
 import css from "./styles.css?inline";
 import { POINT_EDIT, configure } from "./config";
+import { reopensForEdit, rememberOpen } from "./overlay/editing";
 import { isTyping } from "./inspect/events";
 
 // The overlay is its own chunk: visitors who never open Dev Mode download none of it.
@@ -92,7 +93,8 @@ function useShadowMount(enabled: boolean): HTMLElement | null {
  * Pair with `@point-edit/vite-plugin` so elements carry their source location.
  */
 export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, enabled = true }: PointEditProps) {
-  const [active, setActive] = useState(openedByUrl);
+  const [active, setActive] = useState(() => openedByUrl() || reopensForEdit());
+  useEffect(() => rememberOpen(active), [active]);
   const mount = useShadowMount(enabled);
   const toggle = useCallback(() => setActive((v) => !v), []);
 

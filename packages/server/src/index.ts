@@ -8,6 +8,7 @@ export { createAgentHub, type AgentHub } from "./agent.js";
 export { createMcpHandler, createMcpServer } from "./mcp.js";
 export { DEMOS, DEMO_PROMPTS, demoPatch } from "./demo.js";
 export { readSourceView } from "./sourceView.js";
+export { createEditor } from "./editor.js";
 export { suggestCodeChange, writeCodeChange, checkSyntax, CODE_SYSTEM_PROMPT } from "./codeChange.js";
 export { runChecks, type Check } from "./code/checks.js";
 export { gatherCodeContext } from "./code/context.js";
