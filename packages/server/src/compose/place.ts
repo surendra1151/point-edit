@@ -1,0 +1,336 @@
+import path from "node:path";
+import type { PlacePosition } from "@point-edit/core";
+import type * as t from "@babel/types";
+import { parseCode } from "../code/checks.js";
+
+/**
+ * Placing a component is plain source surgery, no AI: find the JSX element a
+ * data-pe-id points at, put `<Name />` before, after or inside it, and add
+ * the import. Deterministic, so it can't invent anything.
+ */
+
+type Located = { node: t.JSXElement; parent: t.Node | undefined };
+
+function walk(node: unknown, visit: (n: t.Node, parent: t.Node | undefined) => boolean | void, parent?: t.Node): boolean {
+  if (!node || typeof node !== "object") return false;
+  if (Array.isArray(node)) return node.some((child) => walk(child, visit, parent));
+  const n = node as t.Node;
+  if (typeof n.type !== "string") return false;
+  if (visit(n, parent)) return true;
+  for (const key of Object.keys(n)) {
+    if (key === "loc" || key === "start" || key === "end" || key.endsWith("Comments") || key === "extra") continue;
+    if (walk((n as unknown as Record<string, unknown>)[key], visit, n)) return true;
+  }
+  return false;
+}
+
+/** The JSX element whose opening tag starts at `line`:`column` (1-based, as in data-pe-id). */
+export function findJsxAt(ast: t.File, line: number, column: number): Located | null {
+  let found: Located | null = null;
+  walk(ast, (n, parent) => {
+    if (
+      n.type === "JSXElement" &&
+      n.openingElement.loc?.start.line === line &&
+      n.openingElement.loc.start.column + 1 === column
+    ) {
+      found = { node: n, parent };
+      return true;
+    }
+  });
+  return found;
+}
+
+const FUNCTIONS = new Set([
+  "ArrowFunctionExpression",
+  "FunctionExpression",
+  "FunctionDeclaration",
+  "ObjectMethod",
+  "ClassMethod",
+]);
+const jsxNameOf = (el: t.JSXElement) => {
+  const n = el.openingElement.name;
+  return n.type === "JSXIdentifier" ? n.name : n.type === "JSXMemberExpression" ? n.property.name : "";
+};
+
+/**
+ * Where `<Name />` is used in a file (its `nth` use, in source order): the
+ * element, and the child of the surrounding JSX that holds it (the element
+ * itself, or `{open && <Name />}`), which is what goes before or after it.
+ * A use inside a callback (a list's .map) is refused: anything put next to
+ * it would repeat for every item.
+ */
+export type Usage = { usage: string; nth: number; within?: { line: number; column: number } };
+export function findUsage(
+  ast: t.File,
+  name: string,
+  nth: number,
+  within?: Usage["within"],
+): { element: t.JSXElement; slot: t.Node; inJsx: boolean } | { error: string; found?: boolean } {
+  const uses: { element: t.JSXElement; slot: t.Node; inJsx: boolean }[] = [];
+  const visit = (node: unknown, stack: t.Node[]) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach((child) => visit(child, stack));
+    const n = node as t.Node;
+    if (typeof n.type !== "string") return;
+    if (n.type === "JSXElement" && jsxNameOf(n) === name) {
+      // What goes before or after it: itself, or the `{open && <Name />}` child of the JSX around it.
+      let slot: t.Node = n;
+      let inJsx = false;
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const up = stack[i];
+        if (up.type === "JSXElement" || up.type === "JSXFragment") {
+          inJsx = up.children.includes(slot as t.JSXElement);
+          break;
+        }
+        if (FUNCTIONS.has(up.type)) break;
+        slot = up;
+      }
+      // Returned directly or passed as a prop: no JSX around it, so a neighbour needs a fragment.
+      uses.push({ element: n, slot: inJsx ? slot : n, inJsx });
+    }
+    const next = [...stack, n];
+    for (const key of Object.keys(n)) {
+      if (key === "loc" || key === "start" || key === "end" || key.endsWith("Comments") || key === "extra") continue;
+      visit((n as unknown as Record<string, unknown>)[key], next);
+    }
+  };
+  visit(ast.program, []);
+  // Only the uses inside the element that holds it on the page, when we know it.
+  const box = within ? findJsxAt(ast, within.line, within.column)?.node : undefined;
+  if (box) uses.splice(0, uses.length, ...uses.filter((u) => u.element.start! > box.start! && u.element.end! <= box.end!));
+  if (!uses.length) return { error: `Couldn't find where <${name} /> is used.` };
+  const use = uses[Math.min(Math.max(0, nth), uses.length - 1)];
+  // Inside a list's .map callback: anything next to it would repeat for every item.
+  let inList = false;
+  walk(ast.program, (n) => {
+    if (
+      n.type === "CallExpression" &&
+      n.callee.type === "MemberExpression" &&
+      n.callee.property.type === "Identifier" &&
+      /^(map|flatMap|from)$/.test(n.callee.property.name) &&
+      n.arguments.some((a) => FUNCTIONS.has(a.type) && a.start! <= use.element.start! && a.end! >= use.element.end!)
+    ) {
+      inList = true;
+      return true;
+    }
+  });
+  if (inList) {
+    return {
+      found: true,
+      error: `${name} is rendered in a list here, so the change would repeat for every item. Use the list's container instead.`,
+    };
+  }
+  return use;
+}
+
+/** The outermost JSX element the file's default export (or the named component) returns. */
+export function findRootJsx(ast: t.File, component?: string): Located | null {
+  let found: Located | null = null;
+  const isTarget = (n: t.Node) => {
+    if (n.type === "ExportDefaultDeclaration") return true;
+    if (component && n.type === "FunctionDeclaration" && n.id?.name === component) return true;
+    return false;
+  };
+  walk(ast, (n) => {
+    if (!isTarget(n)) return;
+    walk(n, (inner, parent) => {
+      if (inner.type === "JSXElement") {
+        found = { node: inner, parent };
+        return true;
+      }
+    });
+    return true;
+  });
+  return found;
+}
+
+/** How a file exports `name`: as its default export, a named export, or not at all. */
+export function exportKind(code: string, file: string, name: string): "default" | "named" | null {
+  let ast: t.File;
+  try {
+    ast = parseCode(code, file);
+  } catch {
+    return null;
+  }
+  let kind: "default" | "named" | null = null;
+  for (const s of ast.program.body) {
+    if (s.type === "ExportDefaultDeclaration") {
+      const d = s.declaration;
+      const id =
+        (d.type === "FunctionDeclaration" || d.type === "ClassDeclaration") && d.id
+          ? d.id.name
+          : d.type === "Identifier"
+            ? d.name
+            : null;
+      if (id === name || !id) return "default";
+    }
+    if (s.type === "ExportNamedDeclaration") {
+      const d = s.declaration;
+      if ((d?.type === "FunctionDeclaration" || d?.type === "ClassDeclaration") && d.id?.name === name) kind = "named";
+      if (d?.type === "VariableDeclaration" && d.declarations.some((x) => x.id.type === "Identifier" && x.id.name === name))
+        kind = "named";
+      if (s.specifiers.some((sp) => sp.exported.type === "Identifier" && sp.exported.name === name)) kind = "named";
+    }
+  }
+  return kind;
+}
+
+/** `./Card` style path from one project file to another, without the extension. */
+export function importPath(fromFile: string, toFile: string): string {
+  const rel = path.posix.relative(path.posix.dirname(fromFile), toFile).replace(/\.[jt]sx?$/, "");
+  return rel.startsWith(".") ? rel : `./${rel}`;
+}
+
+export function importLine(name: string, kind: "default" | "named", from: string): string {
+  return kind === "default" ? `import ${name} from "${from}";` : `import { ${name} } from "${from}";`;
+}
+
+const VOID = new Set(["input", "img", "hr", "br", "textarea", "select", "meta", "link", "source", "track", "wbr", "area", "col"]);
+
+const indentOf = (code: string, offset: number) => {
+  const lineStart = code.lastIndexOf("\n", offset - 1) + 1;
+  return /^[ \t]*/.exec(code.slice(lineStart))![0];
+};
+
+/** Adds the import unless the name is already imported; refuses when the name means something else in the file. */
+export function addImport(code: string, file: string, name: string, line: string): { code: string } | { error: string } {
+  const ast = parseCode(code, file);
+  const imports = ast.program.body.filter((s): s is t.ImportDeclaration => s.type === "ImportDeclaration");
+  if (imports.some((s) => s.specifiers.some((sp) => sp.local.name === name))) return { code };
+  let declared = false;
+  walk(ast, (n) => {
+    if ((n.type === "FunctionDeclaration" || n.type === "ClassDeclaration") && n.id?.name === name) declared = true;
+    if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.id.name === name) declared = true;
+    return declared;
+  });
+  if (declared) return { error: `${file} already has its own ${name}. Rename the new component first.` };
+  const last = imports[imports.length - 1];
+  if (last?.end != null) return { code: `${code.slice(0, last.end)}\n${line}${code.slice(last.end)}` };
+  return { code: `${line}\n${code}` };
+}
+
+export type Insertion = { at: number; text: string };
+export const insertAll = (code: string, insertions: Insertion[]) =>
+  [...insertions].sort((x, y) => y.at - x.at).reduce((text, { at, text: add }) => text.slice(0, at) + add + text.slice(at), code);
+
+/** What to insert, and where in the file, to put `jsx` before, after or inside the element at the target. */
+export function placement(
+  code: string,
+  file: string,
+  target: { line: number; column: number } | Usage | "root",
+  position: PlacePosition,
+  jsx: string,
+): Insertion[] | { error: string } {
+  let ast: t.File;
+  try {
+    ast = parseCode(code, file);
+  } catch {
+    return { error: `${file} doesn't parse right now.` };
+  }
+  let el: t.JSXElement;
+  let slot: t.Node;
+  let inJsx: boolean;
+  if (typeof target === "object" && "usage" in target) {
+    const use = findUsage(ast, target.usage, target.nth, target.within);
+    if ("error" in use) return use;
+    ({ element: el, slot, inJsx } = use);
+  } else {
+    const hit = target === "root" ? findRootJsx(ast) : findJsxAt(ast, target.line, target.column);
+    if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
+    el = slot = hit.node;
+    inJsx = hit.parent?.type === "JSXElement" || hit.parent?.type === "JSXFragment";
+  }
+  const tag = jsxNameOf(el);
+  const start = slot.start!;
+  const end = slot.end!;
+  const indent = indentOf(code, start);
+  if (position === "inside-start" || position === "inside-end") {
+    if (VOID.has(tag)) return { error: `<${tag}> can't hold anything. Place it before or after instead.` };
+    if (!el.closingElement) return { error: "That element can't hold children. Place it before or after instead." };
+    if (position === "inside-start") return [{ at: el.openingElement.end!, text: `\n${indent}  ${jsx}` }];
+    const at = el.closingElement.start!;
+    const lineStart = code.lastIndexOf("\n", at - 1) + 1;
+    return /^\s*$/.test(code.slice(lineStart, at)) ? [{ at: lineStart, text: `${indent}  ${jsx}\n` }] : [{ at, text: jsx }];
+  }
+  const before = position === "before";
+  if (inJsx) return [before ? { at: start, text: `${jsx}\n${indent}` } : { at: end, text: `\n${indent}${jsx}` }];
+  // Nothing around it (a component's own root, a lone prop): siblings need a fragment.
+  return [
+    { at: start, text: `<>\n${indent}${before ? `${jsx}\n${indent}` : ""}` },
+    { at: end, text: `${before ? "" : `\n${indent}${jsx}`}\n${indent}</>` },
+  ];
+}
+
+/** Puts `jsx` before, after or inside the element at the target, and adds `importText` for `name` (when it needs one). */
+export function placeJsx(
+  code: string,
+  file: string,
+  target: { line: number; column: number } | Usage | "root",
+  position: PlacePosition,
+  jsx: string,
+  name?: string,
+  importText?: string,
+): { code: string } | { error: string } {
+  const add = placement(code, file, target, position, jsx);
+  if ("error" in add) return add;
+  const next = insertAll(code, add);
+  return name && importText ? addImport(next, file, name, importText) : { code: next };
+}
+
+/** Drops the import of `name` when nothing in the file uses it any more. */
+export function removeImportIfUnused(code: string, file: string, name: string): string {
+  const ast = parseCode(code, file);
+  let used = false;
+  walk(ast.program, (n, parent) => {
+    if (used) return true;
+    if (parent?.type === "ImportSpecifier" || parent?.type === "ImportDefaultSpecifier") return;
+    if ((n.type === "Identifier" || n.type === "JSXIdentifier") && n.name === name) used = true;
+  });
+  if (used) return code;
+  for (const s of ast.program.body) {
+    if (s.type !== "ImportDeclaration") continue;
+    const spec = s.specifiers.find((sp) => sp.local.name === name);
+    if (!spec) continue;
+    if (s.specifiers.length === 1) {
+      const end = code[s.end!] === "\n" ? s.end! + 1 : s.end!;
+      return code.slice(0, s.start!) + code.slice(end);
+    }
+    const others = s.specifiers.filter((sp) => sp !== spec);
+    const def = others.find((sp) => sp.type === "ImportDefaultSpecifier");
+    const named = others.filter((sp) => sp.type === "ImportSpecifier").map((sp) => code.slice(sp.start!, sp.end!));
+    const clause = [def ? def.local.name : "", named.length ? `{ ${named.join(", ")} }` : ""].filter(Boolean).join(", ");
+    return `${code.slice(0, s.start!)}import ${clause} from ${code.slice(s.source.start!, s.end!)}${code.slice(s.end!)}`;
+  }
+  return code;
+}
+
+/** Puts `jsx` in place of the element at the target (or the use of a component), with the import, dropping the old one if unused. */
+export function replaceJsx(
+  code: string,
+  file: string,
+  target: { line: number; column: number } | Usage,
+  jsx: string,
+  name: string,
+  importText: string,
+): { code: string } | { error: string } {
+  let ast: t.File;
+  try {
+    ast = parseCode(code, file);
+  } catch {
+    return { error: `${file} doesn't parse right now.` };
+  }
+  let el: t.JSXElement;
+  if ("usage" in target) {
+    const use = findUsage(ast, target.usage, target.nth, target.within);
+    if ("error" in use) return use;
+    el = use.element;
+  } else {
+    const hit = findJsxAt(ast, target.line, target.column);
+    if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
+    el = hit.node;
+  }
+  const old = jsxNameOf(el);
+  let next = `${code.slice(0, el.start!)}${jsx}${code.slice(el.end!)}`;
+  if ("usage" in target && old && old !== name) next = removeImportIfUnused(next, file, old);
+  return addImport(next, file, name, importText);
+}

@@ -13,7 +13,7 @@ Rules:
 2. When you add a class that conflicts with an existing one (p-5 vs p-6, text-sm vs text-lg, shadow-sm vs shadow-lg, bg-white vs bg-slate-50), remove the old one in the same patch.
 3. Keep the element's existing design language (colours, radius scale, spacing) unless asked to change it. Make the smallest change that clearly fulfils the request; it must be visible.
 4. Text must keep WCAG AA contrast (4.5:1, or 3:1 for large text) against its background.
-5. You cannot add, remove or move elements, or change behaviour. If the request needs that (for example "add a chart" or "add a progress bar"), do what styling you can, or return no ops, and explain in "note" that a coding agent should handle it. Otherwise "note" is "".
+5. You cannot add, remove or move elements, or change behaviour. If the request needs that (for example "make it a dropdown", "add a chart" or "add a progress bar"), return no ops and say in "note", in one short sentence, what code change it needs; Point-and-Edit then offers to make that change in the source. Otherwise "note" is "".
 6. "scope" says whether the change applies to every instance of the component or one instance; it does not change which ops you may use.
 7. "summary" is one short line for the user describing what changed, e.g. "Softer, deeper shadow and a larger radius".
 

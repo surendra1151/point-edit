@@ -30,16 +30,32 @@ function validateContext(context: unknown): string | null {
   return null;
 }
 
-async function chat(
-  config: Required<Pick<ProviderConfig, "apiKey" | "baseUrl" | "model" | "timeoutMs">>,
-  messages: { role: "system" | "user" | "assistant"; content: string }[],
+export type ResolvedProvider = Required<Pick<ProviderConfig, "apiKey" | "baseUrl" | "model" | "timeoutMs">>;
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+
+/** Provider settings with defaults filled in, or null without an API key. */
+export function resolveProvider(config: ProviderConfig, timeoutMs = 20000): ResolvedProvider | null {
+  if (!config.apiKey) return null;
+  return {
+    apiKey: config.apiKey,
+    baseUrl: (config.baseUrl ?? GROQ_BASE_URL).replace(/\/$/, ""),
+    model: config.model ?? DEFAULT_MODEL,
+    timeoutMs: config.timeoutMs ?? timeoutMs,
+  };
+}
+
+/** One chat completion. `structured` asks for the patch schema; otherwise any JSON object. */
+export async function chat(
+  config: ResolvedProvider,
+  messages: ChatMessage[],
   structured: boolean,
+  maxTokens = 2000,
 ): Promise<{ ok: true; content: string } | { ok: false; status: number; error: string }> {
   const body: Record<string, unknown> = {
     model: config.model,
     messages,
     temperature: 0.3,
-    max_completion_tokens: 2000,
+    max_completion_tokens: maxTokens,
     response_format: structured
       ? { type: "json_schema", json_schema: { name: "patch", strict: true, schema: PATCH_JSON_SCHEMA } }
       : { type: "json_object" },
@@ -85,16 +101,12 @@ export async function suggestPatch(context: ElementContext, config: ProviderConf
     // Demo answers let the flow be tried without a key; anything else explains how to add one.
     const demo = config.demo === false ? null : demoPatch(context);
     if (demo) return { ok: true, ...demo };
-    const tryThese = config.demo === false ? "" : ` Until then, try a demo request: ${DEMO_PROMPTS.map((p) => `"${p}"`).join(", ")}.`;
+    const tryThese =
+      config.demo === false ? "" : ` Until then, try a demo request: ${DEMO_PROMPTS.map((p) => `"${p}"`).join(", ")}.`;
     return { ok: false, error: `No API key. Add GROQ_API_KEY to your .env.local and restart the dev server.${tryThese}` };
   }
-  const resolved = {
-    apiKey: config.apiKey,
-    baseUrl: (config.baseUrl ?? GROQ_BASE_URL).replace(/\/$/, ""),
-    model: config.model ?? DEFAULT_MODEL,
-    timeoutMs: config.timeoutMs ?? 20000,
-  };
-  const messages: { role: "system" | "user" | "assistant"; content: string }[] = [
+  const resolved = resolveProvider(config)!;
+  const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: userMessage(context) },
   ];

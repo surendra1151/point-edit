@@ -9,7 +9,7 @@ This is **Phase 0** of a larger tool. Later phases add AI-suggested edits with l
 | Package | What it does |
 | --- | --- |
 | [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` at build time, and serves the AI and CSS endpoints on the dev server. |
-| [`@point-edit/react`](packages/react) | The Dev Mode overlay: page map, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
+| [`@point-edit/react`](packages/react) | The Dev Mode overlay: canvas, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
 | [`@point-edit/core`](packages/core) | Framework-neutral pieces: the patch schema (validated on both sides) and the AI context format. |
 | [`@point-edit/server`](packages/server) | The AI handler: element + request in, validated patch out. Use it as a serverless function for production. |
 | [`apps/playground`](apps/playground) | Acme Console, a demo dashboard with a self-ticking "Try Point-and-Edit" checklist, a live canvas chart, and deliberate CSS bugs where they'd really happen. |
@@ -42,15 +42,20 @@ import { PointEdit } from "@point-edit/react";
 
 Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
 
-Pick a part from the **page map** (grouped by UI elements or by components) or click it on the page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
+Pick a card on the **canvas** or click a part of the live page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
+
+Dev Mode opens on a **canvas** that covers the page: every component is a card showing its real UI, laid out as a hierarchy board (your app on top, what it renders beneath, joined by lines; long rows wrap into a grid), with repeated ones shown once as "×6". Pan by dragging the background or scrolling, zoom with pinch or Ctrl/Cmd + scroll, and fit everything with `Shift+1`. Selecting a card opens that component at its real size over the board, where hover outlines any part, a click selects it and a drag moves it. The **Components** and **Elements** switches outline and tag every one of them (off at first). The **Elements** switch shows every element (buttons, headings, inputs, links, images, cards) as its own card, grouped by type. Double-click a card to enter it and see its headings, buttons and fields as cards. Cards are live copies styled by your page's own CSS and redraw as the page changes. The **Canvas / Live page** switch next to "Dev Mode" (or `C`) changes views. Selecting anything shows its **code** in the inspector: in dev, the component that contains it, read from your project, with the element's own lines highlighted.
 
 | Key | Action |
 | --- | --- |
 | `Shift+D` | Toggle Dev Mode |
+| `C` | Switch between the canvas and the live page |
+| `Shift+1`, `+` / `-` | Canvas: fit everything, zoom in / out |
 | `Cmd/Ctrl+K` | Focus the command bar (type `/` for commands) |
 | `↑` / `↓` | Select parent / first child |
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
+| `/select <name>` | Select a component by name |
 | `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
 | `/agent <request>` | Ask your connected coding agent (MCP) to make a change to the selected part |
 | Hold `V` | Talk (fills the command bar; nothing is sent until you press Enter) |
@@ -70,6 +75,29 @@ The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on
 Kept changes collect in the **Changes** tab (or type `/changes`).
 
 - **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
+- **New components on the canvas.** Click **New component** and describe it. The AI drafts the component, which goes through the same checks, repair loop and AI review as code changes, and it shows up under **Drafts**: rendered for real with your page's CSS, with none of your source touched. Type in the card to change it ("make it denser").
+  - **Saved in your repo.** Each draft is a real component file in `.point-edit/drafts/`, listed in `drafts.json`. Commit the folder to keep or share drafts, or edit them in your editor. A component file put there by any other tool is picked up as a draft. Tailwind scans the folder too; to keep draft classes out of your production CSS, add `@source not "../.point-edit";` to your stylesheet.
+  - **Put it on the page.** Open any card's **⋯** menu: **Add beside…** (pick a component and where) or **Replace with…**. Or drag the link handle onto a card. Both are precise source edits with no AI. Beside or in place of a component, the edit goes in the file that uses it, so `<Sidebar />` gets its neighbour in `App.tsx`. The app's root component only takes things inside it, and one item of a list can't be changed alone.
+  - **Wire it (AI)** to an element by dropping the handle on it: **Show it on click** or **Open in a dialog**, through the guarded code-change pipeline.
+  - Every choice becomes a reviewed plan. Nothing is written until you confirm, the page must compile and render afterwards, and Undo removes the new file again. **Create file** writes a draft without using it anywhere yet.
+  - **Open a draft full size** by clicking its preview: the inspector opens and its parts can be selected, styled and moved like the page's. **Try it** lets you use it instead.
+- **Rearranging a component.** In a full-size view, drag a part to a new place, or select it and use the arrows. The JSX moves; nothing is positioned by coordinates. Its margins follow its new neighbours, and the result is measured for overlaps before you can write it.
+  - **Copy or move…** sends an element to another component, with the imports it needs. If it uses variables the other component doesn't have, moving is refused; copying can adapt it with AI.
+  - **Tidy layout** asks the AI for better spacing, alignment and order, as a reviewed change.
+  - **Matching elements.** Keep a styling change and, if other elements looked exactly the same (in a parent or its children), you're asked whether to update them too.
+  - **Hand it over.** The review card can also copy the exact diff for your editor or send it to your coding agent.
+- **New elements.** **Add element** opens a palette: heading, text, button, link, field, image, badge, list, divider and box.
+  - **Dropping.** Drag one into a component's or a draft's full-size view, and a blue line shows exactly where it goes: between the elements under the pointer, in the direction they flow. You can also drop it on a small card and pick before, after, or inside (first or last). With a card selected, Enter on an element does the same.
+  - **Its look.** It's written with no AI and copies the classes of the most similar element nearby: the one you dropped it next to, its siblings, then the component, then the page. If you describe it in the palette, the AI writes it instead, through the code-change guard rails.
+  - **Fit check.** Before anything is written, a stand-in for the element is put in the real layout for a moment and measured. It flags overlapping other elements (tooltips and menus included), sticking out of its container, being clipped, having no size, or pushing other elements into each other. A failure blocks **Write** until you tick **Place it anyway**. After writing, the layout is measured again, and anything that changed is shown next to Undo.
+  - **Start blank.** In **New component**, give a name and click **Start blank** for an empty box to fill with elements, no AI needed.
+- **Code changes** for what styling can't do (a dropdown, a modal, a new field): Point-and-Edit warns first, and if you agree the AI edits that component's file. `/code <request>` asks for one directly. Guard rails, in order:
+  - **Context.** The AI gets your team's rules and skills (`AGENTS.md`, `CLAUDE.md`, `.claude/skills/*/SKILL.md` that match the request, and `.point-edit/skills/*.md`), the React, TypeScript and Tailwind versions and installed packages from `package.json`, a built-in accessible pattern for the request (menu, dialog, tabs, tooltip, disclosure, switch, form field), and an example of that pattern already in your code.
+  - **Targeted edits.** The AI returns exact search-and-replace snippets, never a whole new file, so nothing outside them can change.
+  - **Strict checks.** The change must parse, type-check with your TypeScript and `tsconfig`, pass your ESLint config when you have one, follow the rules of React (hooks, effect cleanup, list keys), stay safe (no raw HTML, `eval`, network calls, navigation, unknown imports or removed exports), and stay accessible. Only problems the change adds count.
+  - **Repair and review.** Failed checks go back to the AI, up to four tries in all, then a second AI pass reviews the diff and its errors go back too. If it still fails, nothing changes.
+  - **You decide.** The card shows the diff, the checklist (Parses ✓ Types ✓ Lint ✓ …), the review notes and the context used. Nothing is written until you confirm.
+  - **After writing.** The dev server compiles the file and the page must still render it. Otherwise the write is undone by itself. Undo is always there.
 - **Send to editor** (`/send`) copies a prompt for Cursor, Claude Code, Codex or any agent, and opens the file at the line. Changes that can't be written exactly go here: inline style values, class names computed in code, library markup, and a change to one instance of a repeated component (its JSX line is shared, so the change belongs where that instance is used).
 
 ### Page events
@@ -115,8 +143,8 @@ npm install
 npm run dev        # playground on http://localhost:5180
 npm run build      # build all packages
 npm run typecheck
-npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, page map, CSS Detective parsing
-npm run test:e2e   # browser tests (Playwright) on the playground: selection, page map, Detective, fixes, AI preview
+npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, board layout, page tree, CSS Detective parsing
+npm run test:e2e   # browser tests (Playwright) on the playground: selection, canvas, Detective, fixes, AI preview
 npm run size       # overlay chunk budget: 40 KB minified and gzipped
 ```
 
@@ -135,6 +163,7 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 - [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
 - [x] v0.1 day 11: spoken questions and answers, Freeze for frame loops and videos (`F`), canvas detection
 - [x] v0.1 day 12: Acme Console demo dashboard, self-ticking checklist, demo answers without a key, page events
+- [x] Canvas: the page as component cards on a pan-and-zoom hierarchy board, open a card for its elements; code for the selection in the inspector
 - [ ] Phase 3: Workshop mode, 3D picking
 - [ ] Phase 4: voice, shareable replays, npm release
 

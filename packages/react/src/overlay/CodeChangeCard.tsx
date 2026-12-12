@@ -1,0 +1,400 @@
+import { useEffect, useRef, useState } from "react";
+import { Bot, Check, Code2, Copy, Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
+import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
+import { POINT_EDIT, runtimeConfig } from "../config";
+import { agentAvailable, shareTasks } from "../patch/agent";
+import { DiffView } from "./ChangesPanel";
+
+/**
+ * A request styling can't do (a dropdown, a modal, a new field). First a
+ * warning; if you agree, the AI edits the component's file. The dev server
+ * checks the edit (parse, types, lint, React rules, safety, accessibility, an
+ * AI review) before you see the diff with its checklist; only then is it
+ * written, compiled, and undone by itself if it fails. Loaded on demand.
+ */
+
+export type CodeOffer = CodeChangeRequest & { target: string };
+
+type Stage =
+  | { stage: "offer" }
+  | { stage: "working" }
+  | { stage: "review"; plan: Plan }
+  | { stage: "writing"; plan: Plan }
+  | { stage: "written"; applyId: string; summary: string; layout?: string[] }
+  | { stage: "undone" }
+  | { stage: "error"; error: string; retry: boolean; checks?: CodeCheck[] };
+
+type Plan = Extract<CodeChangeResponse, { ok: true }> & { file?: string };
+
+/** A plan made elsewhere (placing or wiring a component): skips the warning and goes straight to review. */
+export type CodeJob = {
+  file: string;
+  run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
+  /** Measured in the page before writing (a new element's fit). A failure blocks Write until you choose to place it anyway. */
+  layout?: CodeCheck;
+  /** Checked after writing: what the change broke in the layout, if anything. */
+  afterWrite?: () => Promise<string[]>;
+};
+
+type Props = {
+  offer?: CodeOffer;
+  job?: CodeJob;
+  onClose: () => void;
+  onWritten: (summary: string) => void;
+  onUndone?: () => void;
+};
+
+async function post<T extends { ok: boolean }>(body: CodeEndpointRequest): Promise<T | { ok: false; error: string }> {
+  const endpoint = runtimeConfig().codeEndpoint;
+  if (!endpoint) return { ok: false, error: "Code changes need the Vite dev server (@point-edit/vite-plugin) with AI on." };
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return ((await res.json().catch(() => null)) as T | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
+  } catch {
+    return { ok: false, error: "Couldn't reach the dev server." };
+  }
+}
+
+const requestCodeChange = ({ target: _target, ...request }: CodeOffer) => post<CodeChangeResponse>(request);
+
+/**
+ * After a write, the page hot-reloads. Watch it briefly: if the build shows
+ * its error overlay, or nothing from the changed file renders any more, the
+ * change broke the page.
+ */
+export async function pageBrokeAfterWrite(file: string, waitMs = 2500): Promise<string | null> {
+  const rendered = () => document.querySelector(`[${POINT_EDIT.attr}^="${CSS.escape(file)}:"]`) !== null;
+  const hadIt = rendered();
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (document.querySelector("vite-error-overlay")) return "the page showed a build error";
+  }
+  return hadIt && !rendered() ? `nothing from ${file} renders any more` : null;
+}
+
+const MARK = { pass: "✓", fail: "✕", skipped: "–" } as const;
+
+/** Parses ✓ Types ✓ Lint – …, with what each check found or why it was skipped on hover. */
+export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "approve" | "revise" | "unavailable" }) {
+  return (
+    <ul aria-label="Checks" className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+      {checks.map((c) => (
+        <li
+          key={c.id}
+          title={[...c.problems, c.note].filter(Boolean).join("\n") || undefined}
+          className={`rounded px-1.5 py-0.5 ${
+            c.status === "pass"
+              ? "bg-emerald-400/15 text-emerald-200"
+              : c.status === "fail"
+                ? "bg-red-400/20 text-red-200"
+                : "bg-white/5 text-white/45"
+          }`}
+        >
+          {c.label} {MARK[c.status]}
+        </li>
+      ))}
+      {reviewed && (
+        <li
+          className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/45"}`}
+        >
+          AI review {reviewed === "approve" ? MARK.pass : MARK.skipped}
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/** A reviewed plan as a prompt: every file and the exact diff, so any coding agent makes the same edit. */
+export const planPrompt = (plan: Pick<Plan, "summary" | "files">) =>
+  [
+    `Apply this change exactly as shown: ${plan.summary}`,
+    "It was planned from the running page by Point-and-Edit and passed its type, lint and React checks. Paths are relative to the app's root. Files whose diff only adds lines from line 1 are new. Change nothing else.",
+    ...plan.files.map((f) => `\n${f.file}\n\`\`\`diff\n${f.diff.trimEnd()}\n\`\`\``),
+  ].join("\n") + "\n";
+
+const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold";
+
+export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndone }: Props) {
+  const [state, setState] = useState<Stage>({ stage: job ? "working" : "offer" });
+  const [anyway, setAnyway] = useState(false);
+  const layout = job?.layout;
+  const blocked = layout?.status === "fail" && !anyway;
+  // The plan knows best: beside a component, the change is in the file that uses it.
+  const [writtenFile, setWrittenFile] = useState<string | null>(null);
+  const targetFile = ("plan" in state && state.plan.file) || writtenFile || job?.file || offer?.file || "";
+  const [handed, setHanded] = useState<string | null>(null);
+
+  const start = async () => {
+    setState({ stage: "working" });
+    const result = job
+      ? await job.run()
+      : offer
+        ? await requestCodeChange(offer)
+        : { ok: false as const, error: "Nothing to change." };
+    setState(
+      result.ok
+        ? { stage: "review", plan: result }
+        : {
+            stage: "error",
+            error: result.error,
+            retry: true,
+            checks: "checks" in result ? (result.checks as CodeCheck[] | undefined) : undefined,
+          },
+    );
+  };
+  const started = useRef(false);
+  useEffect(() => {
+    if (job && !started.current) {
+      started.current = true;
+      void start();
+    }
+    // Once, for a job.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const write = async (plan: Plan) => {
+    const file = plan.file ?? targetFile;
+    setWrittenFile(file);
+    setState({ stage: "writing", plan });
+    const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId });
+    if (!result.ok || result.action !== "write") {
+      setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
+      return;
+    }
+    window.dispatchEvent(new Event("pe:written"));
+    const broke = await pageBrokeAfterWrite(file);
+    if (broke) {
+      const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId });
+      setState({
+        stage: "error",
+        error: undone.ok
+          ? `After writing, ${broke}, so the change was undone.`
+          : `After writing, ${broke}, and undo failed: ${undone.error}`,
+        retry: true,
+      });
+      return;
+    }
+    const moved = job?.afterWrite ? await job.afterWrite().catch(() => []) : [];
+    setState({ stage: "written", applyId: result.applyId, summary: plan.summary, layout: moved.length ? moved : undefined });
+    onWritten(plan.summary);
+  };
+  /** For a coding agent instead of Write: the same reviewed diff, exactly. */
+  const handOff = async (plan: Plan, to: "agent" | "copy") => {
+    const prompt = planPrompt(plan);
+    if (to === "copy") {
+      const ok = await navigator.clipboard?.writeText(prompt).then(
+        () => true,
+        () => false,
+      );
+      return setHanded(ok ? "Copied. Paste it into Cursor, Claude Code or Codex." : "Couldn't copy to the clipboard.");
+    }
+    const main = plan.file ?? plan.files[0]?.file;
+    const result = await shareTasks([
+      {
+        id: `plan-${plan.planId}`,
+        kind: "request",
+        summary: plan.summary,
+        request: prompt,
+        target: plan.files.map((f) => f.file).join(", "),
+        file: main,
+        ops: [],
+        scope: "component",
+        instances: 1,
+        instanceIndex: 0,
+      },
+    ]);
+    setHanded(result.ok ? 'Sent. Ask your agent to "apply the Point-and-Edit changes".' : result.error);
+  };
+  const undo = async (applyId: string) => {
+    const result = await post<CodeWriteResponse>({ action: "undo", applyId });
+    setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
+    if (!result.ok) return;
+    window.dispatchEvent(new Event("pe:written"));
+    onUndone?.();
+  };
+
+  const file = targetFile.split("/").pop();
+  return (
+    <section
+      {...{ [POINT_EDIT.overlayAttr]: "" }}
+      aria-label="Code change"
+      className="fixed bottom-[124px] left-1/2 w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-amber-400/40 bg-neutral-950/95 p-3 text-white shadow-2xl backdrop-blur"
+      style={{ zIndex: POINT_EDIT.zIndex + 2 }}
+    >
+      <div className="flex items-start gap-2">
+        {state.stage === "offer" || state.stage === "error" ? (
+          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-300" />
+        ) : (
+          <Code2 size={15} className="mt-0.5 shrink-0 text-amber-300" />
+        )}
+        <div className="min-w-0 flex-1 text-sm">
+          {state.stage === "offer" && offer && (
+            <>
+              <p className="font-semibold">This needs a code change, not just styling</p>
+              <p className="mt-1 text-xs text-white/70">{offer.note || "It adds elements, state or behaviour."}</p>
+              <p className="mt-1 text-xs text-white/50">
+                The AI will rewrite <span className="font-mono">{file}</span> for “{offer.request}” on {offer.target}. You see the
+                diff first; nothing is written until you confirm, and you can undo it.
+              </p>
+            </>
+          )}
+          {state.stage === "working" && (
+            <p className="flex items-center gap-2">
+              <Loader2 size={14} className="animate-spin" /> Writing and checking the change to{" "}
+              <span className="font-mono">{file}</span>…
+            </p>
+          )}
+          {(state.stage === "review" || state.stage === "writing") && (
+            <>
+              <p className="font-semibold">{state.plan.summary}</p>
+              <p className="mt-0.5 text-[11px] text-white/50">
+                Review before writing · {state.plan.files.map((f) => `${f.file} +${f.additions} −${f.deletions}`).join(", ")} ·{" "}
+                {state.plan.model}
+                {state.plan.attempts > 1 ? ` · passed on try ${state.plan.attempts}` : ""}
+              </p>
+              <Checklist
+                checks={layout ? [...state.plan.checks, layout] : state.plan.checks}
+                reviewed={state.plan.review.verdict}
+              />
+              {layout?.status === "fail" && (
+                <div
+                  role="alert"
+                  className="mt-1.5 rounded-md border border-red-400/30 bg-red-500/10 px-2 py-1.5 text-[11px] text-red-100"
+                >
+                  <ul className="list-disc pl-4">
+                    {layout.problems.map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                  <label className="mt-1 flex items-center gap-1.5 text-red-100/80">
+                    <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} /> Place it anyway
+                  </label>
+                </div>
+              )}
+              {state.plan.review.issues.length > 0 && (
+                <ul aria-label="Review notes" className="mt-1.5 list-disc pl-4 text-[11px] text-amber-100/80">
+                  {state.plan.review.issues.map((i) => (
+                    <li key={i.message}>{i.message}</li>
+                  ))}
+                </ul>
+              )}
+              {state.plan.context.length > 0 && (
+                <p className="mt-1 text-[11px] text-white/40">Following: {state.plan.context.join(" · ")}</p>
+              )}
+              <div className="mt-2 max-h-[38vh] overflow-auto">
+                {state.plan.files.map((f) => (
+                  <DiffView key={f.file} diff={f.diff} />
+                ))}
+              </div>
+            </>
+          )}
+          {state.stage === "written" && (
+            <p>
+              <span className="font-semibold">Written:</span> {state.summary}. It compiled and the page rendered it.
+              {state.layout && (
+                <span role="alert" className="mt-1 block text-xs text-amber-100">
+                  But the layout changed: {state.layout.join("; ")}. Undo if that's not what you want.
+                </span>
+              )}
+            </p>
+          )}
+          {state.stage === "undone" && <p>Undone: {file} is back as it was.</p>}
+          {state.stage === "error" && (
+            <>
+              <p className="text-amber-100">{state.error}</p>
+              {state.checks && <Checklist checks={state.checks} />}
+            </>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
+        >
+          <X size={14} />
+        </button>
+      </div>
+
+      {handed && (
+        <p role="status" className="mt-2 text-[11px] text-emerald-200">
+          {handed}
+        </p>
+      )}
+      <div className="mt-3 flex justify-end gap-2">
+        {state.stage === "offer" && (
+          <>
+            <button type="button" onClick={onClose} className={`${button} text-white/70 hover:bg-white/10`}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => void start()} className={`${button} bg-amber-400 text-black hover:bg-amber-300`}>
+              <Code2 size={13} /> Change the code
+            </button>
+          </>
+        )}
+        {(state.stage === "review" || state.stage === "writing") && (
+          <>
+            {state.stage === "review" && (
+              <span className="mr-auto flex items-center gap-1">
+                {agentAvailable() && (
+                  <button
+                    type="button"
+                    onClick={() => void handOff(state.plan, "agent")}
+                    title="Let your coding agent make this exact change (over MCP)"
+                    className={`${button} text-white/70 hover:bg-white/10`}
+                  >
+                    <Bot size={13} /> Send to agent
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handOff(state.plan, "copy")}
+                  title="Copy the exact change as a prompt for Cursor, Claude Code or Codex"
+                  className={`${button} text-white/70 hover:bg-white/10`}
+                >
+                  <Copy size={13} /> Copy for editor
+                </button>
+              </span>
+            )}
+            <button type="button" onClick={onClose} className={`${button} text-white/70 hover:bg-white/10`}>
+              Discard
+            </button>
+            <button
+              type="button"
+              disabled={state.stage === "writing" || blocked}
+              title={blocked ? "It doesn't fit; tick “Place it anyway” to write it regardless" : undefined}
+              onClick={() => state.stage === "review" && void write(state.plan)}
+              className={`${button} ${layout?.status === "fail" ? "bg-red-500 text-white hover:bg-red-400" : "bg-amber-400 text-black hover:bg-amber-300"} disabled:opacity-60`}
+            >
+              <Check size={13} /> Write to {file}
+            </button>
+          </>
+        )}
+        {state.stage === "written" && (
+          <>
+            <button
+              type="button"
+              onClick={() => void undo(state.applyId)}
+              className={`${button} text-white/70 hover:bg-white/10`}
+            >
+              <RotateCcw size={13} /> Undo
+            </button>
+            <button type="button" onClick={onClose} className={`${button} bg-white/10 hover:bg-white/15`}>
+              Done
+            </button>
+          </>
+        )}
+        {state.stage === "error" && state.retry && (
+          <button type="button" onClick={() => void start()} className={`${button} bg-white/10 hover:bg-white/15`}>
+            <RotateCcw size={13} /> Try again
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
