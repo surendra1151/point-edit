@@ -1,0 +1,196 @@
+import type { NodePath } from "@babel/traverse";
+import type * as t from "@babel/types";
+import type { PartEdit } from "@point-edit/core";
+import { parseCode } from "../code/checks.js";
+import { editSource } from "../sourceEdit.js";
+import { locate, moveJsx, type Spot } from "./move.js";
+import { classNameOf, removeImportIfUnused } from "./place.js";
+
+/**
+ * Edits made right on the preview: delete, duplicate, retype or resize one
+ * part. Each changes only that part's code, or says why it can't.
+ */
+
+type Done = { code: string } | { error: string };
+
+const SIZE = /^(?:size|[wh]|(?:min|max)-[wh])-(?:\d{1,3}(?:\.5)?|px|full|\[\d{1,4}px\])$/;
+const ALSO = new Set(["shrink-0", "inline-block"]);
+
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Cuts a range, and its line when nothing else is on it. */
+function without(code: string, start: number, end: number): string {
+  const lineStart = code.lastIndexOf("\n", start - 1) + 1;
+  const next = code.indexOf("\n", end);
+  const lineEnd = next < 0 ? code.length : next;
+  const alone = !code.slice(lineStart, start).trim() && !code.slice(end, lineEnd).trim();
+  return alone
+    ? code.slice(0, lineStart) + code.slice(Math.min(code.length, lineEnd + 1))
+    : code.slice(0, start) + code.slice(end);
+}
+
+/** Names the JSX uses, for dropping imports nothing else needs. */
+function namesIn(path: NodePath): string[] {
+  const names = new Set<string>();
+  const add = (node: t.Node) => {
+    if (node.type === "JSXIdentifier" || node.type === "Identifier") names.add(node.name);
+  };
+  path.traverse({ JSXIdentifier: (p) => add(p.node), Identifier: (p) => add(p.node) });
+  return [...names];
+}
+
+const isParent = (p: NodePath | null | undefined) => Boolean(p?.isJSXElement() || p?.isJSXFragment());
+
+function remove(code: string, file: string, path: NodePath): Done {
+  // `{open && <p />}` goes as a whole; one side of `a ? <p /> : <b />` leaves nothing in its place.
+  let at: NodePath = path;
+  while (at.parentPath?.isLogicalExpression() && at.key === "right") at = at.parentPath;
+  let out: string;
+  if (isParent(at.parentPath)) out = without(code, at.node.start!, at.node.end!);
+  else if (at.parentPath?.isJSXExpressionContainer() && isParent(at.parentPath.parentPath))
+    out = without(code, at.parentPath.node.start!, at.parentPath.node.end!);
+  else if (at.parentPath?.isConditionalExpression() && at.key !== "test")
+    out = `${code.slice(0, at.node.start!)}null${code.slice(at.node.end!)}`;
+  else if (inList(path))
+    return { error: "It's made from a list, once per item. Remove the item from the list in the code instead." };
+  else if (at.findParent((p) => p.isJSXAttribute() || p.isFunction())?.isJSXAttribute())
+    return { error: "It's passed to another component, so delete it in the code." };
+  else return { error: "It's the outer element of its component, which has to show something. Delete what's inside it instead." };
+  for (const name of namesIn(path)) out = removeImportIfUnused(out, file, name);
+  return { code: out };
+}
+
+/** Returned by a callback, as in `items.map((i) => <li />)`. */
+function inList(path: NodePath): boolean {
+  const fn = path.getFunctionParent();
+  const call = fn?.parentPath;
+  if (!call?.isCallExpression() || fn!.listKey !== "arguments" || isParent(path.parentPath)) return false;
+  const { callee } = call.node;
+  return (
+    callee.type === "MemberExpression" &&
+    callee.property.type === "Identifier" &&
+    /^(?:map|flatMap|from)$/.test(callee.property.name)
+  );
+}
+
+/** A copy of something placed freely would cover it exactly: a little further along instead. */
+function beside(classes: string): string | undefined {
+  const own = classes.split(/\s+/);
+  if (!own.includes("absolute")) return undefined;
+  // Placed in a way of its own (inset-0, left-1/2): the copy stays on top of it rather than go astray.
+  if (
+    own.some(
+      (c) =>
+        /^-?(?:inset|top|right|bottom|left|start|end)-/.test(c) &&
+        !/^(?:top|left|right|bottom)-(?:\d{1,3}|\[\d{1,4}px\])$/.test(c),
+    )
+  )
+    return undefined;
+  const moved = own.flatMap((c) => {
+    const at = /^(top|left|right|bottom)-(\d{1,3})$/.exec(c);
+    const px = /^(top|left|right|bottom)-\[(\d{1,4})px\]$/.exec(c);
+    if (!at && !px) return [];
+    const side = (at ?? px)![1];
+    const n = Number((at ?? px)![2]);
+    const step = at ? 4 : 16;
+    const far = side === "right" || side === "bottom";
+    const to = far && n >= step ? n - step : n + step;
+    // Only steps every Tailwind version has.
+    if (at) return [to <= 12 ? `${side}-${to}` : `${side}-[${to * 4}px]`];
+    return [`${side}-[${to}px]`];
+  });
+  return moved.length ? ["absolute", ...moved].join(" ") : undefined;
+}
+
+/** Text as it has to be written between tags. */
+const asJsx = (text: string) => (/[{}<>&]/.test(text) ? `{${JSON.stringify(text)}}` : text);
+
+function retype(code: string, element: t.JSXElement, from: string, to: string): Done {
+  const splice = (start: number, end: number, text: string) => ({ code: code.slice(0, start) + text + code.slice(end) });
+  const was = squash(from);
+  const texts = element.children.filter((c) => c.type === "JSXText" && squash(c.value));
+  const same = texts.filter((c) => squash((c as t.JSXText).value) === was);
+  const hit = same.length === 1 ? (same[0] as t.JSXText) : undefined;
+  if (hit) {
+    const raw = code.slice(hit.start!, hit.end!);
+    const lead = raw.length - raw.trimStart().length;
+    const trail = raw.length - raw.trimEnd().length;
+    return splice(hit.start! + lead, hit.end! - trail, asJsx(to));
+  }
+  const strings: t.StringLiteral[] = [];
+  for (const c of element.children)
+    if (c.type === "JSXExpressionContainer" && c.expression.type === "StringLiteral") strings.push(c.expression);
+  for (const a of element.openingElement.attributes) {
+    if (a.type !== "JSXAttribute" || a.name.name === "className") continue;
+    if (a.value?.type === "StringLiteral") strings.push(a.value);
+    else if (a.value?.type === "JSXExpressionContainer" && a.value.expression.type === "StringLiteral")
+      strings.push(a.value.expression);
+  }
+  const equal = strings.filter((s) => squash(s.value) === was);
+  if (equal.length !== 1)
+    return {
+      error: "This text comes from data or a variable, so change it where that's set. Edit on the code panel opens the file.",
+    };
+  const [found] = equal;
+  // label="…" holds no escapes, so anything with a quote goes in braces.
+  const isAttribute = element.openingElement.attributes.some((a) => a.type === "JSXAttribute" && a.value === found);
+  const text = isAttribute
+    ? /["&\\]/.test(to)
+      ? `{${JSON.stringify(to)}}`
+      : `"${to}"`
+    : JSON.stringify(found.value.replace(/\S[\s\S]*\S|\S/, () => to));
+  return splice(found.start!, found.end!, text);
+}
+
+export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
+  let ast: t.File;
+  try {
+    ast = parseCode(spot.code, spot.file);
+  } catch {
+    return { error: "That file doesn't parse right now. Fix it, then try again." };
+  }
+  const hit = locate(ast, spot);
+  if ("error" in hit) return hit;
+  const element = hit.path.node as t.JSXElement;
+  const name = element.openingElement.name;
+  if (tag && name.type === "JSXIdentifier" && name.name !== tag)
+    return { error: "The file changed since the page showed it. Try again in a moment." };
+
+  switch (edit.do) {
+    case "delete":
+      return remove(spot.code, spot.file, hit.path);
+    case "duplicate": {
+      const cls = classNameOf(element);
+      const free = cls && cls !== "computed" ? beside(cls.value) : undefined;
+      if (inList(hit.path))
+        return { error: "It's made from a list, once per item. Add an item to the list in the code instead." };
+      const copied = moveJsx(spot, spot, "after", true, undefined, free ? { classes: free } : undefined);
+      return "error" in copied ? { error: copied.error } : { code: copied.to };
+    }
+    case "text": {
+      const to = squash(String(edit.to)).slice(0, 2000);
+      if (!to) return { error: "Text can't be empty. Press Delete to remove the element." };
+      return retype(spot.code, element, String(edit.from), to);
+    }
+    case "size": {
+      const add = (edit.add ?? []).filter((c) => SIZE.test(c) || ALSO.has(c));
+      const { line, column } = element.openingElement.loc!.start;
+      const result = editSource(spot.code, spot.file, [
+        {
+          id: "size",
+          file: spot.file,
+          line,
+          column: column + 1,
+          ops: [
+            { op: "removeClass", classes: (edit.remove ?? []).map(String) },
+            { op: "addClass", classes: add },
+          ],
+        },
+      ]);
+      const [outcome] = result.outcomes;
+      return outcome.ok ? { code: result.code } : { error: outcome.reason };
+    }
+    default:
+      return { error: "Unknown edit." };
+  }
+}

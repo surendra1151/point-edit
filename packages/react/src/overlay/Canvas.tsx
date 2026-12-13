@@ -23,6 +23,7 @@ import {
   usagesOf,
 } from "./compose/elements";
 import type { PartTools } from "./compose/parts";
+import { useEdits } from "./compose/useEdits";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
@@ -740,6 +741,17 @@ export default function Canvas({
     review(fileOfEnd(target, drop.position), run, measured(scope, request ? null : problems));
   };
 
+  const edits = useEdits({
+    endOf: (el) => {
+      const end = endOf(el);
+      return end && strip(end);
+    },
+    componentRoot,
+    upsert,
+    onSelect: onSelectElement,
+    say: setNote,
+  });
+
   const [tidying, setTidying] = useState(false);
   const tidy = async (root: Element) => {
     const end = endOf(root);
@@ -830,7 +842,14 @@ export default function Canvas({
     if (!composeOn) return undefined;
     const part = taggedAt(selected);
     const inside = Boolean(root && part && part !== root && root.contains(part));
+    // A draft's outer element is the draft: its card discards it.
+    const loose = inside || Boolean(part && part === root && !draftIdOf(sourceOf(part)?.file));
     return {
+      onDuplicate: loose ? () => edits.duplicate(part!) : null,
+      onDelete: loose ? () => edits.remove(part!) : null,
+      onText: edits.retype,
+      onResize: edits.resize,
+      say: setNote,
       // A free position has no earlier or later.
       canStep: (by) => Boolean(inside && !isPlacedFreely(part!) && stepFrom(part!, by)),
       onStep: (by) => {
@@ -1095,6 +1114,26 @@ export default function Canvas({
   zoomsPreview.current = Boolean((focusCard && focusEl) || openDraft);
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
 
+  // Delete, Cmd/Ctrl+D and Cmd/Ctrl+Z on the part selected at full size.
+  const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true)) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
+  useEffect(() => {
+    if (!composeOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.altKey || e.repeat) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.shiftKey && key === "z" && edits.canUndo()) edits.undo();
+      else if (mod && !e.shiftKey && key === "d" && openTools) openTools.onDuplicate?.();
+      else if (!mod && (key === "delete" || key === "backspace") && openTools) {
+        if (openTools.onDelete) openTools.onDelete();
+        else setNote(openDraft ? "That's the whole draft. Discard it from its card." : "Select a part to delete first.");
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
   const grid = 24 * view.k;
 
@@ -1278,7 +1317,7 @@ export default function Canvas({
           registerDrop={registerDrop}
           onShowPage={onShowPage}
           onClose={() => setFocus(null)}
-          tools={sourceOf(focusEl) ? toolsFor(focusEl) : undefined}
+          tools={sourceOf(focusEl) ? openTools : undefined}
           onMove={composeOn ? (el, drop) => void moveElement(el, drop) : undefined}
         />
       )}
@@ -1293,7 +1332,7 @@ export default function Canvas({
           onClose={() => setDraftOpen(null)}
           dragging={elementDrag}
           registerDrop={registerDrop}
-          tools={toolsFor(draftRootEl(openDraft.id, true))}
+          tools={openTools}
           onMove={(el, drop) => void moveElement(el, drop)}
         />
       )}
@@ -1519,6 +1558,11 @@ export default function Canvas({
           className="absolute bottom-[136px] left-4 max-w-[420px] rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl"
         >
           {note}
+          {note === edits.undoable && (
+            <button type="button" onClick={edits.undo} className="ml-2 font-semibold text-amber-300 hover:text-amber-200">
+              Undo
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setNote(null)}

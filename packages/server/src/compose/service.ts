@@ -878,11 +878,15 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       return `Keep \`export default function ${draft.name}\`, so the canvas can show the draft.`;
     draft.code = code;
     draft.checks = checks;
+    // Drafts it renders now, which are written with it.
+    draft.children = all()
+      .filter((d) => d !== draft && code.includes(`"${importPath(draft.file, d.file)}"`))
+      .map((d) => d.id);
     await finish(draft);
     return null;
   }
 
-  return { handle, drafts: all, codeOf, checkCode, setCode };
+  return { handle, drafts: all, codeOf, checkCode, setCode, spotIn };
 }
 
 /** A name the overlay sent for an element, safe to show in a summary. */

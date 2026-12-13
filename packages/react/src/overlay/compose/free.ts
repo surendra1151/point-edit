@@ -34,7 +34,7 @@ export function snap(px: number, limit = Infinity): number {
   const fits = steps.filter((s) => s <= limit);
   return fits.reduce((a, b) => (Math.abs(b - px) < Math.abs(a - px) ? b : a), fits[0] ?? 0);
 }
-const spaceClass = (side: string, px: number) => (px <= MAX && px % 4 === 0 ? `${side}-${px / 4}` : `${side}-[${px}px]`);
+export const spaceClass = (side: string, px: number) => (px <= MAX && px % 4 === 0 ? `${side}-${px / 4}` : `${side}-[${px}px]`);
 
 /** New elements' sizes, close enough to draw and place them by. */
 export const ELEMENT_SIZE: Record<ElementKind, DropSize> = {
@@ -50,7 +50,7 @@ export const ELEMENT_SIZE: Record<ElementKind, DropSize> = {
   box: { w: 160, h: 66, fixed: true },
 };
 
-const layoutSize = (el: Element) => {
+export const layoutSize = (el: Element) => {
   const { offsetWidth: w, offsetHeight: h } = el as HTMLElement;
   const r = el.getBoundingClientRect();
   return { w: w || r.width, h: h || r.height };

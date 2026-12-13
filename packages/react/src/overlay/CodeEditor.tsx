@@ -3,8 +3,8 @@ import { setDiagnostics } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import { Text, type ChangeSet } from "@codemirror/state";
 import { Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
-import type { EditFailure, EditOpened, EditRequest, EditResponse, LineRange } from "@point-edit/core";
-import { POINT_EDIT, runtimeConfig } from "../config";
+import type { EditOpened, LineRange } from "@point-edit/core";
+import { POINT_EDIT } from "../config";
 import { fileName, queryTagged } from "../inspect/componentInfo";
 import {
   changeBetween,
@@ -19,7 +19,7 @@ import {
   showOnly,
   type Problem,
 } from "./codeMirror";
-import { editorWidth, keepUnsaved, unsavedEdit, type EditTarget } from "./editing";
+import { ask, editorWidth, keepUnsaved, pageBroke, unsavedEdit, type EditTarget } from "./editing";
 
 /**
  * Edits the selected component's code (or its whole file) in the page. Save
@@ -46,31 +46,6 @@ type Status =
   | { is: "problems"; message: string; problems: Problem[]; canForce: boolean }
   | { is: "conflict"; code: string; revision: string }
   | { is: "error"; message: string };
-
-async function ask(request: EditRequest): Promise<EditResponse> {
-  const failed = (error: string): EditFailure => ({ ok: false, reason: "error", error });
-  const endpoint = runtimeConfig().editEndpoint;
-  if (!endpoint) return failed("Editing needs the Vite dev server (@point-edit/vite-plugin).");
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
-    });
-    return ((await res.json().catch(() => null)) as EditResponse | null) ?? failed(`The dev server answered ${res.status}.`);
-  } catch {
-    return failed("Couldn't reach the dev server. Your edits are still here.");
-  }
-}
-
-/** After a save the page hot-reloads. A component that throws takes the whole app down with it. */
-async function pageBroke(hadPage: boolean): Promise<string | null> {
-  for (let i = 0; i < 8; i++) {
-    await new Promise((r) => setTimeout(r, 250));
-    if (document.querySelector("vite-error-overlay")) return "the page showed a build error";
-  }
-  return hadPage && !queryTagged().length ? "the page went blank" : null;
-}
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const quiet = "rounded px-2 py-1 text-[11px] font-semibold hover:bg-white/10";

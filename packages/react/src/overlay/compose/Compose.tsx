@@ -9,6 +9,7 @@ import type { DropResolver } from "../FocusView";
 import { isTyping } from "../../inspect/events";
 import { partAt } from "./elements";
 import { dropAt, type DropOptions } from "./free";
+import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
 import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
 import { useZoom, ZoomControls } from "../zoom";
@@ -530,6 +531,15 @@ export function DraftFocus(props: DraftFocusProps) {
       />
     );
   };
+  const [words, setWords] = useState<Words | null>(null);
+  useEffect(() => setWords(null), [draft.revision, trying]);
+  const inLayer = (r: DOMRect) => ({
+    left: r.left - (origin?.left ?? 0),
+    top: r.top - (origin?.top ?? 0),
+    width: r.width,
+    height: r.height,
+  });
+
   // Outlines are measured while rendering: measure again once the preview has drawn.
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -591,7 +601,9 @@ export function DraftFocus(props: DraftFocusProps) {
             <div
               ref={layer}
               role={trying ? undefined : "application"}
-              aria-label={trying ? undefined : `Parts of ${draft.name}: click to select, drag to move`}
+              aria-label={
+                trying ? undefined : `Parts of ${draft.name}: click to select, drag to move, double-click text to change it`
+              }
               className={`absolute inset-0 ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : "cursor-crosshair")}`}
               {...parts.handlers}
               onPointerMove={(e) => {
@@ -599,9 +611,36 @@ export function DraftFocus(props: DraftFocusProps) {
                 setHover(hit(e.clientX, e.clientY));
               }}
               onPointerLeave={() => setHover(null)}
+              onDoubleClick={(e) => {
+                const part = hit(e.clientX, e.clientY);
+                const found = part && wordsAt(part, e.clientX, e.clientY, (r) => r);
+                if (found) setWords(found);
+                else tools?.say("There's no text there to change.");
+              }}
             >
               {!trying && isMine && outline(selected, "2px solid #fbbf24")}
-              {!trying && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {!trying && !words && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {tools && !trying && isMine && selected?.isConnected && !parts.drag && !words && (
+                <ResizeHandles
+                  el={selected}
+                  box={inLayer(selected.getBoundingClientRect())}
+                  scale={zoom.scale}
+                  onResize={tools.onResize}
+                />
+              )}
+              {words && tools && (
+                <TextEdit
+                  key={words.from}
+                  words={words}
+                  place={inLayer}
+                  scale={zoom.scale}
+                  background={background}
+                  onDone={(text) => {
+                    setWords(null);
+                    if (text !== null) tools.onText(words.el, words.from, text);
+                  }}
+                />
+              )}
               {insertion && origin && <InsertionMark insertion={insertion} origin={origin} />}
             </div>
           </div>

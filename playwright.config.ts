@@ -15,7 +15,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: /(apply|edit)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts)\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
     },
     {
@@ -32,6 +32,14 @@ export default defineConfig({
       name: "edit",
       testMatch: /edit\.spec\.ts/,
       dependencies: ["apply"],
+      fullyParallel: false,
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Edits made on the preview write source as well.
+      name: "parts",
+      testMatch: /parts\.spec\.ts/,
+      dependencies: ["edit"],
       fullyParallel: false,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
     },

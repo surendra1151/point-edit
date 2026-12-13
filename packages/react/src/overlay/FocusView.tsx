@@ -8,6 +8,7 @@ import { useZoom, ZoomControls } from "./zoom";
 import type { Insertion } from "./compose/elements";
 import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
+import { ResizeHandles, TextEdit, wordsAt, type Words } from "./compose/EditLayer";
 import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
@@ -129,6 +130,25 @@ export default function FocusView(props: Props) {
   const { scale } = zoom;
   const frame = zoom.frameProps.ref;
 
+  /** A box on the live page, where the preview shows it. */
+  const onScreen = (r: DOMRect) => {
+    const s = screen.current?.getBoundingClientRect();
+    const origin = el.getBoundingClientRect();
+    return {
+      left: (s?.left ?? 0) + (r.left - origin.left) * scale,
+      top: (s?.top ?? 0) + (r.top - origin.top) * scale,
+      width: r.width * scale,
+      height: r.height * scale,
+    };
+  };
+  const inLayer = (r: DOMRect) => {
+    const s = screen.current?.getBoundingClientRect();
+    const at = onScreen(r);
+    return { ...at, left: at.left - (s?.left ?? 0), top: at.top - (s?.top ?? 0) };
+  };
+  const [words, setWords] = useState<Words | null>(null);
+  useEffect(() => setWords(null), [el]);
+
   // Palette drops: the live page's layout, mapped onto this picture of it.
   const resolve = useCallback<DropResolver>(
     (x, y, options) => {
@@ -234,7 +254,7 @@ export default function FocusView(props: Props) {
             {result === "ok" && (
               <div
                 role="application"
-                aria-label={`Parts of ${node.label}: hover to outline, click to select, drag to move`}
+                aria-label={`Parts of ${node.label}: hover to outline, click to select, drag to move, double-click text to change it`}
                 data-screen=""
                 ref={screen}
                 className={`absolute inset-0 ${zoom.cursor || (parts.drag ? "cursor-grabbing" : "cursor-crosshair")}`}
@@ -245,6 +265,13 @@ export default function FocusView(props: Props) {
                   setHover((prev) => (prev === target ? prev : target));
                 }}
                 onPointerLeave={() => setHover(null)}
+                onDoubleClick={(e) => {
+                  if (!tools) return;
+                  const part = hit(e.clientX, e.clientY);
+                  const found = part && wordsAt(part, e.clientX, e.clientY, onScreen);
+                  if (found) setWords(found);
+                  else tools.say("There's no text there to change.");
+                }}
               >
                 {markers
                   .filter((m) => show[m.kind])
@@ -261,10 +288,36 @@ export default function FocusView(props: Props) {
                     />
                   ))}
                 {selectedBox && <Outline box={selectedBox} scale={scale} border="2px solid #fbbf24" />}
+                {tools && selected && selectedBox && !parts.drag && !words && (
+                  <ResizeHandles
+                    el={selected}
+                    box={{
+                      left: selectedBox.x * scale,
+                      top: selectedBox.y * scale,
+                      width: selectedBox.w * scale,
+                      height: selectedBox.h * scale,
+                    }}
+                    scale={scale}
+                    onResize={tools.onResize}
+                  />
+                )}
+                {words && tools && (
+                  <TextEdit
+                    key={words.from}
+                    words={words}
+                    place={inLayer}
+                    scale={scale}
+                    background={background}
+                    onDone={(text) => {
+                      setWords(null);
+                      if (text !== null) tools.onText(words.el, words.from, text);
+                    }}
+                  />
+                )}
                 {insertion && screen.current && (
                   <InsertionMark insertion={insertion} origin={screen.current.getBoundingClientRect()} />
                 )}
-                {hoverBox && hover && !parts.drag && (
+                {hoverBox && hover && !parts.drag && !words && (
                   <Outline
                     box={hoverBox}
                     scale={scale}

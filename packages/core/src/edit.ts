@@ -1,3 +1,4 @@
+import type { ComposeEnd, Draft } from "./compose.js";
 import type { CodeCheck } from "./source.js";
 
 /** Dev only: the code panel's editor reads, checks, saves and undoes whole files here. */
@@ -5,7 +6,21 @@ export const DEV_EDIT_ENDPOINT = "/__point-edit/edit";
 
 export type LineRange = { start: number; end: number };
 
+/** A change made right on the preview, written at once (and undoable). */
+export type PartEdit =
+  | { do: "delete" }
+  | { do: "duplicate" }
+  /** `from` is the text as it shows, so the right piece of it is changed. */
+  | { do: "text"; from: string; to: string }
+  /** Size classes to add, and the ones they replace. */
+  | { do: "size"; add: string[]; remove: string[] };
+
 export type EditRequest =
+  /**
+   * `tag` is what the page shows at `target`, to notice a file that moved on.
+   * `owner` is the component it's in: text passed to it is changed there.
+   */
+  | { action: "part"; target: ComposeEnd; tag?: string; owner?: ComposeEnd; edit: PartEdit }
   /** The whole file, and where the element at line/column and its component are in it. */
   | { action: "open"; file: string; line?: number; column?: number }
   /** `revision` is the one the edit started from; `force` saves with failed checks (never with a syntax error). */
@@ -36,6 +51,16 @@ export type EditFailure =
 
 export type EditResponse =
   | EditOpened
-  | { ok: true; action: "save"; file: string; revision: string; checks: CodeCheck[]; applyId?: string }
-  | { ok: true; action: "undo"; file: string; revision: string }
+  /** `updated` is the draft as it is now, when the file was a draft's. `note` is worth telling. */
+  | {
+      ok: true;
+      action: "save";
+      file: string;
+      revision: string;
+      checks: CodeCheck[];
+      applyId?: string;
+      updated?: Draft;
+      note?: string;
+    }
+  | { ok: true; action: "undo"; file: string; revision: string; updated?: Draft }
   | EditFailure;

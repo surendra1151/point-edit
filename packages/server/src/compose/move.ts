@@ -33,7 +33,7 @@ export type Moved = { to: string; from?: string } | { error: string; locals?: st
 const isJsxParent = (n: t.Node | null | undefined) => n?.type === "JSXElement" || n?.type === "JSXFragment";
 
 /** The element at a spot and what moves with it: itself, or the `{open && <p />}` around it. */
-function locate(ast: t.File, spot: Spot): { path: NodePath; slot: NodePath; inJsx: boolean } | { error: string } {
+export function locate(ast: t.File, spot: Spot): { path: NodePath; slot: NodePath; inJsx: boolean } | { error: string } {
   let node: t.Node | undefined;
   if (spot.at === "root") return { error: "Pick an element to move." };
   if ("usage" in spot.at) {

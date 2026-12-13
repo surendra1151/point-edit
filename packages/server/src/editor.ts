@@ -7,6 +7,8 @@ import { gatherCodeContext } from "./code/context.js";
 import { writeCodeChange } from "./codeChange.js";
 import type { createComposeService } from "./compose/service.js";
 import { draftIdFrom } from "./compose/store.js";
+import { editPart } from "./compose/part.js";
+import { previewUrl } from "./compose/store.js";
 import { locate } from "./sourceView.js";
 
 /**
@@ -109,7 +111,8 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       if (problem) return error(problem);
       const applyId = randomUUID();
       remember(applyId, { file, draft: { id: now.draft.id, before, after: code } });
-      return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId };
+      const updated = (await compose!.codeOf(now.draft.id)) ?? undefined;
+      return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId, updated };
     }
 
     const absolute = now.absolute!;
@@ -133,6 +136,54 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId: written.applyId };
   }
 
+  const draftOfFile = (file: string) => /^\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file)?.[1];
+  const UNUSED = /never (?:used|read)|is defined but|unused/i;
+  /**
+   * A change made on the preview. It's written at once, so nothing that
+   * fails a check gets through, except a name it leaves unused.
+   */
+  async function part({ target, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
+    if (!compose) return error("Editing on the preview needs AI on in the Vite plugin options.");
+    if ("draftId" in target) await compose.codeOf(target.draftId);
+    // Deleting or copying a component means its use in the parent; its text and size are its own.
+    const own = "file" in target ? { ...target, usage: undefined } : target;
+    const at = compose.spotIn(edit.do === "text" || edit.do === "size" ? own : target, "replace");
+    if ("error" in at)
+      return error(
+        /list/i.test(at.error) && edit.do !== "text"
+          ? "It's made from a list, once per item. Change the list in the code instead."
+          : at.error,
+      );
+    // A page component used in a draft: the draft's code as it is, not its preview file's.
+    const inDraft = !at.draft && draftOfFile(at.file);
+    const draft = inDraft && (await compose.codeOf(inDraft));
+    const spots = [draft ? { ...at, file: draft.file, code: draft.code, draft } : at];
+    if (edit.do === "text" && owner) {
+      const use = compose.spotIn(owner, "replace");
+      if (!("error" in use)) spots.push(use);
+    }
+    let problem = "";
+    for (const [i, spot] of spots.entries()) {
+      const usage = "file" in target && target.usage && edit.do !== "text" && edit.do !== "size";
+      const done = editPart(spot, edit, i || usage ? undefined : tag);
+      if ("error" in done) {
+        problem ||= done.error;
+        continue;
+      }
+      const file = spot.draft ? previewUrl(spot.draft).slice(1) : spot.file;
+      const revision = revisionOf(toEditor(spot.code));
+      let result = await save(file, revision, done.code, false);
+      if (!result.ok && result.reason === "checks" && result.canForce) {
+        const problems = failed(result.checks).flatMap((c) => c.problems);
+        if (!problems.every((p) => UNUSED.test(p))) return { ...result, error: problems.find((p) => !UNUSED.test(p))! };
+        result = await save(file, revision, done.code, true);
+        if (result.ok && result.action === "save") result.note = `Left over in the code: ${problems[0]}`;
+      }
+      return result;
+    }
+    return error(problem);
+  }
+
   async function undo(applyId: string): Promise<EditResponse> {
     const entry = saved.get(applyId);
     if (!entry) return error("Nothing to undo for that save (the dev server may have restarted).");
@@ -149,7 +200,8 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     }
     saved.delete(applyId);
     const now = await read(entry.file);
-    return { ok: true, action: "undo", file: entry.file, revision: revisionOf(toEditor(now?.raw ?? "")) };
+    const updated = entry.draft && ((await compose?.codeOf(entry.draft.id)) ?? undefined);
+    return { ok: true, action: "undo", file: entry.file, revision: revisionOf(toEditor(now?.raw ?? "")), updated };
   }
 
   async function handle(request: EditRequest): Promise<EditResponse> {
@@ -158,6 +210,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
         return await open(request.file, request.line, request.column);
       if (request?.action === "save" && typeof request.file === "string" && typeof request.code === "string")
         return await save(request.file, String(request.revision), request.code, request.force === true);
+      if (request?.action === "part" && request.target && request.edit) return await part(request);
       if (request?.action === "undo") return await undo(String(request.applyId));
       return error("Malformed request.");
     } catch (err) {

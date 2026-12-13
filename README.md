@@ -53,6 +53,9 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 | `Shift+1`, `+` / `-` | Canvas: fit everything, zoom in / out |
 | `Cmd/Ctrl+K` | Focus the command bar (type `/` for commands) |
 | `↑` / `↓` | Select parent / first child |
+| `Delete` / `Backspace` | Full-size view: delete the selected part |
+| `Cmd/Ctrl+D` | Full-size view: duplicate it |
+| `Cmd/Ctrl+Z` | Canvas: undo the last change made on the preview |
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
 | `/select <name>` | Select a component by name |
@@ -69,6 +72,17 @@ No key yet? The dev server answers a few requests with built-in demo patches, so
 Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_API_KEY`. The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs); set `POINT_EDIT_MODEL` / `POINT_EDIT_BASE_URL` for another OpenAI-compatible provider.
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
+
+### Editing on the full-size view
+
+Select a part in a full-size view, on the page or in a draft, and change it right there:
+
+- **Delete** it with `Delete`, `Backspace` or the trash button. Its condition (`{open && …}`) and imports only it used go too. With the whole component selected, its use in the parent goes and its file stays.
+- **Duplicate** it with `Cmd/Ctrl+D` or the copy button. The copy goes right after it.
+- **Change its text** by double-clicking the words. `Enter` or a click elsewhere saves, `Esc` doesn't. Text passed to a component (`<Card label="Total" />`) is changed where it's passed.
+- **Resize** it by dragging its edges or corner. Sizes snap to the Tailwind scale, and to `w-full` at the container's edge.
+
+The change is checked, then written at once; **Undo** or `Cmd/Ctrl+Z` takes it back. When it would break the code, nothing is written and you see why. Items made from a list and text that comes from data are changed in the code instead. If the code is shared by several copies on the page, they all change, and the message says how many. This needs AI turned on in the plugin options, though no AI is used.
 
 ### Zooming the full-size view
 
