@@ -636,6 +636,21 @@ test.describe("Canvas", () => {
     await expect(text).toBeVisible();
     expect((await text.boundingBox())!.y).toBeLessThan((await full.getByRole("button", { name: "New button" }).boundingBox())!.y);
 
+    // Below them is empty space: there it goes exactly where it's dropped.
+    const root = (await full.locator("section").boundingBox())!;
+    await dragTo(
+      page,
+      page.getByRole("button", { name: "Badge: drag it where it goes" }),
+      root.x + root.width - 60,
+      root.y + root.height - 6,
+      () => expect(full.locator('[data-insertion="free"]')).toBeVisible(),
+    );
+    const badge = full.getByText("New", { exact: true });
+    await expect(badge).toHaveClass(/absolute bottom-\S+ right-\S+/);
+    await expect(dock(page).getByRole("figure", { name: /^Code of/ })).toContainText("absolute bottom-");
+    const at = (await badge.boundingBox())!;
+    expect(at.x + at.width).toBeGreaterThan(root.x + root.width - 90);
+
     // It's a file in the repo, so it's still there after a reload.
     await page.reload();
     await expect(card.getByText("New text. Say what this part is about.")).toBeVisible();
@@ -707,6 +722,85 @@ test.describe("Canvas", () => {
 
     await full.getByRole("button", { name: "Tidy layout" }).click();
     await expect.poll(() => asked.at(-1)?.action).toBe("tidy");
+  });
+
+  test("in empty space a drop goes exactly there, showing its distance from all four borders", async ({ page }) => {
+    const asked = await planned(page);
+    await page.getByRole("button", { name: "Add element" }).click();
+    await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
+    const full = page.getByRole("region", { name: "Welcome, full size" });
+    const screen = full.locator("[data-screen]");
+    await expect(screen).toBeVisible();
+    const box = (await screen.boundingBox())!;
+    const spot = { x: box.x + box.width * 0.7, y: box.y + box.height * 0.75 };
+    const free = full.locator('[data-insertion="free"]');
+    const button = page.getByRole("button", { name: "Button: drag it where it goes" });
+    await dragTo(page, button, spot.x, spot.y, async () => {
+      await expect(free).toContainText(/(top|bottom)-\d+ (left|right)-\d+/);
+      for (const side of ["top", "right", "bottom", "left"])
+        await expect(full.locator(`[data-distance=${side}]`)).toHaveText(/^\d+$/);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/free.png` });
+    });
+    await expect.poll(() => asked.at(-1)?.action).toBe("element");
+    expect(asked.at(-1)).toMatchObject({
+      position: "inside-end",
+      target: { component: "Welcome" },
+      free: { classes: expect.stringMatching(/^absolute bottom-\S+ right-\S+$/), relative: true },
+      element: { className: expect.stringContaining("absolute bottom-") },
+    });
+    const review = page.getByRole("region", { name: "Code change" });
+    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✓");
+    await review.getByRole("button", { name: "Discard" }).click();
+    // Measuring leaves nothing behind on the page.
+    await expect(page.locator('section[style*="relative"]')).toHaveCount(0);
+
+    // Alt joins the layout instead.
+    await page.keyboard.down("Alt");
+    await dragTo(page, button, spot.x, spot.y, async () => {
+      await expect(free).toHaveCount(0);
+      await expect(full.locator("[data-insertion]")).toBeVisible();
+    });
+    await page.keyboard.up("Alt");
+    await expect.poll(() => asked.filter((r) => r.action === "element").length).toBe(2);
+    expect(asked.at(-1)!.free).toBeUndefined();
+  });
+
+  test("whole components and existing parts are placed freely too", async ({ page }) => {
+    const asked = await planned(page);
+    await page.getByRole("button", { name: "Add element" }).click();
+    await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
+    const full = page.getByRole("region", { name: "Welcome, full size" });
+    const box = (await full.locator("[data-screen]").boundingBox())!;
+    const review = page.getByRole("region", { name: "Code change" });
+    const tile = (name: string) => page.getByRole("button", { name: `${name}: drag it where it goes` });
+
+    await dragTo(page, tile("StatCard"), box.x + box.width * 0.6, box.y + box.height * 0.7, async () => {
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/component.png` });
+    });
+    await expect.poll(() => asked.at(-1)?.action).toBe("place");
+    expect(asked.at(-1)).toMatchObject({
+      source: { component: "StatCard" },
+      target: { component: "Welcome" },
+      position: "inside-end",
+      free: { classes: expect.stringMatching(/^absolute .* w-\S+ max-w-full$/) },
+    });
+    await review.getByRole("button", { name: "Discard" }).click();
+
+    // App renders Welcome, so it can't go in it.
+    await dragTo(page, tile("App"), box.x + box.width * 0.6, box.y + box.height * 0.7);
+    await expect(page.getByText("App can't go inside itself.")).toBeVisible();
+
+    await full.getByRole("button", { name: "Elements" }).click();
+    const docs = full.locator("[data-marker=element]").filter({ hasText: "Button" }).nth(1);
+    const from = (await docs.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.8, { steps: 8 });
+    await expect(full.locator('[data-insertion="free"]')).toBeVisible();
+    await page.mouse.up();
+    await expect.poll(() => asked.at(-1)?.action).toBe("move");
+    expect(asked.at(-1)).toMatchObject({ free: { classes: expect.stringMatching(/^absolute bottom-\S+ left-\S+$/) } });
+    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✓");
   });
 
   test("a card's menu adds a component beside it, or replaces it, without dragging", async ({ page }) => {

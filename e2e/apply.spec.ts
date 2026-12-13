@@ -155,3 +155,60 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   await expect(dock(page)).toContainText("“Removed p-2 from the button”");
   await agent.close();
 });
+
+test("a part placed freely lands where the guides showed it, can be dragged on, and undoes", async ({ page }) => {
+  const file = path.resolve(import.meta.dirname, "../apps/playground/src/components/Welcome.tsx");
+  const before = fs.readFileSync(file, "utf8");
+  try {
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "Add element" }).click();
+    await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
+    const full = page.getByRole("region", { name: "Welcome, full size" });
+    const screen = full.locator("[data-screen]");
+    await expect(screen).toBeVisible();
+    const box = (await screen.boundingBox())!;
+    const review = page.getByRole("region", { name: "Code change" });
+    const free = full.locator('[data-insertion="free"]');
+    const gaps = async () => ({
+      right: Number(await full.locator("[data-distance=right]").textContent()),
+      bottom: Number(await full.locator("[data-distance=bottom]").textContent()),
+    });
+    const onPage = () =>
+      page.evaluate(() => {
+        const button = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "New button")!;
+        const b = button.getBoundingClientRect();
+        const s = button.closest("section")!.getBoundingClientRect();
+        return { right: Math.round(s.right - b.right), bottom: Math.round(s.bottom - b.bottom) };
+      });
+    const drop = async (fromX: number, fromY: number, x: number, y: number) => {
+      await page.mouse.move(fromX, fromY);
+      await page.mouse.down();
+      await page.mouse.move(x, y, { steps: 8 });
+      await expect(free).toBeVisible();
+      const shown = await gaps();
+      await page.mouse.up();
+      await review.getByRole("button", { name: "Write to Welcome.tsx" }).click();
+      await expect(review).toContainText("Written:", { timeout: 15_000 });
+      await expect.poll(onPage).toEqual(shown);
+      await expect(review).not.toContainText("overlap");
+    };
+
+    const tile = (await page.getByRole("button", { name: "Button: drag it where it goes" }).boundingBox())!;
+    await drop(tile.x + 20, tile.y + 10, box.x + box.width * 0.7, box.y + box.height * 0.6);
+    await review.getByRole("button", { name: "Done" }).click();
+
+    // Drag it on: its position is rewritten, not added to.
+    await full.getByRole("button", { name: "Elements" }).click();
+    const placed = (await full.locator("[data-marker=element]").filter({ hasText: "Button" }).nth(2).boundingBox())!;
+    await drop(placed.x + 10, placed.y + 10, box.x + box.width * 0.75, box.y + box.height * 0.85);
+    const code = fs.readFileSync(file, "utf8");
+    expect(code.match(/absolute/g)).toHaveLength(1);
+    expect(code.match(/relative/g)).toHaveLength(1);
+
+    await review.getByRole("button", { name: "Undo" }).click();
+    await expect(review).toContainText("Undone");
+    expect(fs.readFileSync(file, "utf8")).not.toBe(code);
+  } finally {
+    if (fs.readFileSync(file, "utf8") !== before) fs.writeFileSync(file, before);
+  }
+});

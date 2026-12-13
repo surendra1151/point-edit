@@ -7,7 +7,8 @@ import DraftPreview, { FRAME_W } from "./DraftPreview";
 import { sourceOf } from "../../inspect/componentInfo";
 import type { DropResolver } from "../FocusView";
 import { isTyping } from "../../inspect/events";
-import { insertionAt, partAt } from "./elements";
+import { partAt } from "./elements";
+import { dropAt, type DropOptions } from "./free";
 import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
 
@@ -64,6 +65,8 @@ export function useDrafts(version = 0) {
     });
   }, [version]);
   const upsert = useCallback((draft: Draft) => {
+    // The inspector's code view reads the file again.
+    window.dispatchEvent(new Event("pe:written"));
     setDrafts((list) => {
       const old = list.find((d) => d.id === draft.id);
       const entry: DraftEntry = { ...draft, revision: Date.now() };
@@ -424,7 +427,7 @@ type DraftFocusProps = {
   selected: Element | null;
   onSelectElement: (el: Element) => void;
   onClose: () => void;
-  dragging?: { x: number; y: number } | null;
+  dragging?: ({ x: number; y: number } & DropOptions) | null;
   registerDrop?: (resolve: DropResolver | null) => void;
   tools?: PartTools;
   onMove?: (el: Element, drop: PartDrop) => void;
@@ -451,14 +454,14 @@ export function DraftFocus(props: DraftFocusProps) {
     [draft.id],
   );
   const resolve = useCallback<DropResolver>(
-    (x, y, moving) => {
+    (x, y, options) => {
       const root = draftRoot();
       const frame = body.current?.getBoundingClientRect();
       if (!root || !frame || x < frame.left || y < frame.top || x > frame.right || y > frame.bottom) return null;
-      const ins = insertionAt(root, x, y, (t) => t.getBoundingClientRect(), moving);
+      const ins = dropAt(root, x, y, (t) => t.getBoundingClientRect(), options);
       // Around the draft itself but over its frame: inside it, since nothing can go next to it yet.
       const hit =
-        ins && ins.anchor !== root
+        ins && (ins.anchor !== root || ins.free)
           ? ins
           : sourceOf(root)
             ? { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect() }
@@ -505,7 +508,7 @@ export function DraftFocus(props: DraftFocusProps) {
     onSelect: onSelectElement,
     onMove,
   });
-  const insertion = dragging ? resolve(dragging.x, dragging.y) : parts.insertion;
+  const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
   const origin = layer.current?.getBoundingClientRect();
   const outline = (el: Element | null, border: string) => {
     if (!el?.isConnected || !origin) return null;

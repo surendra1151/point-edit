@@ -321,6 +321,42 @@ describe("elements", () => {
     expect(intoImage).toMatchObject({ ok: false, error: expect.stringContaining("<img> can't hold anything") });
   });
 
+  it("places elements and components at a distance from the container's borders", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const compose = service();
+    const target = { file: "src/components/Welcome.tsx", line: 3, column: 5, component: "Welcome" };
+    const free = { classes: "absolute top-6 right-8", relative: true };
+    const plan = await compose.handle({
+      action: "element",
+      element: { kind: "button", className: "btn mt-4" },
+      target,
+      position: "inside-end",
+      free,
+    });
+    if (!(plan.ok && plan.action === "plan")) throw new Error(JSON.stringify(plan));
+    expect(plan.files[0].diff).toContain('className="btn absolute top-6 right-8">New button</button>');
+    expect(plan.files[0].diff).toMatch(/\+.*className="relative/);
+    expect(await compose.handle({ action: "place", source: target, target, position: "inside-end", free })).toMatchObject({
+      ok: false,
+      error: "Welcome can't go inside itself.",
+    });
+
+    const made = await compose.handle({ action: "blank", name: "FreeBox" });
+    if (!(made.ok && made.action === "blank")) throw new Error("no blank");
+    const inner = await compose.handle({ action: "blank", name: "FreeBit" });
+    if (!(inner.ok && inner.action === "blank")) throw new Error("no blank");
+    const placed = await compose.handle({
+      action: "place",
+      source: { draftId: inner.draft.id },
+      target: { draftId: made.draft.id },
+      position: "inside-end",
+      free,
+    });
+    if (!(placed.ok && placed.action === "draft-updated")) throw new Error(JSON.stringify(placed));
+    expect(placed.draft.code).toContain('<section className="relative flex');
+    expect(placed.draft.code).toContain('<div className="absolute top-6 right-8"><FreeBit /></div>');
+  });
+
   it("before, after or in place of a component's outer element edits the file that uses it", async () => {
     vi.stubGlobal("fetch", vi.fn());
     fs.writeFileSync(
