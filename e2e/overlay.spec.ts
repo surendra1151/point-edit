@@ -346,7 +346,7 @@ test.describe("Canvas", () => {
 
     // Selecting opens the component at its real size over the board.
     const full = page.getByRole("region", { name: "Welcome, full size" });
-    await expect(full).toContainText(/actual size|\d+%/);
+    await expect(full).toContainText(/\d+%/);
     expect(
       await full
         .locator("[aria-hidden=true]")
@@ -569,7 +569,7 @@ test.describe("Canvas", () => {
     await page.getByRole("button", { name: "Add element" }).click();
     await page.getByRole("treeitem", { name: "Activity", exact: true }).getByRole("button", { name: "Select Activity" }).click();
     const full = page.getByRole("region", { name: "Activity, full size" });
-    await expect(full).toContainText("actual size");
+    await expect(full).toContainText("100%");
     // The gap above the "Beacon" row, where Atlas's absolutely positioned tooltip hangs.
     const gap = await page.evaluate(() => {
       const section = document.querySelector('[data-pe-id^="src/components/Activity.tsx:3:"]')!.getBoundingClientRect();
@@ -600,6 +600,59 @@ test.describe("Canvas", () => {
     blankName = "";
   });
 
+  test("the full-size view zooms with the wheel at the pointer, moves, and fits again", async ({ page }) => {
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "Add element" }).click();
+    await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
+    const full = page.getByRole("region", { name: "Welcome, full size" });
+    const screen = full.locator("[data-screen]");
+    await expect(screen).toBeVisible();
+    const box = async () => (await screen.boundingBox())!;
+    const board = await page.getByLabel("Zoom level").textContent();
+    const start = await box();
+    const at = { x: start.x + start.width * 0.25, y: start.y + start.height * 0.25 };
+
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(async () => (await box()).width).toBeGreaterThan(start.width * 1.4);
+    // What was under the pointer still is, and the board behind didn't move.
+    const big = await box();
+    expect((at.x - big.x) / big.width).toBeCloseTo(0.25, 1);
+    expect((at.y - big.y) / big.height).toBeCloseTo(0.25, 1);
+    await expect(page.getByLabel("Zoom level")).toHaveText(board!);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/zoom.png` });
+
+    // Space + drag moves the view, not a part.
+    await page.keyboard.down("Space");
+    await page.mouse.down();
+    await page.mouse.move(at.x + 80, at.y + 40, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Space");
+    expect((await box()).x).toBeCloseTo(big.x + 80, 0);
+    expect((await box()).y).toBeCloseTo(big.y + 40, 0);
+    await expect(page.getByRole("region", { name: "Code change" })).toHaveCount(0);
+
+    // Clicks and drops still land on what's under the pointer.
+    const moved = await box();
+    await page.mouse.click(moved.x + moved.width * 0.1, moved.y + moved.height * 0.1);
+    await expect(dock(page)).toContainText("<h2>");
+    await dragTo(page, page.getByRole("button", { name: "Button: drag it where it goes" }), at.x + 100, at.y + 200, () =>
+      expect(full.locator("[data-insertion]")).toBeVisible(),
+    );
+    await page
+      .getByRole("region", { name: "Code change" })
+      .getByRole("button", { name: /^(Cancel|Close)/ })
+      .first()
+      .click();
+
+    await page.keyboard.press("0");
+    await expect.poll(async () => (await box()).width).toBeCloseTo(start.width, 0);
+    await full.getByRole("button", { name: "Zoom the preview out" }).click();
+    await expect.poll(async () => (await box()).width).toBeLessThan(start.width);
+    await full.getByRole("button", { name: "Fit the preview" }).click();
+    await expect.poll(async () => (await box()).width).toBeCloseTo(start.width, 0);
+  });
+
   test("a blank component is built by dropping elements on its card and into its full-size view, with no AI", async ({
     page,
   }) => {
@@ -616,7 +669,16 @@ test.describe("Canvas", () => {
     // Starting blank opens the palette.
     await expect(page.getByRole("region", { name: "Elements" })).toBeVisible();
 
-    const cardBox = (await card.boundingBox())!;
+    // Its preview loads, and the board refits around the new card: drop once both are done.
+    await expect(card.locator("[data-frame] section")).toBeAttached();
+    let cardBox = (await card.boundingBox())!;
+    await expect
+      .poll(async () => {
+        const before = cardBox;
+        cardBox = (await card.boundingBox())!;
+        return cardBox.x === before.x && cardBox.y === before.y;
+      })
+      .toBe(true);
     await dragTo(page, page.getByRole("button", { name: "Button: drag it where it goes" }), cardBox.x + 60, cardBox.y + 60);
     await page
       .getByRole("dialog", { name: `Add Button to ${name}` })

@@ -4,6 +4,7 @@ import type { MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
 import { describe } from "./describe";
+import { useZoom, ZoomControls } from "./zoom";
 import type { Insertion } from "./compose/elements";
 import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
@@ -13,8 +14,8 @@ import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } fro
 export type DropResolver = (x: number, y: number, options?: DropOptions) => (Insertion & { scope: Element }) | null;
 
 /**
- * One screen of the canvas at its real size (scaled down only if it doesn't
- * fit), over the board. Components are outlined in purple dashes and UI
+ * One screen of the canvas at its real size (scaled down if it doesn't fit,
+ * until you zoom), over the board. Components are outlined in purple dashes and UI
  * elements in blue, each with a tag. Hover outlines the part under the
  * pointer; a click selects it, the same as clicking it on the live page, and
  * a drag moves it within the layout.
@@ -119,13 +120,23 @@ export default function FocusView(props: Props) {
   const boxes = useMemo(() => boxesIn(el), [el, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const boxOf = (target: Element | null) => (target ? boxes.find((b) => b.el === target)?.box : undefined);
 
-  const { scale } = size;
+  const zoom = useZoom({
+    content: { width: size.w, height: size.h },
+    frame: { width: area.width - 2, height: area.height - HEADER - 2 },
+    pad: PAD,
+    id: el,
+  });
+  const { scale } = zoom;
+  const frame = zoom.frameProps.ref;
 
   // Palette drops: the live page's layout, mapped onto this picture of it.
   const resolve = useCallback<DropResolver>(
     (x, y, options) => {
       const s = screen.current?.getBoundingClientRect();
-      if (!s || x < s.left || y < s.top || x > s.right || y > s.bottom || !el.isConnected) return null;
+      // Zoomed in, it reaches past the frame, where other panels are.
+      const f = frame.current?.getBoundingClientRect();
+      const outside = (r: DOMRect) => x < r.left || y < r.top || x > r.right || y > r.bottom;
+      if (!s || !f || outside(s) || outside(f) || !el.isConnected) return null;
       const origin = el.getBoundingClientRect();
       const rectOf = (t: Element) => {
         const r = t.getBoundingClientRect();
@@ -139,7 +150,7 @@ export default function FocusView(props: Props) {
       const ins = dropAt(el, x, y, rectOf, options);
       return ins && { ...ins, scope: el };
     },
-    [el, scale],
+    [el, scale, frame],
   );
   useEffect(() => {
     registerDrop?.(resolve);
@@ -169,9 +180,6 @@ export default function FocusView(props: Props) {
           {count > 1 && (
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
           )}
-          <span className="shrink-0 font-mono text-[11px] text-white/40">
-            {scale < 1 ? `${Math.round(scale * 100)}%` : "actual size"}
-          </span>
           <span className="flex-1" />
           {tools && <PartToolbar tools={tools} />}
           <div role="group" aria-label="Show outlines" className="flex items-center gap-1">
@@ -204,16 +212,32 @@ export default function FocusView(props: Props) {
             <X size={15} />
           </button>
         </header>
-        <div className="flex flex-1 items-center justify-center overflow-hidden" style={{ background, padding: PAD }}>
-          <div className="relative" style={{ width: Math.ceil(size.w * scale), height: Math.ceil(size.h * scale) }}>
-            <div ref={host} aria-hidden="true" {...{ inert: "" }} />
+        <div
+          {...zoom.frameProps}
+          className={`relative flex flex-1 items-center justify-center overflow-hidden ${zoom.cursor}`}
+          style={{ background }}
+        >
+          <div
+            className="absolute"
+            style={{ left: zoom.x, top: zoom.y, width: Math.ceil(size.w * scale), height: Math.ceil(size.h * scale) }}
+          >
+            {/* Drawn once, at the size that fits; zooming only scales the drawing. */}
+            <div
+              style={{
+                width: Math.ceil(size.w * size.scale),
+                transform: scale === size.scale ? undefined : `scale(${scale / size.scale})`,
+                transformOrigin: "top left",
+              }}
+            >
+              <div ref={host} aria-hidden="true" {...{ inert: "" }} />
+            </div>
             {result === "ok" && (
               <div
                 role="application"
                 aria-label={`Parts of ${node.label}: hover to outline, click to select, drag to move`}
                 data-screen=""
                 ref={screen}
-                className={`absolute inset-0 ${parts.drag ? "cursor-grabbing" : "cursor-crosshair"}`}
+                className={`absolute inset-0 ${zoom.cursor || (parts.drag ? "cursor-grabbing" : "cursor-crosshair")}`}
                 {...parts.handlers}
                 onPointerMove={(e) => {
                   parts.handlers.onPointerMove(e);
@@ -258,6 +282,7 @@ export default function FocusView(props: Props) {
               {result === "hidden" ? "Not visible on the page right now" : "Too large to preview"}
             </span>
           )}
+          {result === "ok" && <ZoomControls zoom={zoom} />}
         </div>
       </section>
       {parts.drag && <MoveChip drag={parts.drag} />}

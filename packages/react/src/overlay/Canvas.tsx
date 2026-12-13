@@ -996,6 +996,7 @@ export default function Canvas({
 
   // Drag the background (or anything while holding Space, or with the middle button) to pan.
   const space = useRef(false);
+  const zoomsPreview = useRef(false);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const [panning, setPanning] = useState(false);
   useEffect(() => {
@@ -1006,6 +1007,8 @@ export default function Canvas({
         return;
       }
       if (e.type !== "keydown" || e.metaKey || e.ctrlKey || e.altKey) return;
+      // A full-size preview is open: these zoom it, not the board behind.
+      if (zoomsPreview.current && e.key !== "Escape") return;
       if (e.shiftKey && (e.key === "!" || e.code === "Digit1")) {
         e.preventDefault();
         fit();
@@ -1089,6 +1092,7 @@ export default function Canvas({
   const openDraft = draftOpen ? shownDrafts.find((d) => d.id === draftOpen) : undefined;
   const focusCard = focus ? byKey.get(focus.key) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
+  zoomsPreview.current = Boolean((focusCard && focusEl) || openDraft);
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
 
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";

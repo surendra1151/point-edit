@@ -70,6 +70,10 @@ Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
 
+### Zooming the full-size view
+
+A card opens fitted to the screen. Scroll the mouse wheel to zoom at the pointer (10% to 800%), or use a pinch, `+` / `-`, or the buttons in the corner. To move around, drag the empty area, or drag anywhere with Space or the middle mouse button. `0` or **Fit** shows it all again, and the percentage goes to actual size. Selecting, dragging and dropping work at any zoom. While **Try it** is on in a draft, the wheel moves around instead, and Cmd/Ctrl + wheel zooms.
+
 ### Editing the code
 
 Select anything and press **Edit** on its code (or double-click it) to change the source right there, with or without AI. The editor takes the inspector's place, next to the page or the card, and follows what you select.

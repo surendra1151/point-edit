@@ -178,6 +178,17 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
     const right = (await full.boundingBox())!;
     expect(right.x + right.width).toBeLessThanOrEqual((await editor(page).boundingBox())!.x);
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/edit-draft.png` });
+
+    // Zooming the draft keeps its outline on the part.
+    const part = full.getByRole("heading", { name: "By hand" });
+    const before = (await part.boundingBox())!;
+    await page.mouse.move(before.x + 20, before.y + 20);
+    await page.mouse.wheel(0, -200);
+    await expect.poll(async () => (await part.boundingBox())!.height).toBeGreaterThan(before.height * 1.3);
+    await page.mouse.click(before.x + 20, before.y + 20);
+    const big = (await part.boundingBox())!;
+    const outline = full.locator('[style*="rgb(251, 191, 36)"]');
+    await expect.poll(async () => Math.abs((await outline.boundingBox())!.width - big.width)).toBeLessThan(2);
   } finally {
     await page.evaluate(
       (draftId) =>
