@@ -1,0 +1,41 @@
+import type { CodeCheck } from "./source.js";
+
+/** Dev only: the code panel's editor reads, checks, saves and undoes whole files here. */
+export const DEV_EDIT_ENDPOINT = "/__point-edit/edit";
+
+export type LineRange = { start: number; end: number };
+
+export type EditRequest =
+  /** The whole file, and where the element at line/column and its component are in it. */
+  | { action: "open"; file: string; line?: number; column?: number }
+  /** `revision` is the one the edit started from; `force` saves with failed checks (never with a syntax error). */
+  | { action: "save"; file: string; revision: string; code: string; force?: boolean }
+  | { action: "undo"; applyId: string };
+
+export type EditOpened = {
+  ok: true;
+  action: "open";
+  file: string;
+  /** Always with \n line endings; saving keeps the file's own. */
+  code: string;
+  /** Names this exact content. */
+  revision: string;
+  /** The top-level declaration that holds the element, and the element's own lines. */
+  component?: LineRange;
+  element?: LineRange;
+  /** Set when the file is a draft's. */
+  draft?: { id: string; name: string; file: string };
+};
+
+export type EditFailure =
+  | { ok: false; reason: "error"; error: string }
+  /** The file changed since `revision`; here is what it is now. */
+  | { ok: false; reason: "conflict"; error: string; code: string; revision: string }
+  /** `force` can save it anyway when `canForce`. */
+  | { ok: false; reason: "checks"; error: string; checks: CodeCheck[]; canForce: boolean };
+
+export type EditResponse =
+  | EditOpened
+  | { ok: true; action: "save"; file: string; revision: string; checks: CodeCheck[]; applyId?: string }
+  | { ok: true; action: "undo"; file: string; revision: string }
+  | EditFailure;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import type { SourceView } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import type { SourceLocation } from "../inspect/componentInfo";
@@ -14,7 +15,14 @@ import type { SourceLocation } from "../inspect/componentInfo";
 const TOKEN =
   /(\/\/.*$|\/\*.*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(<\/?[A-Za-z][\w.]*|\/?>)|\b(import|export|default|from|function|return|const|let|var|if|else|for|while|type|interface|extends|new|async|await|true|false|null|undefined|as)\b|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w-]*)(?==)/g;
 
-const COLORS = ["text-white/35 italic", "text-emerald-300", "text-sky-300", "text-fuchsia-300", "text-amber-200", "text-violet-200"];
+const COLORS = [
+  "text-white/35 italic",
+  "text-emerald-300",
+  "text-sky-300",
+  "text-fuchsia-300",
+  "text-amber-200",
+  "text-violet-200",
+];
 
 function colour(line: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
@@ -34,9 +42,10 @@ function colour(line: string): React.ReactNode[] {
   return out;
 }
 
-type State = { status: "loading" } | { status: "error"; error: string } | { status: "ready"; view: Extract<SourceView, { ok: true }> };
+type State =
+  { status: "loading" } | { status: "error"; error: string } | { status: "ready"; view: Extract<SourceView, { ok: true }> };
 
-export default function CodeView({ source }: { source: SourceLocation }) {
+export default function CodeView({ source, onEdit }: { source: SourceLocation; onEdit?: () => void }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const marked = useRef<HTMLDivElement | null>(null);
   const endpoint = runtimeConfig().sourceEndpoint;
@@ -89,8 +98,21 @@ export default function CodeView({ source }: { source: SourceLocation }) {
           {view.element ? `lines ${view.element.start}–${view.element.end}` : `line ${source.line}`}
           {view.partial ? " · excerpt" : ""}
         </span>
+        {onEdit && (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-400 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-black hover:bg-amber-300"
+          >
+            <Pencil size={11} /> Edit
+          </button>
+        )}
       </figcaption>
-      <div data-code-scroll className="relative max-h-72 overflow-auto py-1 font-mono text-[11px] leading-[1.55]">
+      <div
+        data-code-scroll
+        onDoubleClick={onEdit}
+        className="relative max-h-72 overflow-auto py-1 font-mono text-[11px] leading-[1.55]"
+      >
         {view.lines.map((text, i) => {
           const n = view.start + i;
           const on = inElement(n);
@@ -102,7 +124,10 @@ export default function CodeView({ source }: { source: SourceLocation }) {
               data-marked={on || undefined}
               className={`flex w-max min-w-full pr-3 ${on ? "border-l-2 border-amber-400 bg-amber-400/10" : "border-l-2 border-transparent"}`}
             >
-              <span className="sticky left-0 shrink-0 select-none bg-neutral-950 px-2 text-right text-white/30" style={{ width: `${width + 2}ch` }}>
+              <span
+                className="sticky left-0 shrink-0 select-none bg-neutral-950 px-2 text-right text-white/30"
+                style={{ width: `${width + 2}ch` }}
+              >
                 {n}
               </span>
               <code className="whitespace-pre text-white/85">{colour(text)}</code>

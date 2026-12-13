@@ -23,6 +23,8 @@ export type RuntimeConfig = {
   agentEndpoint?: string;
   /** Dev only: the code behind the selection. */
   sourceEndpoint?: string;
+  /** Dev only: editing that code by hand. */
+  editEndpoint?: string;
   /** Dev only: code changes styling can't make, reviewed as a diff. */
   codeEndpoint?: string;
   composeEndpoint?: string;
@@ -52,6 +54,7 @@ export function runtimeConfig(): RuntimeConfig {
     applyEndpoint: overrides.applyEndpoint ?? injected.applyEndpoint,
     agentEndpoint: overrides.agentEndpoint ?? injected.agentEndpoint,
     sourceEndpoint: overrides.sourceEndpoint ?? injected.sourceEndpoint,
+    editEndpoint: overrides.editEndpoint ?? injected.editEndpoint,
     codeEndpoint: overrides.codeEndpoint ?? injected.codeEndpoint,
     composeEndpoint: overrides.composeEndpoint ?? injected.composeEndpoint,
   };

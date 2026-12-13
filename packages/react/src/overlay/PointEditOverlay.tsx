@@ -45,6 +45,7 @@ import Highlighter from "./Highlighter";
 import CommandBar, { type BarCommand } from "./CommandBar";
 import PreviewCard from "./PreviewCard";
 import type { CodeJob, CodeOffer } from "./CodeChangeCard";
+import { editorWidth, unsavedEdit, type EditTarget } from "./editing";
 
 type Props = { onExit: () => void };
 
@@ -55,6 +56,8 @@ const Canvas = lazy(() => import("./Canvas"));
 const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
 // Offered after a kept change, when other elements looked the same.
 const TwinCard = lazy(() => import("./TwinCard"));
+// The code editor (CodeMirror) loads the first time you press Edit.
+const CodeEditor = lazy(() => import("./CodeEditor"));
 const VIEW_KEY = "pe:view";
 
 type Selection = {
@@ -183,6 +186,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
   const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
   const [draftsVersion, setDraftsVersion] = useState(0);
+  // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
+  const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
   const [twins, setTwins] = useState<{ change: ChangeRecord; groups: Element[][] } | null>(null);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
@@ -301,10 +306,37 @@ export default function PointEditOverlay({ onExit }: Props) {
   useEffect(() => {
     if (!selected) return;
     const timer = window.setInterval(() => {
-      if (!selected.isConnected) select(null);
+      if (selected.isConnected) return;
+      // A saved change can rebuild it: the same line's element takes its place.
+      const { group = [], scope } = selection ?? {};
+      const again = instancesOf(selected.getAttribute(POINT_EDIT.attr) ?? "");
+      select(again[Math.max(0, group.indexOf(selected))] ?? null, { scope });
     }, 500);
     return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, select]);
+
+  // Code written above the element moves it to another line: its tag changes, so read it again.
+  useEffect(() => {
+    if (!selected) return;
+    const observer = new MutationObserver(() => setSelection((s) => (s ? { ...s } : s)));
+    observer.observe(selected, { attributes: true, attributeFilter: [POINT_EDIT.attr] });
+    return () => observer.disconnect();
+  }, [selected]);
+
+  // The editor moves with the selection.
+  const selectedSource = selected ? nearestSource(selected).source : null;
+  const selectedId = selectedSource?.id;
+  useEffect(() => {
+    if (selectedSource) setEditing((now) => now && selectedSource);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+  const onCodeSaved = useCallback((file: string) => {
+    window.dispatchEvent(new Event("pe:written"));
+    if (draftIdOf(file)) setDraftsVersion((v) => v + 1);
+    emit("apply");
+  }, []);
+  const sideWidth = editing ? editorWidth() : DOCK_WIDTH;
 
   // Short messages in the toolbar (also read out by screen readers).
   const notify = useCallback((message: string, spoken = false) => {
@@ -1028,7 +1060,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             query={mapQuery}
             onQueryChange={setMapQuery}
             onShowPage={() => setOnCanvas(false)}
-            rightInset={selection || changesOpen ? DOCK_WIDTH + 16 : 0}
+            rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
             onReview={(job, ids) => setComposeJob({ job, ids, written: false, key: Date.now() })}
             hiddenDrafts={composeJob?.written ? composeJob.ids : []}
             draftsVersion={draftsVersion}
@@ -1051,11 +1083,17 @@ export default function PointEditOverlay({ onExit }: Props) {
           canGoUp={parentTarget(selection.el) !== null}
           onParent={goToParent}
           minLeft={8}
-          maxRight={window.innerWidth - DOCK_WIDTH - 24}
+          maxRight={window.innerWidth - sideWidth - 24}
         />
       )}
 
-      {(selection || changesOpen) && (
+      {editing && (
+        <Suspense fallback={null}>
+          <CodeEditor target={editing} onClose={() => setEditing(null)} onSaved={onCodeSaved} />
+        </Suspense>
+      )}
+
+      {(selection || changesOpen) && !editing && (
         <Dock
           key={selection ? (selection.el.getAttribute(POINT_EDIT.attr) ?? selection.el.tagName) : "changes"}
           selected={selection?.el ?? null}
@@ -1073,6 +1111,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onUndo={undoChange}
           onHoverElement={setDiagHover}
           onFix={runFix}
+          onEditCode={setEditing}
           busy={thinking !== null}
           apply={{
             state: applyState,

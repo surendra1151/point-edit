@@ -1298,7 +1298,7 @@ export default function Canvas({
         role="toolbar"
         aria-label="Canvas tools"
         style={{ maxWidth: `calc(100vw - 2rem - ${rightInset}px)` }}
-        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur"
+        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-1.5 py-1.5 text-xs shadow-2xl backdrop-blur"
       >
         <nav aria-label="Where you are" className="flex items-center gap-1 pl-1 font-semibold">
           {topLabel && !groups ? (
@@ -1335,14 +1335,14 @@ export default function Canvas({
             </div>
           )}
         </nav>
-        <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
+        <label className="flex min-w-16 max-w-44 flex-1 basis-16 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
           <Search size={13} className="text-white/40" />
           <input
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Find a part…"
             aria-label="Find a part of the page"
-            className="w-36 bg-transparent text-xs text-white outline-none placeholder:text-white/35"
+            className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-white/35"
           />
         </label>
         <div className="flex items-center rounded-md bg-white/5">

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { parse } from "@babel/parser";
 import type * as t from "@babel/types";
-import type { SourceView, SourceViewRequest } from "@point-edit/core";
+import type { LineRange, SourceView, SourceViewRequest } from "@point-edit/core";
 import { resolveProjectFile } from "./apply.js";
 
 /**
@@ -36,6 +36,22 @@ function find(ast: t.File, line: number, column: number): Hit | null {
   };
   for (const statement of ast.program.body) visit(statement, statement);
   return hit;
+}
+
+/** The lines of the element at line:column, and of the top-level declaration that holds it. */
+export function locate(code: string, file: string, line: number, column: number): { component?: LineRange; element?: LineRange } {
+  let hit: Hit | null = null;
+  try {
+    hit = find(
+      parse(code, { sourceType: "module", plugins: /\.tsx?$/.test(file) ? ["jsx", "typescript"] : ["jsx"] }),
+      line,
+      column,
+    );
+  } catch {
+    // Doesn't parse: the editor shows the whole file.
+  }
+  const range = (node?: t.Node | null) => (node?.loc ? { start: node.loc.start.line, end: node.loc.end.line } : undefined);
+  return { component: range(hit?.statement), element: range(hit?.element) };
 }
 
 export function readSourceView(root: string, request: SourceViewRequest): SourceView {
