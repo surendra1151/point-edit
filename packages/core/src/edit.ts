@@ -8,7 +8,13 @@ export type LineRange = { start: number; end: number };
 
 /** A change made right on the preview, written at once (and undoable). */
 export type PartEdit =
-  | { do: "delete" }
+  /**
+   * With `component`, a component's use goes and so does the file it's in, when
+   * nothing else needs that file. `look` changes nothing
+   * and answers whether the delete could be made.
+   * A draft with no line and column goes as a whole.
+   */
+  | { do: "delete"; component?: { file: string; name: string }; look?: boolean }
   | { do: "duplicate" }
   /** `from` is the text as it shows, so the right piece of it is changed. */
   | { do: "text"; from: string; to: string }
@@ -62,5 +68,9 @@ export type EditResponse =
       updated?: Draft;
       note?: string;
     }
+  /** The draft was deleted; undo brings it back. */
+  | { ok: true; action: "draft-deleted"; applyId: string; draftId: string }
+  /** It can be deleted. `keep` is why the component's own file would have to stay. */
+  | { ok: true; action: "look"; keep?: string }
   | { ok: true; action: "undo"; file: string; revision: string; updated?: Draft }
   | EditFailure;

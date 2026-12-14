@@ -53,7 +53,7 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 | `Shift+1`, `+` / `-` | Canvas: fit everything, zoom in / out |
 | `Cmd/Ctrl+K` | Focus the command bar (type `/` for commands) |
 | `↑` / `↓` | Select parent / first child |
-| `Delete` / `Backspace` | Full-size view: delete the selected part |
+| `Delete` / `Backspace` | Delete the selected part, component or draft |
 | `Cmd/Ctrl+D` | Full-size view: duplicate it |
 | `Cmd/Ctrl+Z` | Canvas: undo the last change made on the preview |
 | `Esc` | Deselect |
@@ -77,7 +77,10 @@ The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on
 
 Select a part in a full-size view, on the page or in a draft, and change it right there:
 
-- **Delete** it with `Delete`, `Backspace` or the trash button. Its condition (`{open && …}`) and imports only it used go too. With the whole component selected, its use in the parent goes and its file stays.
+- **Delete** it with `Delete`, `Backspace` or the trash button. Its condition (`{open && …}`) and imports only it used go too. Undo brings it back.
+- Every delete asks first, in a popup that says how long it can be undone: until the dev server restarts.
+- **Delete a whole component** from its card's `…` menu, or with the same key and button when it's selected. You choose: take it off the page and keep its file, or delete the file too, after a warning that you lose the component entirely. The file always stays while anything else uses it. The page's root can't be deleted.
+- **Delete a draft** from its card, or at full size.
 - **Duplicate** it with `Cmd/Ctrl+D` or the copy button. The copy goes right after it.
 - **Change its text** by double-clicking the words. `Enter` or a click elsewhere saves, `Esc` doesn't. Text passed to a component (`<Card label="Total" />`) is changed where it's passed.
 - **Resize** it by dragging its edges or corner. Sizes snap to the Tailwind scale, and to `w-full` at the container's edge.

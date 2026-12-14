@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import type { CodeCheck, EditFailure, EditRequest, EditResponse, LineRange } from "@point-edit/core";
+import type { CodeCheck, Draft, EditFailure, EditRequest, EditResponse, LineRange } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "./apply.js";
 import { failed, runChecks } from "./code/checks.js";
 import { gatherCodeContext } from "./code/context.js";
@@ -8,6 +8,7 @@ import { writeCodeChange } from "./codeChange.js";
 import type { createComposeService } from "./compose/service.js";
 import { draftIdFrom } from "./compose/store.js";
 import { editPart } from "./compose/part.js";
+import { whyKeep } from "./compose/users.js";
 import { previewUrl } from "./compose/store.js";
 import { locate } from "./sourceView.js";
 
@@ -41,8 +42,9 @@ const error = (message: string): EditFailure => ({ ok: false, reason: "error", e
 
 export function createEditor({ root, apply, compose, compile }: Options) {
   /** What an undo puts back: a project file through the apply service, or a draft's earlier code. */
-  const saved = new Map<string, { file: string; draft?: { id: string; before: string; after: string } }>();
-  const remember = (id: string, value: { file: string; draft?: { id: string; before: string; after: string } }) => {
+  type Saved = { file: string; draft?: { id: string; before: string; after: string }; restore?: () => Draft | { error: string } };
+  const saved = new Map<string, Saved>();
+  const remember = (id: string, value: Saved) => {
     saved.set(id, value);
     while (saved.size > MAX_KEPT) saved.delete(saved.keys().next().value as string);
   };
@@ -74,7 +76,8 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     return { ok: true, action: "open", file, code, revision: revisionOf(code), component, element, draft: now.draft };
   }
 
-  async function save(file: string, revision: string, edited: string, force: boolean): Promise<EditResponse> {
+  /** `gone` is a file to delete together with this change. */
+  async function save(file: string, revision: string, edited: string, force: boolean, gone?: string): Promise<EditResponse> {
     const now = await read(file);
     if (!now) return error(`Couldn't read ${file}. It may have been moved or deleted.`);
     const before = toEditor(now.raw);
@@ -127,7 +130,13 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     });
     const refused = refuse(checks);
     if (refused) return refused;
-    const plan = apply.planRewrite(file, toFile(code, now.raw));
+    const after = toFile(code, now.raw);
+    const plan = gone
+      ? apply.planFiles([
+          { file, after },
+          { file: gone, after: null },
+        ])
+      : apply.planRewrite(file, after);
     if ("error" in plan) return error(plan.error);
     const written = await writeCodeChange(apply, plan.planId, compile);
     if (!written.ok) return error(written.error);
@@ -144,7 +153,17 @@ export function createEditor({ root, apply, compose, compile }: Options) {
    */
   async function part({ target, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
     if (!compose) return error("Editing on the preview needs AI on in the Vite plugin options.");
-    if ("draftId" in target) await compose.codeOf(target.draftId);
+    if ("draftId" in target) {
+      const draft = await compose.codeOf(target.draftId);
+      if (edit.do === "delete" && draft && !target.line) {
+        const removed = compose.removeDraft(draft.id, edit.look);
+        if ("error" in removed) return error(removed.error);
+        if (edit.look) return { ok: true, action: "look" };
+        const applyId = randomUUID();
+        remember(applyId, { file: previewUrl(draft).slice(1), restore: removed.restore });
+        return { ok: true, action: "draft-deleted", applyId, draftId: draft.id };
+      }
+    }
     // Deleting or copying a component means its use in the parent; its text and size are its own.
     const own = "file" in target ? { ...target, usage: undefined } : target;
     const at = compose.spotIn(edit.do === "text" || edit.do === "size" ? own : target, "replace");
@@ -172,11 +191,23 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       }
       const file = spot.draft ? previewUrl(spot.draft).slice(1) : spot.file;
       const revision = revisionOf(toEditor(spot.code));
-      let result = await save(file, revision, done.code, false);
+      let gone: string | undefined;
+      if (edit.do === "delete" && edit.component) {
+        const own = { file: String(edit.component.file), name: String(edit.component.name) };
+        const code = (await read(own.file))?.raw;
+        if (code === undefined) return error(`Couldn't read ${own.file}.`);
+        const keep = spot.draft
+          ? "only the draft changes"
+          : whyKeep(root, own, code, { file: spot.file, code: done.code }, compose.drafts());
+        if (edit.look) return { ok: true, action: "look", keep };
+        if (keep) return error(`${own.file} can't be deleted: ${keep}.`);
+        gone = own.file;
+      } else if (edit.do === "delete" && edit.look) return { ok: true, action: "look" };
+      let result = await save(file, revision, done.code, false, gone);
       if (!result.ok && result.reason === "checks" && result.canForce) {
         const problems = failed(result.checks).flatMap((c) => c.problems);
         if (!problems.every((p) => UNUSED.test(p))) return { ...result, error: problems.find((p) => !UNUSED.test(p))! };
-        result = await save(file, revision, done.code, true);
+        result = await save(file, revision, done.code, true, gone);
         if (result.ok && result.action === "save") result.note = `Left over in the code: ${problems[0]}`;
       }
       return result;
@@ -187,6 +218,12 @@ export function createEditor({ root, apply, compose, compile }: Options) {
   async function undo(applyId: string): Promise<EditResponse> {
     const entry = saved.get(applyId);
     if (!entry) return error("Nothing to undo for that save (the dev server may have restarted).");
+    if (entry.restore) {
+      const draft = entry.restore();
+      if ("error" in draft) return error(draft.error);
+      saved.delete(applyId);
+      return { ok: true, action: "undo", file: entry.file, revision: revisionOf(draft.code), updated: draft };
+    }
     if (entry.draft) {
       const { id, before, after } = entry.draft;
       const draft = await compose?.codeOf(id);

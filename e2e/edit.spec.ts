@@ -31,7 +31,7 @@ async function editHeading(page: Page) {
 /** Puts the cursor right after `after` and types. */
 async function typeAfter(page: Page, after: string, insert: string) {
   const line = text(page).locator(".cm-line").filter({ hasText: after }).first();
-  await line.evaluate((el, after) => {
+  const [x, y] = await line.evaluate((el, after) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let left = el.textContent!.indexOf(after) + after.length;
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -40,13 +40,12 @@ async function typeAfter(page: Page, after: string, insert: string) {
         const range = document.createRange();
         range.setStart(n, left);
         const r = range.getBoundingClientRect();
-        (el as HTMLElement).dataset.at = `${r.left},${r.top + r.height / 2}`;
-        return;
+        return [r.left, r.top + r.height / 2];
       }
       left -= length;
     }
+    throw new Error(`No "${after}" in the line`);
   }, after);
-  const [x, y] = (await line.getAttribute("data-at"))!.split(",").map(Number);
   await page.mouse.click(x, y);
   await page.keyboard.type(insert);
 }

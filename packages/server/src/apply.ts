@@ -12,8 +12,19 @@ import { editSource } from "./sourceEdit.js";
  * Plans and undo history live in memory for this dev server session.
  */
 
-/** `before` is null for a file the change creates; undo deletes it again. */
-type FileChange = { absolute: string; file: string; before: string | null; after: string };
+/** `before` is null for a file the change creates (undo deletes it again), `after` for one it deletes. */
+type FileChange = { absolute: string; file: string; before: string | null; after: string | null };
+
+/** New files first, deleted ones last, so nothing ever imports a file that isn't there. */
+const inOrder = (changes: FileChange[], from: "before" | "after", to: "before" | "after") => {
+  const rank = (c: FileChange) => (c[from] === null ? 0 : c[to] === null ? 2 : 1);
+  return [...changes].sort((a, b) => rank(a) - rank(b));
+};
+function put(file: string, text: string | null) {
+  if (text === null) return fs.rmSync(file);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
 
 const readOrNull = (file: string) => {
   try {
@@ -93,9 +104,9 @@ export function createApplyService(root: string) {
   /**
    * A plan over several files at once, some of them new (a component and the
    * parent that renders it). New files must not exist yet and may not live in
-   * a hidden folder.
+   * a hidden folder. `after: null` deletes the file.
    */
-  function planFiles(entries: { file: string; after: string; create?: boolean }[]): ApplyPlan | { error: string } {
+  function planFiles(entries: { file: string; after: string | null; create?: boolean }[]): ApplyPlan | { error: string } {
     const changes: FileChange[] = [];
     for (const { file, after, create } of entries) {
       const absolute = resolveProjectFile(root, file);
@@ -119,7 +130,7 @@ export function createApplyService(root: string) {
     remember(plans, planId, { at: Date.now(), changes });
     return {
       planId,
-      files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after) })),
+      files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after ?? "") })),
       outcomes: [],
     };
   }
@@ -133,15 +144,12 @@ export function createApplyService(root: string) {
         return { error: `${change.file} ${change.before === null ? "was created" : "changed"} after the review. Open it again.` };
       }
     }
-    // New files first, so a parent that imports one never compiles without it.
-    for (const change of [...planned.changes].sort((a, b) => Number(a.before !== null) - Number(b.before !== null))) {
-      fs.mkdirSync(path.dirname(change.absolute), { recursive: true });
-      fs.writeFileSync(change.absolute, change.after);
-    }
+    for (const change of inOrder(planned.changes, "before", "after")) put(change.absolute, change.after);
     plans.delete(planId);
     const applyId = randomUUID();
     remember(applied, applyId, planned.changes);
-    return { applyId, files: planned.changes.map((c) => c.file) };
+    // The ones to compile: not what was deleted.
+    return { applyId, files: planned.changes.filter((c) => c.after !== null).map((c) => c.file) };
   }
 
   function undo(applyId: string): { files: string[] } | { error: string } {
@@ -151,11 +159,7 @@ export function createApplyService(root: string) {
       const current = readOrNull(change.absolute);
       if (current !== change.after) return { error: `${change.file} was edited after applying, so undo it in your editor.` };
     }
-    // Parents first, so nothing imports a file that is gone.
-    for (const change of [...changes].sort((a, b) => Number(a.before === null) - Number(b.before === null))) {
-      if (change.before === null) fs.rmSync(change.absolute);
-      else fs.writeFileSync(change.absolute, change.before);
-    }
+    for (const change of inOrder(changes, "after", "before")) put(change.absolute, change.before);
     applied.delete(applyId);
     return { files: changes.map((c) => c.file) };
   }

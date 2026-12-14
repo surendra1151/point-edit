@@ -6,11 +6,11 @@ export function realTarget(e: Event): EventTarget | null {
   return e.composedPath()[0] ?? e.target;
 }
 
-/** True when the user is typing in a field, so shortcuts must not fire. */
+/** True when the user is typing in a field or answering a popup, so shortcuts must not fire. */
 export function isTyping(e: Event): boolean {
   const target = realTarget(e);
   return (
     target instanceof HTMLElement &&
-    target.closest("input, textarea, select, [contenteditable='true']") !== null
+    target.closest("input, textarea, select, [contenteditable='true'], [aria-modal='true']") !== null
   );
 }

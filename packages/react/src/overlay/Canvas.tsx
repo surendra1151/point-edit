@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
+import { atPosition, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
@@ -24,6 +25,7 @@ import {
 } from "./compose/elements";
 import type { PartTools } from "./compose/parts";
 import { useEdits } from "./compose/useEdits";
+import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
@@ -73,6 +75,7 @@ type Props = {
 type View = { x: number; y: number; k: number };
 
 const REBUILD_DELAY = 400;
+const ROOT_STAYS = "This is the root of the page, so it can't be deleted. Select something inside it.";
 const REFRESH_MS = 700;
 const MIN_ZOOM = 0.08;
 const MAX_ZOOM = 2.5;
@@ -241,7 +244,7 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
             onDoubleClick={(e) => e.stopPropagation()}
             aria-label={`Actions for ${node.label}${node.detail && node.kind !== "component" ? ` ${node.detail}` : ""}`}
             aria-haspopup="dialog"
-            title={node.kind === "component" ? "Add beside, or replace" : "Copy or move to a component"}
+            title={node.kind === "component" ? "Add beside, replace or delete" : "Copy, move or delete"}
             className="shrink-0 rounded p-0.5 text-white/50 hover:bg-white/10 hover:text-white"
           >
             <MoreHorizontal size={14} />
@@ -380,7 +383,7 @@ export default function Canvas({
 
   // ── Compose: drafts on the canvas and links between cards ──────────────────
   const composeOn = Boolean(runtimeConfig().composeEndpoint);
-  const { drafts, upsert, remove } = useDrafts(draftsVersion);
+  const { drafts, upsert, forget } = useDrafts(draftsVersion);
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
   const [composer, setComposer] = useState<{ near?: string } | null>(null);
   const [linkMenu, setLinkMenu] = useState<{ source: End; target: End; at: { x: number; y: number } } | null>(null);
@@ -741,6 +744,7 @@ export default function Canvas({
     review(fileOfEnd(target, drop.position), run, measured(scope, request ? null : problems));
   };
 
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
   const edits = useEdits({
     endOf: (el) => {
       const end = endOf(el);
@@ -750,7 +754,14 @@ export default function Canvas({
     upsert,
     onSelect: onSelectElement,
     say: setNote,
+    onConfirm: setDeletion,
+    onDraftGone: (id) => {
+      forget(id);
+      setDraftOpen((open) => (open === id ? null : open));
+    },
   });
+  /** The outer element of what the page starts from: nothing on the page renders it, so it can't go. */
+  const isPageRoot = (el: Element) => !taggedAt(el.parentElement) && !draftIdOf(sourceOf(el)?.file);
 
   const [tidying, setTidying] = useState(false);
   const tidy = async (root: Element) => {
@@ -838,15 +849,16 @@ export default function Canvas({
   };
 
   /** Moving and tidying for an open full-size view. */
-  const toolsFor = (root: Element | null | undefined): PartTools | undefined => {
+  const toolsFor = (root: Element | null | undefined, draft?: Draft): PartTools | undefined => {
     if (!composeOn) return undefined;
     const part = taggedAt(selected);
     const inside = Boolean(root && part && part !== root && root.contains(part));
-    // A draft's outer element is the draft: its card discards it.
-    const loose = inside || Boolean(part && part === root && !draftIdOf(sourceOf(part)?.file));
+    // A draft's outer element is the draft.
+    const loose = inside || Boolean(part && part === root && !draft && !isPageRoot(part));
     return {
       onDuplicate: loose ? () => edits.duplicate(part!) : null,
-      onDelete: loose ? () => edits.remove(part!) : null,
+      onDelete: draft && !inside ? () => edits.removeDraft(draft) : loose ? () => edits.remove(part!) : null,
+      whole: inside ? null : (draft?.name ?? (root && usagesOf(root) ? sourceOf(root)!.component : null) ?? null),
       onText: edits.retype,
       onResize: edits.resize,
       say: setNote,
@@ -939,14 +951,24 @@ export default function Canvas({
 
   // The palette sits on the left; full-size views make room for it.
   const paletteW = palette ? 252 : 0;
+  // So does the toolbar on top, which wraps in a narrow window.
+  const toolbar = useRef<HTMLDivElement | null>(null);
+  const [top, setTop] = useState(TOP);
+  useLayoutEffect(() => {
+    const el = toolbar.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setTop(Math.max(TOP, el.offsetTop + el.offsetHeight + 8)));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const area = useCallback(
     () => ({
       left: SIDE + paletteW,
-      top: TOP,
+      top,
       width: window.innerWidth - SIDE * 2 - rightInset - paletteW,
-      height: window.innerHeight - TOP - BOTTOM,
+      height: window.innerHeight - top - BOTTOM,
     }),
-    [rightInset, paletteW],
+    [rightInset, paletteW, top],
   );
 
   const fit = useCallback(() => {
@@ -1115,18 +1137,21 @@ export default function Canvas({
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
 
   // Delete, Cmd/Ctrl+D and Cmd/Ctrl+Z on the part selected at full size.
-  const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true)) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
+  const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true), openDraft) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
   useEffect(() => {
-    if (!composeOn) return;
+    if (!composeOn || deletion) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (mod && !e.shiftKey && key === "z" && edits.canUndo()) edits.undo();
       else if (mod && !e.shiftKey && key === "d" && openTools) openTools.onDuplicate?.();
-      else if (!mod && (key === "delete" || key === "backspace") && openTools) {
-        if (openTools.onDelete) openTools.onDelete();
-        else setNote(openDraft ? "That's the whole draft. Discard it from its card." : "Select a part to delete first.");
+      else if (!mod && (key === "delete" || key === "backspace") && (openTools || selected)) {
+        const root = openTools ? focusEl : selected;
+        if (openTools?.onDelete) openTools.onDelete();
+        else if (root && selected === root && isPageRoot(root)) setNote(ROOT_STAYS);
+        else if (openTools) setNote("Select a part to delete first.");
+        else edits.remove(selected!);
       } else return;
       e.preventDefault();
     };
@@ -1266,7 +1291,7 @@ export default function Canvas({
                   background={background}
                   linkTarget={groups || (selectedEnd && "draftId" in selectedEnd) ? null : selectedEnd}
                   onRevised={(d) => upsert(d)}
-                  onDiscard={() => remove([draft.id])}
+                  onDelete={() => edits.removeDraft(draft)}
                   onCreate={() => review(draft.file, () => compose({ action: "create", draftId: draft.id }))}
                   onLinkTo={(target) =>
                     setLinkMenu({
@@ -1338,6 +1363,7 @@ export default function Canvas({
       )}
 
       <div
+        ref={toolbar}
         role="toolbar"
         aria-label="Canvas tools"
         style={{ maxWidth: `calc(100vw - 2rem - ${rightInset}px)` }}
@@ -1510,9 +1536,23 @@ export default function Canvas({
             setCardMenu(null);
             setComposer({ near });
           }}
+          onDelete={
+            isPageRoot(cardMenu.el)
+              ? undefined
+              : () => {
+                  setCardMenu(null);
+                  edits.remove(cardMenu.el);
+                }
+          }
           onClose={() => setCardMenu(null)}
         />
       )}
+      {/* Next to the canvas, not in it, so the inspector and the command bar don't cover it. */}
+      {deletion &&
+        createPortal(
+          <DeleteDialog {...deletion} onClose={() => setDeletion(null)} />,
+          viewport.current!.parentElement!.parentElement ?? viewport.current!.parentElement!,
+        )}
       {confirm && (
         <section
           role="alertdialog"

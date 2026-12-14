@@ -75,11 +75,9 @@ export function useDrafts(version = 0) {
       return old ? list.map((d) => (d.id === draft.id ? entry : d)) : [...list, entry];
     });
   }, []);
-  const remove = useCallback((ids: string[]) => {
-    setDrafts((list) => list.filter((d) => !ids.includes(d.id)));
-    ids.forEach((draftId) => void compose({ action: "discard", draftId }));
-  }, []);
-  return { drafts, upsert, remove };
+  /** Gone already: only the list here needs to know. */
+  const forget = useCallback((id: string) => setDrafts((list) => list.filter((d) => d.id !== id)), []);
+  return { drafts, upsert, forget };
 }
 
 const button = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold";
@@ -200,7 +198,7 @@ type DraftCardProps = {
   /** A selected card that can be linked to (shown as "Link to …"). */
   linkTarget: End | null;
   onRevised: (draft: Draft) => void;
-  onDiscard: () => void;
+  onDelete: () => void;
   onCreate: () => void;
   onLinkTo: (target: End) => void;
   /** Missing in the Elements view: there are no component cards to link to. */
@@ -215,7 +213,7 @@ export function DraftCard({
   background,
   linkTarget,
   onRevised,
-  onDiscard,
+  onDelete,
   onCreate,
   onLinkTo,
   onStartDrag,
@@ -301,9 +299,10 @@ export function DraftCard({
           </button>
           <button
             type="button"
-            onClick={onDiscard}
+            onClick={onDelete}
             className={`${button} ml-auto text-white/50 hover:bg-white/10`}
-            aria-label={`Discard ${draft.name}`}
+            aria-label={`Delete ${draft.name}`}
+            title="Delete this draft"
           >
             <Trash2 size={12} />
           </button>

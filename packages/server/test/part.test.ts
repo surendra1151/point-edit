@@ -123,6 +123,82 @@ describe("through the dev server", () => {
     expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
   });
 
+  it("deletes a component with its file, and undoes both", async () => {
+    const { editor } = setUp();
+    const own = fs.readFileSync(at("src/Card.tsx"), "utf8");
+    const component = { file: "src/Card.tsx", name: "Card" };
+    const look = await editor.handle({ action: "part", target: card, edit: { do: "delete", component, look: true } });
+    expect(look).toEqual({ ok: true, action: "look", keep: undefined });
+    expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
+    const r = await editor.handle({ action: "part", target: card, edit: { do: "delete", component } });
+    expect(r).toMatchObject({ ok: true, file: "src/App.tsx" });
+    expect(fs.existsSync(at("src/Card.tsx"))).toBe(false);
+    if (!r.ok || r.action !== "save") return;
+    expect(await editor.handle({ action: "undo", applyId: r.applyId! })).toMatchObject({ ok: true });
+    expect(fs.readFileSync(at("src/Card.tsx"), "utf8")).toBe(own);
+    expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
+  });
+
+  it.each([
+    ["another file", "src/Other.test.ts", 'import { Card } from "@/Card";\n', "Other.test.ts"],
+    ["a re-export", "src/index.ts", 'export * from "./Card";\n', "index.ts"],
+    ["a lazy import", "src/Lazy.jsx", 'const C = lazy(() => import("./Card"));\n', "Lazy.jsx"],
+    ["another export", "src/Card.tsx", "\nexport const format = (n: number) => n;\n", "format"],
+  ])("keeps the file when there's %s", async (_, file, code, why) => {
+    fs.appendFileSync(at(file), code);
+    const { editor } = setUp();
+    const component = { file: "src/Card.tsx", name: "Card" };
+    const target = card;
+    expect(await editor.handle({ action: "part", target, edit: { do: "delete", component, look: true } })).toMatchObject({
+      ok: true,
+      keep: expect.stringContaining(why),
+    });
+    expect(await editor.handle({ action: "part", target, edit: { do: "delete", component } })).toMatchObject({ ok: false });
+    expect(fs.existsSync(at("src/Card.tsx"))).toBe(true);
+    expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
+  });
+
+  it("looking at a part's delete changes nothing", async () => {
+    const { editor } = setUp();
+    const at7 = { file: "src/App.tsx", line: 7, column: 7 };
+    const edit = { do: "delete", look: true } as const;
+    expect(await editor.handle({ action: "part", target: at7, tag: "h1", edit })).toEqual({ ok: true, action: "look" });
+    expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
+  });
+
+  it("never deletes the root", async () => {
+    const { editor } = setUp();
+    const target = { file: "src/App.tsx", line: 5, column: 5, component: "App" };
+    const component = { file: "src/App.tsx", name: "App" };
+    for (const edit of [{ do: "delete" }, { do: "delete", component }] as const)
+      expect(await editor.handle({ action: "part", target, edit })).toMatchObject({ ok: false });
+    expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
+  });
+
+  it("deletes a whole draft and brings it back, but not one another draft uses", async () => {
+    const { compose, editor } = setUp();
+    const made = [];
+    for (const name of ["Inner", "Outer"]) {
+      const r = await compose.handle({ action: "blank", name });
+      if (!r.ok || r.action !== "blank") throw new Error("no draft");
+      made.push(r.draft.id);
+    }
+    const [inner, outer] = made;
+    const del = (draftId: string, look?: boolean) =>
+      editor.handle({ action: "part", target: { draftId }, edit: { do: "delete", look } });
+    await compose.handle({ action: "place", source: { draftId: inner }, target: { draftId: outer }, position: "inside-end" });
+    expect(await del(inner)).toMatchObject({ ok: false, error: expect.stringContaining("Outer") });
+    expect(await del(inner, true)).toMatchObject({ ok: false });
+    const before = compose.drafts().map((d) => [d.id, d.code]);
+    expect(await del(outer, true)).toEqual({ ok: true, action: "look" });
+    expect(compose.drafts()).toHaveLength(2);
+    const r = await del(outer);
+    if (!r.ok || r.action !== "draft-deleted") throw new Error(JSON.stringify(r));
+    expect(compose.drafts().map((d) => d.id)).toEqual([inner]);
+    expect(await editor.handle({ action: "undo", applyId: r.applyId })).toMatchObject({ ok: true, updated: { id: outer } });
+    expect(compose.drafts().map((d) => [d.id, d.code])).toEqual(before);
+  });
+
   it("retypes text where it was passed in", async () => {
     const { editor } = setUp();
     const r = await editor.handle({
