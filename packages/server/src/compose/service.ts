@@ -373,14 +373,14 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     save();
   }
 
-  /** Like discard, but it can be put back; refused while another draft renders it. */
-  function removeDraft(draftId: string): { error: string } | { restore: () => Draft | { error: string } } {
+  /** Like discard, but it can be put back; refused while another draft renders it. `look` only checks that. */
+  function removeDraft(draftId: string, look = false): { error: string } | { restore: () => Draft | { error: string } } {
     const state = drafts.get(draftId);
     if (!state) return { error: "That draft is gone." };
     const parent = all().find((d) => d.children.includes(draftId));
     if (parent) return { error: `The draft ${parent.name} uses ${state.draft.name}. Delete it there first.` };
     const index = [...drafts.keys()].indexOf(draftId);
-    discard(draftId);
+    if (!look) discard(draftId);
     return {
       restore: () => {
         if (drafts.has(draftId) || fs.existsSync(store.fileOf(state.draft))) return { error: "There's a draft in its place now." };

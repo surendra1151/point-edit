@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
 import { atPosition, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
@@ -1546,7 +1547,12 @@ export default function Canvas({
           onClose={() => setCardMenu(null)}
         />
       )}
-      {deletion && <DeleteDialog {...deletion} onClose={() => setDeletion(null)} />}
+      {/* Next to the canvas, not in it, so the inspector and the command bar don't cover it. */}
+      {deletion &&
+        createPortal(
+          <DeleteDialog {...deletion} onClose={() => setDeletion(null)} />,
+          viewport.current!.parentElement!.parentElement ?? viewport.current!.parentElement!,
+        )}
       {confirm && (
         <section
           role="alertdialog"

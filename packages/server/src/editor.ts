@@ -156,8 +156,9 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     if ("draftId" in target) {
       const draft = await compose.codeOf(target.draftId);
       if (edit.do === "delete" && draft && !target.line) {
-        const removed = compose.removeDraft(draft.id);
+        const removed = compose.removeDraft(draft.id, edit.look);
         if ("error" in removed) return error(removed.error);
+        if (edit.look) return { ok: true, action: "look" };
         const applyId = randomUUID();
         remember(applyId, { file: previewUrl(draft).slice(1), restore: removed.restore });
         return { ok: true, action: "draft-deleted", applyId, draftId: draft.id };
@@ -201,7 +202,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
         if (edit.look) return { ok: true, action: "look", keep };
         if (keep) return error(`${own.file} can't be deleted: ${keep}.`);
         gone = own.file;
-      }
+      } else if (edit.do === "delete" && edit.look) return { ok: true, action: "look" };
       let result = await save(file, revision, done.code, false, gone);
       if (!result.ok && result.reason === "checks" && result.canForce) {
         const problems = failed(result.checks).flatMap((c) => c.problems);

@@ -18,6 +18,11 @@ test.afterEach(() => {
 });
 
 const status = (page: Page) => page.getByRole("status").filter({ hasText: /./ });
+const warning = (page: Page) => page.getByRole("alertdialog", { name: /^Delete / });
+const confirmDelete = async (page: Page) => {
+  await expect(warning(page)).toContainText("can't be undone", { timeout: 15_000 });
+  await warning(page).getByRole("button", { name: "Delete", exact: true }).click();
+};
 const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Layout" });
 
 async function openFull(page: Page, name: string) {
@@ -60,6 +65,12 @@ test("Delete takes the selected part out of the code at once, and Cmd+Z and Undo
   const docs = await spot(page, SECTION, "button", "Read the docs");
   await page.mouse.click(docs.x + 20, docs.y + 10);
   await page.keyboard.press("Delete");
+  await expect(warning(page)).toContainText("can't be undone", { timeout: 15_000 });
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/warning-part.png` });
+  await warning(page).getByRole("button", { name: "Cancel" }).click();
+  expect(welcome()).toBe(original);
+  await page.keyboard.press("Delete");
+  await confirmDelete(page);
   await expect(status(page)).toContainText("Deleted the button", { timeout: 15_000 });
   expect(welcome()).not.toContain("Read the docs");
   expect(welcome()).toContain("New project");
@@ -75,9 +86,12 @@ test("Delete takes the selected part out of the code at once, and Cmd+Z and Undo
   await page.waitForTimeout(500);
   await page.mouse.click(docs.x + 20, docs.y + 10);
   await page.keyboard.press("Backspace");
+  await confirmDelete(page);
+  await expect(status(page)).toContainText("Deleted the button", { timeout: 15_000 });
   const text = await spot(page, SECTION, "p");
   await page.mouse.click(text.x + 20, text.y + 5);
   await toolbar(page).getByRole("button", { name: "Delete" }).click();
+  await confirmDelete(page);
   await expect(status(page)).toContainText("Deleted the text", { timeout: 15_000 });
   expect(welcome()).not.toContain("Read the docs");
   expect(welcome()).not.toContain("Three deploys");
@@ -88,8 +102,6 @@ test("Delete takes the selected part out of the code at once, and Cmd+Z and Undo
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(welcome).toBe(original);
 });
-
-const warning = (page: Page) => page.getByRole("alertdialog", { name: /^Delete / });
 
 test("a whole component can leave the page and keep its file; what a list makes is refused", async ({ page }) => {
   await openFull(page, "Welcome");
@@ -177,6 +189,7 @@ test("a narrow window keeps the delete button in reach, and a draft goes with Un
     await toolbar(page)
       .getByRole("button", { name: `Delete ${name}` })
       .click();
+    await confirmDelete(page);
     await expect(status(page)).toContainText(`Deleted the draft ${name}`, { timeout: 15_000 });
     await expect(full).toHaveCount(0);
     expect(await ids()).not.toContain(draft.id);
@@ -187,6 +200,7 @@ test("a narrow window keeps the delete button in reach, and a draft goes with Un
     await page.getByRole("button", { name: `Open ${name} full size` }).click();
     await expect(full).toBeVisible();
     await page.keyboard.press("Delete");
+    await confirmDelete(page);
     await expect(full).toHaveCount(0, { timeout: 15_000 });
     expect(await ids()).not.toContain(draft.id);
   } finally {
@@ -304,6 +318,7 @@ test("edits a draft the same way, and a page component placed in it", async ({ p
     box = (await used.boundingBox())!;
     await page.mouse.click(box.x + 3, box.y + box.height - 4);
     await page.keyboard.press("Delete");
+    await confirmDelete(page);
     await expect(used).toHaveCount(0, { timeout: 15_000 });
     expect(await code()).not.toContain("Welcome");
     expect(welcome()).toBe(original);

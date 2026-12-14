@@ -158,6 +158,14 @@ describe("through the dev server", () => {
     expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
   });
 
+  it("looking at a part's delete changes nothing", async () => {
+    const { editor } = setUp();
+    const at7 = { file: "src/App.tsx", line: 7, column: 7 };
+    const edit = { do: "delete", look: true } as const;
+    expect(await editor.handle({ action: "part", target: at7, tag: "h1", edit })).toEqual({ ok: true, action: "look" });
+    expect(fs.readFileSync(at("src/App.tsx"), "utf8")).toBe(PAGE);
+  });
+
   it("never deletes the root", async () => {
     const { editor } = setUp();
     const target = { file: "src/App.tsx", line: 5, column: 5, component: "App" };
@@ -176,10 +184,14 @@ describe("through the dev server", () => {
       made.push(r.draft.id);
     }
     const [inner, outer] = made;
-    const del = (draftId: string) => editor.handle({ action: "part", target: { draftId }, edit: { do: "delete" } });
+    const del = (draftId: string, look?: boolean) =>
+      editor.handle({ action: "part", target: { draftId }, edit: { do: "delete", look } });
     await compose.handle({ action: "place", source: { draftId: inner }, target: { draftId: outer }, position: "inside-end" });
     expect(await del(inner)).toMatchObject({ ok: false, error: expect.stringContaining("Outer") });
+    expect(await del(inner, true)).toMatchObject({ ok: false });
     const before = compose.drafts().map((d) => [d.id, d.code]);
+    expect(await del(outer, true)).toEqual({ ok: true, action: "look" });
+    expect(compose.drafts()).toHaveLength(2);
     const r = await del(outer);
     if (!r.ok || r.action !== "draft-deleted") throw new Error(JSON.stringify(r));
     expect(compose.drafts().map((d) => d.id)).toEqual([inner]);

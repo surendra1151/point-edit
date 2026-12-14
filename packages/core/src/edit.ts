@@ -10,7 +10,8 @@ export type LineRange = { start: number; end: number };
 export type PartEdit =
   /**
    * With `component`, a component's use goes and so does the file it's in, when
-   * nothing else needs that file. `look` only answers whether it could.
+   * nothing else needs that file. `look` changes nothing
+   * and answers whether the delete could be made.
    * A draft with no line and column goes as a whole.
    */
   | { do: "delete"; component?: { file: string; name: string }; look?: boolean }

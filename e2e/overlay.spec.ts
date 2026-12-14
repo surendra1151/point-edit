@@ -720,6 +720,7 @@ test.describe("Canvas", () => {
 
     await full.getByRole("button", { name: "Close full size" }).click();
     await card.getByRole("button", { name: `Delete ${name}` }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
     await expect(card).toHaveCount(0);
   });
 
