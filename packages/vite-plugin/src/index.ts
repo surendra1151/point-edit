@@ -398,7 +398,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
-      const design = createDesignService(root);
+      const design = createDesignService(root, apply, compile);
       server.middlewares.use(DEV_DESIGN_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });

@@ -15,8 +15,10 @@ export function unifiedDiff(file: string, before: string, after: string, context
   // LCS table over the changed middle.
   const x = a.slice(start, endA);
   const y = b.slice(start, endB);
-  const lcs: number[][] = Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0));
-  for (let i = x.length - 1; i >= 0; i--) {
+  // A value replaced from top to bottom of a long file: the lines still match up one to one.
+  const paired = x.length === y.length && x.length > 500;
+  const lcs: number[][] = paired ? [] : Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0));
+  for (let i = paired ? -1 : x.length - 1; i >= 0; i--) {
     for (let j = y.length - 1; j >= 0; j--) {
       lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
@@ -27,7 +29,11 @@ export function unifiedDiff(file: string, before: string, after: string, context
   let i = 0;
   let j = 0;
   while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) {
+    if (paired && x[i] !== y[j]) {
+      lines.push({ kind: "-", text: x[i], aLine: start + i + 1, bLine: start + j + 1 });
+      lines.push({ kind: "+", text: y[j], aLine: start + i + 2, bLine: start + j + 1 });
+      i++, j++;
+    } else if (i < x.length && j < y.length && x[i] === y[j]) {
       lines.push({ kind: " ", text: x[i], aLine: start + i + 1, bLine: start + j + 1 });
       i++, j++;
     } else if (i < x.length && (j === y.length || lcs[i + 1][j] >= lcs[i][j + 1])) {

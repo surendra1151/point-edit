@@ -12,13 +12,15 @@ const SPACING_UTILITY = /^(?:p|m|scroll-p|scroll-m)[xytrblse]?-(.+)$|^(?:gap|spa
 const COLOR = /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|hsl|oklch|oklab|lab|lch|color)a?\(.+\))$/i;
 const LENGTH = /^(\d*\.?\d+)(px|rem)$/;
 
+export const isColor = (value: string) => COLOR.test(value.trim());
+
 export const toPx = (value: string): number | undefined => {
   const m = LENGTH.exec(value.trim());
   return m ? Math.round(Number(m[1]) * (m[2] === "rem" ? 16 : 1) * 100) / 100 : undefined;
 };
 
-/** `hover:md:!bg-brand` → `bg-brand`. Colons inside brackets stay. */
-function bareClass(token: string): string {
+/** `hover:md:!bg-brand` → `hover:md:!`, `bg-brand`, ``. Colons inside brackets stay. */
+function split(token: string): [string, string, string] {
   let depth = 0;
   let start = 0;
   for (let i = 0; i < token.length; i++) {
@@ -26,65 +28,104 @@ function bareClass(token: string): string {
     else if (token[i] === "]" || token[i] === ")") depth--;
     else if (token[i] === ":" && !depth) start = i + 1;
   }
-  return token.slice(start).replace(/^!|!$/g, "").replace(/^-/, "");
+  while (token[start] === "!" || token[start] === "-") start++;
+  const end = token.endsWith("!") ? token.length - 1 : token.length;
+  return [token.slice(0, start), token.slice(start, end), token.slice(end)];
 }
 
-/** `[#fff]/50` → `[#fff]`; Tailwind writes spaces in brackets as underscores. */
-const withoutModifier = (name: string) => name.replace(/\/(?:\[[^\]]*\]|[\w.%-]+)$/, "");
+const MODIFIER = /\/(?:\[[^\]]*\]|\([^)]*\)|[\w.%-]+)$/;
+/** `[0_1px]` → `0 1px`: Tailwind writes spaces in brackets as underscores. */
 const bracketed = (name: string) => (name.startsWith("[") && name.endsWith("]") ? name.slice(1, -1).replace(/_/g, " ") : null);
 
-export function styleOf(token: string, theme: Pick<AppTheme, "values" | "own">): Found | null {
-  const cls = bareClass(token);
+export type ParsedClass = {
+  found: Found;
+  /** The same class with another value of the same kind: `hover:bg-brand/90` → `hover:bg-accent/90`. */
+  swap: (to: Pick<Found, "kind" | "name">) => string;
+};
+
+export function parseClass(token: string, theme: Pick<AppTheme, "values" | "own">): ParsedClass | null {
+  const [lead, cls, tail] = split(token);
   const { values, own } = theme;
   const named = (kind: StyleKind, variable: string, name: string): Found | null => {
     const value = values.get(variable);
     return value === undefined ? null : { kind, name, value, px: toPx(value), from: own.has(variable) ? "app" : "tailwind" };
   };
   const written = (kind: StyleKind, name: string, value: string): Found => ({ kind, name, value, px: toPx(value), from: "code" });
+  /** `utility` is the part before the value, without its dash. */
+  const parsed = (found: Found | null, utility: string, modifier = ""): ParsedClass | null =>
+    found && {
+      found,
+      swap: (to) => `${lead}${utility}${to.kind === "radius" && to.name === "default" ? "" : `-${to.name}`}${modifier}${tail}`,
+    };
+  const before = (value: string) => cls.slice(0, cls.length - value.length - 1);
 
   if (cls.startsWith("font-")) {
     const name = cls.slice(5);
     const raw = bracketed(name);
-    if (raw) return /^\d{3}$/.test(raw) ? written("weight", name, raw) : null;
-    return named("weight", `--font-weight-${name}`, name) ?? named("font", `--font-${name}`, name);
+    if (raw) return /^\d{3}$/.test(raw) ? parsed(written("weight", name, raw), "font") : null;
+    return parsed(named("weight", `--font-weight-${name}`, name) ?? named("font", `--font-${name}`, name), "font");
   }
   const corner = RADIUS_UTILITY.exec(cls);
   if (corner) {
     const name = corner[1];
-    if (!name) return named("radius", "--radius", "default") ?? { kind: "radius", name: "default", value: "0.25rem", px: 4, from: "tailwind" };
+    if (!name) {
+      const found = named("radius", "--radius", "default") ?? { kind: "radius" as const, name: "default", value: "0.25rem", px: 4, from: "tailwind" as const };
+      return parsed(found, cls);
+    }
+    const utility = before(name);
     if (name === "none") return null;
-    if (name === "full") return { kind: "radius", name, value: "9999px", px: 9999, from: "tailwind" };
+    if (name === "full") return parsed({ kind: "radius", name, value: "9999px", px: 9999, from: "tailwind" }, utility);
     const raw = bracketed(name);
-    return raw ? (toPx(raw) === undefined ? null : written("radius", name, raw)) : named("radius", `--radius-${name}`, name);
+    if (raw) return toPx(raw) === undefined ? null : parsed(written("radius", name, raw), utility);
+    return parsed(named("radius", `--radius-${name}`, name), utility);
   }
   const space = SPACING_UTILITY.exec(cls);
   if (space) {
     const name = space[1] ?? space[2];
+    const utility = before(name);
     if (name === "0") return null;
-    if (name === "px") return { kind: "spacing", name, value: "1px", px: 1, from: "tailwind" };
+    if (name === "px") return parsed({ kind: "spacing", name, value: "1px", px: 1, from: "tailwind" }, utility);
     const raw = bracketed(name);
-    if (raw) return toPx(raw) ? written("spacing", name, raw) : null;
-    if (/^\d+(?:\.\d+)?$/.test(name)) {
-      const unit = toPx(values.get("--spacing") ?? "");
-      if (!unit) return null;
-      const px = Math.round(unit * Number(name) * 100) / 100;
-      return { kind: "spacing", name, value: `${px / 16}rem`, px, from: own.has("--spacing") ? "app" : "tailwind" };
-    }
-    return named("spacing", `--spacing-${name}`, name);
+    if (raw) return toPx(raw) ? parsed(written("spacing", name, raw), utility) : null;
+    return parsed(spacingStep(name, theme) ?? named("spacing", `--spacing-${name}`, name), utility);
   }
   const colored = COLOR_UTILITY.exec(cls);
   if (colored) {
-    const name = withoutModifier(colored[1]);
+    const modifier = MODIFIER.exec(colored[1])?.[0] ?? "";
+    const name = colored[1].slice(0, colored[1].length - modifier.length);
+    const utility = before(colored[1]);
     const raw = bracketed(name);
     if (raw) {
-      if (COLOR.test(raw)) return written("color", raw.toLowerCase(), raw.toLowerCase());
-      return cls.startsWith("text-") && toPx(raw) ? written("text", name, raw) : null;
+      if (COLOR.test(raw)) return parsed(written("color", raw.toLowerCase(), raw.toLowerCase()), utility, modifier);
+      return utility === "text" && toPx(raw) ? parsed(written("text", name, raw), utility, modifier) : null;
     }
-    return (
-      named("color", `--color-${name}`, name) ?? (cls.startsWith("text-") && !name.includes("--") ? named("text", `--text-${name}`, name) : null)
+    return parsed(
+      named("color", `--color-${name}`, name) ?? (utility === "text" && !name.includes("--") ? named("text", `--text-${name}`, name) : null),
+      utility,
+      modifier,
     );
   }
   return null;
+}
+
+/** `4` in `p-4`: that many of the theme's spacing unit. */
+export function spacingStep(name: string, { values, own }: Pick<AppTheme, "values" | "own">): Found | null {
+  const unit = /^\d+(?:\.\d+)?$/.test(name) && toPx(values.get("--spacing") ?? "");
+  if (!unit) return null;
+  const px = Math.round(unit * Number(name) * 100) / 100;
+  return { kind: "spacing", name, value: `${px / 16}rem`, px, from: own.has("--spacing") ? "app" : "tailwind" };
+}
+
+export const styleOf = (token: string, theme: Pick<AppTheme, "values" | "own">): Found | null => parseClass(token, theme)?.found ?? null;
+
+/** A class missing its value, as in `bg-${color}`: which one it gets is only known when the app runs. */
+export function opensClass(text: string): StyleKind[] {
+  const cls = split(text)[1];
+  if (cls === "text-") return ["color", "text"];
+  if (cls === "font-") return ["weight", "font"];
+  if (RADIUS_UTILITY.test(`${cls}x`) && cls.endsWith("-")) return ["radius"];
+  if (SPACING_UTILITY.test(`${cls}x`)) return ["spacing"];
+  return COLOR_UTILITY.test(`${cls}x`) ? ["color"] : [];
 }
 
 /** A colour, size or corner written out in CSS or in a style, e.g. `#64748b`. */

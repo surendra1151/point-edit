@@ -29,6 +29,8 @@ type Plan = Extract<CodeChangeResponse, { ok: true }> & { file?: string };
 /** A plan made elsewhere (placing or wiring a component): skips the warning and goes straight to review. */
 export type CodeJob = {
   file: string;
+  /** Who writes and undoes it, when it isn't the code endpoint (which needs AI on). */
+  endpoint?: string;
   run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
   /** Measured in the page before writing (a new element's fit). A failure blocks Write until you choose to place it anyway. */
   layout?: CodeCheck;
@@ -44,8 +46,7 @@ type Props = {
   onUndone?: () => void;
 };
 
-async function post<T extends { ok: boolean }>(body: CodeEndpointRequest): Promise<T | { ok: false; error: string }> {
-  const endpoint = runtimeConfig().codeEndpoint;
+async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoint = runtimeConfig().codeEndpoint): Promise<T | { ok: false; error: string }> {
   if (!endpoint) return { ok: false, error: "Code changes need the Vite dev server (@point-edit/vite-plugin) with AI on." };
   try {
     const res = await fetch(endpoint, {
@@ -161,7 +162,7 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
     const file = plan.file ?? targetFile;
     setWrittenFile(file);
     setState({ stage: "writing", plan });
-    const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId });
+    const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId }, job?.endpoint);
     if (!result.ok || result.action !== "write") {
       setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
       return;
@@ -169,7 +170,7 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
     window.dispatchEvent(new Event("pe:written"));
     const broke = await pageBrokeAfterWrite(file);
     if (broke) {
-      const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId });
+      const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId }, job?.endpoint);
       setState({
         stage: "error",
         error: undone.ok
@@ -211,7 +212,7 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
     setHanded(result.ok ? 'Sent. Ask your agent to "apply the Point-and-Edit changes".' : result.error);
   };
   const undo = async (applyId: string) => {
-    const result = await post<CodeWriteResponse>({ action: "undo", applyId });
+    const result = await post<CodeWriteResponse>({ action: "undo", applyId }, job?.endpoint);
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
     if (!result.ok) return;
     window.dispatchEvent(new Event("pe:written"));
@@ -371,7 +372,7 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
               onClick={() => state.stage === "review" && void write(state.plan)}
               className={`${button} ${layout?.status === "fail" ? "bg-red-500 text-white hover:bg-red-400" : "bg-amber-400 text-black hover:bg-amber-300"} disabled:opacity-60`}
             >
-              <Check size={13} /> Write to {file}
+              <Check size={13} /> {job?.endpoint && state.plan.files.length > 1 ? `Write ${state.plan.files.length} files` : `Write to ${file}`}
             </button>
           </>
         )}

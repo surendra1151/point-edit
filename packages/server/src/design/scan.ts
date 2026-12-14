@@ -6,12 +6,12 @@ import { parseCode, walk } from "../code/checks.js";
 import { names } from "../compose/users.js";
 import { hashOf } from "../compose/share.js";
 import { projectFiles, readAppTheme, statements, withoutComments, type AppTheme } from "./theme.js";
-import { styleOf, writtenValue, type Found } from "./styles.js";
+import { opensClass, styleOf, writtenValue, type Found } from "./styles.js";
 
 /** What the project's code uses: its components and where they're rendered, and every style value. */
 
 const CODE = /\.(?:[cm]?[jt]sx?)$/;
-const NOT_APP = /(?:\.(?:test|spec|stories|story|d)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__mocks__|tests?|e2e)\/)/;
+export const NOT_APP = /(?:\.(?:test|spec|stories|story|d)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__mocks__|tests?|e2e)\/)/;
 /** Files with more uses than this list the first ones; the count is always complete. */
 const MAX_USES = 50;
 
@@ -21,11 +21,32 @@ type Facts = {
   /** Local name → where it's imported from. */
   imports: Map<string, { from: string; name: string }>;
   rendered: { name: string; use: DesignUse }[];
-  classes: { token: string; use: DesignUse }[];
-  written: { found: Found; use: DesignUse }[];
-  /** `var(--color-brand)` in CSS. */
-  variables: { name: string; use: DesignUse }[];
+  classes: { token: string; use: DesignUse; at: number }[];
+  /** Values written out. `fixed` says why a theme variable can't take its place. */
+  written: { found: Found; use: DesignUse; at: number; length: number; fixed?: string }[];
+  /** `--color-brand` in `var(--color-brand)`. `inside` is the variable it helps define. */
+  variables: { name: string; use: DesignUse; at: number; inside?: string }[];
+  /** `bg-${color}`. */
+  built: { text: string; use: DesignUse }[];
 };
+
+const noFacts = (): Facts => ({ components: [], imports: new Map(), rendered: [], classes: [], written: [], variables: [], built: [] });
+
+/** Positions in a text as line and column. */
+function locator(file: string, text: string) {
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  return (at: number): DesignUse => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (starts[mid] <= at) low = mid;
+      else high = mid - 1;
+    }
+    return { file, line: low + 1, column: at - starts[low] };
+  };
+}
 
 const CLASS_HELPERS = /^(?:cn|cx|clsx|classnames|classNames|cva|tv|twMerge|twJoin)$/;
 
@@ -99,7 +120,7 @@ function requiredProps(fn: Fn, types: Map<string, t.Node>, declared?: t.Node | n
 }
 
 function readCode(file: string, code: string): Facts {
-  const facts: Facts = { components: [], imports: new Map(), rendered: [], classes: [], written: [], variables: [] };
+  const facts = noFacts();
   const ast = parseCode(code, file);
   const body = ast.program.body;
 
@@ -175,63 +196,102 @@ function readCode(file: string, code: string): Facts {
   }
 
   // ── Styles, and what's rendered ──
-  const addWords = (text: string, node: t.Node, inClass: boolean) => {
-    const at = place(file, node);
-    let line = at.line;
-    for (const part of text.split(/(\s+)/)) {
-      if (/^\s*$/.test(part)) line += part.split("\n").length - 1;
-      // Outside a class, a plain word like "rounded" is more likely text.
-      else if (inClass || part.includes("-")) facts.classes.push({ token: part, use: { ...at, line } });
-    }
-  };
+  const locate = locator(file, code);
   walk(ast.program, (n, ancestors) => {
     if (n.type === "JSXOpeningElement" && n.name.type === "JSXIdentifier") {
       if (/^[A-Z]/.test(n.name.name)) facts.rendered.push({ name: n.name.name, use: place(file, n) });
       return;
     }
-    const text = n.type === "StringLiteral" ? n.value : n.type === "TemplateElement" ? (n.value.cooked ?? "") : null;
-    if (!text?.trim()) return;
-    if (ancestors.some((a) => /^(?:Import|ExportNamed|ExportAll)/.test(a.type) && "source" in a && a.source === n)) return;
+    if (n.type !== "StringLiteral" && n.type !== "TemplateElement") return;
+    const parent = ancestors[ancestors.length - 1];
+    if (/^(?:Import|ExportNamed|ExportAll)/.test(parent.type)) return;
+    // As written, so positions match the file.
+    const from = n.type === "StringLiteral" ? n.start! + 1 : n.start!;
+    const text = code.slice(from, n.type === "StringLiteral" ? n.end! - 1 : n.end!);
+    if (!text.trim()) return;
     const attribute = [...ancestors].reverse().find((a): a is t.JSXAttribute => a.type === "JSXAttribute");
     const name = typeof attribute?.name.name === "string" ? attribute.name.name : "";
     const inClass =
       /class(?:name)?$/i.test(name) ||
       ancestors.some((a) => a.type === "CallExpression" && a.callee.type === "Identifier" && CLASS_HELPERS.test(a.callee.name));
-    if (/^#[\da-f]{3,8}$/i.test(text.trim()) && !/^(?:href|id|to)$/.test(name)) {
-      const found = writtenValue("color", text);
-      if (found) facts.written.push({ found, use: place(file, n) });
-    } else addWords(text, n, inClass);
+
+    if (/^#[\da-f]{3,8}$/i.test(text.trim())) {
+      const found = /^(?:href|id|to)$/.test(name) ? null : writtenValue("color", text);
+      if (found) {
+        const at = from + text.indexOf("#");
+        // The browser reads these as CSS; anywhere else (a canvas, a chart library) wouldn't know a variable.
+        const isCss = /^(?:style|fill|stroke|color|stopColor|floodColor)$/.test(name) && isHtml(ancestors);
+        const fixed = isCss ? undefined : "it isn't in a class or a style, so a theme variable may not work there";
+        facts.written.push({ found, use: locate(at), at, length: text.trim().length, fixed });
+      }
+      return;
+    }
+    for (const v of text.matchAll(/--[a-z][\w-]*/gi)) facts.variables.push({ name: v[0], use: locate(from + v.index), at: from + v.index });
+    const opensGlued = parent.type === "TemplateLiteral" && parent.quasis[0] !== n;
+    const endsGlued = n.type === "TemplateElement" && !n.tail;
+    for (const word of text.matchAll(/\S+/g)) {
+      const at = from + word.index;
+      const end = word.index + word[0].length;
+      // Joined to `${…}`: only part of a class.
+      if ((opensGlued && word.index === 0) || (endsGlued && end === text.length)) {
+        if (endsGlued && end === text.length && opensClass(word[0]).length) facts.built.push({ text: word[0], use: locate(at) });
+      }
+      // Outside a class, a plain word like "rounded" is more likely text.
+      else if (inClass || word[0].includes("-")) facts.classes.push({ token: word[0], use: locate(at), at });
+    }
   });
   return facts;
 }
 
+/** The attribute is on an HTML or SVG element, not a component that may do anything with it. */
+function isHtml(ancestors: t.Node[]): boolean {
+  const tag = [...ancestors].reverse().find((a): a is t.JSXOpeningElement => a.type === "JSXOpeningElement");
+  return tag?.name.type === "JSXIdentifier" && /^[a-z]/.test(tag.name.name);
+}
+
 function readCss(file: string, source: string): Facts {
-  const facts: Facts = { components: [], imports: new Map(), rendered: [], classes: [], written: [], variables: [] };
+  const facts = noFacts();
   const css = withoutComments(source);
-  const lineAt = (offset: number) => css.slice(0, offset).split("\n").length;
+  const locate = locator(file, css);
   const visit = (block: string, offset: number) => {
     for (const s of statements(block, offset)) {
-      const use = { file, line: lineAt(s.offset), column: 0 };
-      if (s.body !== null) {
-        // The theme's definitions aren't uses of it.
-        if (!s.prelude.startsWith("@theme")) visit(s.body, css.indexOf("{", s.offset + s.prelude.length - 1) + 1);
-      } else if (s.prelude.startsWith("@apply")) {
-        for (const token of s.prelude.slice(6).split(/\s+/)) if (token) facts.classes.push({ token, use });
+      if (s.body !== null) visit(s.body, s.bodyAt);
+      else if (s.prelude.startsWith("@apply")) {
+        for (const word of s.prelude.matchAll(/\S+/g)) {
+          const at = s.offset + word.index;
+          if (word.index) facts.classes.push({ token: word[0], use: locate(at), at });
+        }
       } else {
         const m = /^([\w-]+)\s*:\s*([\s\S]+)$/.exec(s.prelude);
-        if (!m || m[1].startsWith("--")) continue;
-        for (const v of m[2].matchAll(/var\(\s*(--[\w-]+)/g)) facts.variables.push({ name: v[1], use });
+        if (!m) continue;
+        const from = s.offset + s.prelude.length - m[2].length;
+        const custom = m[1].startsWith("--");
+        for (const v of m[2].matchAll(/(var\(\s*)(--[\w-]+)/g)) {
+          const at = from + v.index + v[1].length;
+          if (v[2] !== m[1]) facts.variables.push({ name: v[2], use: locate(at), at, inside: custom ? m[1] : undefined });
+        }
+        // A variable's value is its definition, not a use.
+        if (custom) continue;
         for (const v of m[2].matchAll(/#[\da-f]{3,8}\b|(?:rgb|hsl|oklch|oklab)a?\([^()]+\)/gi)) {
           const found = writtenValue("color", v[0]);
-          if (found) facts.written.push({ found, use });
+          if (found) facts.written.push({ found, use: locate(from + v.index), at: from + v.index, length: v[0].length });
         }
         const found = /font-size|radius/.test(m[1]) ? writtenValue(m[1], m[2]) : null;
-        if (found) facts.written.push({ found, use });
+        if (found) facts.written.push({ found, use: locate(from), at: from, length: m[2].length });
       }
     }
   };
   visit(css, 0);
   return facts;
+}
+
+/** What a file uses, or null when it doesn't parse. */
+export function readFacts(file: string, text: string): Facts | null {
+  try {
+    return file.endsWith(".css") ? readCss(file, text) : readCode(file, text);
+  } catch {
+    return null;
+  }
 }
 
 export type Scan = {
@@ -252,7 +312,9 @@ const VARIABLE_KINDS = [
 ] as const;
 
 /** A theme variable as a style: `--color-brand` is the colour `brand`. */
-export function styleOfVariable(variable: string, theme: Pick<AppTheme, "values" | "own">): Found | null {
+export function styleOfVariable(written: string, theme: Pick<AppTheme, "values" | "own" | "prefix">): Found | null {
+  // Tailwind puts its prefix in front: `--tw-color-brand`.
+  const variable = theme.prefix ? written.replace(`--${theme.prefix}-`, "--") : written;
   for (const [start, kind] of VARIABLE_KINDS) {
     // `--text-sm--line-height` belongs to `--text-sm`.
     if (!variable.startsWith(start) || variable.slice(2).includes("--") || variable.startsWith("--text-shadow-")) continue;
@@ -274,13 +336,8 @@ export function createScanner(root: string) {
     const stamp = `${stat.mtimeMs}:${stat.size}`;
     const hit = cache.get(file);
     if (hit?.stamp === stamp) return hit.facts;
-    let facts: Facts | null = null;
-    try {
-      const text = fs.readFileSync(full, "utf8");
-      facts = file.endsWith(".css") ? readCss(file, text) : readCode(file, text);
-    } catch {
-      // Doesn't parse right now (being edited): it's back once it does.
-    }
+    // Null while it doesn't parse (being edited): it's back once it does.
+    const facts = readFacts(file, fs.readFileSync(full, "utf8"));
     cache.set(file, { stamp, facts });
     return facts;
   }

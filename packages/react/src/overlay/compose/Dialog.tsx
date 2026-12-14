@@ -40,7 +40,7 @@ export function Dialog({ title, role = "dialog", border, onClose, children }: Pr
           e.stopPropagation();
           if (e.key === "Escape") onClose();
           if (e.key !== "Tab") return;
-          const all = [...box.current!.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")];
+          const all = [...box.current!.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input, select")];
           const root = box.current!.getRootNode() as Document | ShadowRoot;
           const i = all.indexOf(root.activeElement as HTMLElement);
           e.preventDefault();

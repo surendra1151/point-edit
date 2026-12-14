@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BadgeCheck, Check, TriangleAlert } from "lucide-react";
-import type {
-  DesignComponent,
-  DesignKind,
-  DesignRequest,
-  DesignResponse,
-  DesignStyle,
-  DesignSystem,
-  DesignUse,
-  StyleKind,
-} from "@point-edit/core";
+import { Plus, TriangleAlert } from "lucide-react";
+import type { DesignChange, DesignComponent, DesignRequest, DesignStyle, DesignSystem, StyleKind } from "@point-edit/core";
 import { runtimeConfig } from "../../config";
-import { openInEditor } from "../../inspect/openSource";
 import { CARD_W, THUMB_H } from "../../inspect/board";
-import { Dialog, dialogButton } from "../compose/Dialog";
+import type { CodeJob } from "../CodeChangeCard";
 import DraftPreview from "../compose/DraftPreview";
 import { Thumbnail } from "../Thumbnail";
+import { Details } from "./Details";
+import { ApproveButton, design, isStyle, keyOf, kindOf, label, likeLabel, SECTIONS, size, times, writtenAs, type Item } from "./items";
+import { NewStyle } from "./StyleForms";
 
 /**
  * The design system, read from the code: every component of the project and
@@ -24,46 +17,6 @@ import { Thumbnail } from "../Thumbnail";
  * makes it the team's standard; values that are nearly the same as another
  * are pointed out.
  */
-
-async function design(body: DesignRequest): Promise<DesignResponse> {
-  try {
-    const res = await fetch(runtimeConfig().designEndpoint!, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    return ((await res.json().catch(() => null)) as DesignResponse | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
-  } catch {
-    return { ok: false, error: "Couldn't reach the dev server." };
-  }
-}
-
-type Item = DesignComponent | DesignStyle;
-const isStyle = (item: Item): item is DesignStyle => "kind" in item;
-const kindOf = (item: Item): DesignKind => (isStyle(item) ? item.kind : "component");
-const keyOf = (item: Item) => (isStyle(item) ? `${item.kind}:${item.name}` : `component:${item.file}#${item.name}`);
-
-const SECTIONS: [StyleKind, string][] = [
-  ["color", "Colors"],
-  ["text", "Text sizes"],
-  ["weight", "Font weights"],
-  ["font", "Fonts"],
-  ["spacing", "Spacing"],
-  ["radius", "Corners"],
-];
-const SAMPLE: Record<StyleKind, string> = { color: "bg", text: "text", weight: "font", font: "font", spacing: "p", radius: "rounded" };
-
-/** The class to write for it, or the value when it isn't one. */
-function writtenAs(s: DesignStyle): string {
-  if (s.kind === "radius" && s.name === "default") return "rounded";
-  if (s.from === "code" && !s.name.startsWith("[")) return s.name;
-  return `${SAMPLE[s.kind]}-${s.name}`;
-}
-
-const label = (s: DesignStyle) => (s.kind === "color" ? s.name : writtenAs(s));
-const likeLabel = (s: DesignStyle) => (s.like && s.kind !== "color" ? writtenAs({ ...s, name: s.like }) : s.like);
-const times = (n: number) => (n === 0 ? "Not used" : n === 1 ? "Used once" : `Used ${n} times`);
-const size = (s: DesignStyle) => (s.name === "full" ? "fully round" : s.px !== undefined ? `${s.px}px` : s.value);
 
 type Show = "all" | "approved" | "close";
 
@@ -77,9 +30,12 @@ type Props = {
   top: number;
   right: number;
   onShow: (el: Element) => void;
+  /** Shows a planned change: its files and diff, before anything is written. */
+  onReview: (job: CodeJob) => void;
+  onNewComponent?: () => void;
 };
 
-export default function DesignView({ query, onPage, version, background, top, right, onShow }: Props) {
+export default function DesignView({ query, onPage, version, background, top, right, onShow, onReview, onNewComponent }: Props) {
   const [system, setSystem] = useState<DesignSystem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [show, setShow] = useState<Show>("all");
@@ -92,7 +48,7 @@ export default function DesignView({ query, onPage, version, background, top, ri
     const turn = ++latest.current;
     const r = await design(body);
     if (turn !== latest.current) return;
-    if (r.ok) setSystem(r.system);
+    if (r.ok && "system" in r) setSystem(r.system);
     setError(r.ok ? null : r.error);
   }, []);
 
@@ -117,6 +73,18 @@ export default function DesignView({ query, onPage, version, background, top, ri
       file: isStyle(item) ? undefined : item.file,
       approved: !item.approved || item.approved.changed,
     });
+
+  const [adding, setAdding] = useState<StyleKind | null>(null);
+  /** Plans a change and hands it to the review card. Stays open with the reason when it can't be done. */
+  const change = async (body: DesignChange): Promise<string | null> => {
+    const r = await design({ action: "plan", change: body });
+    if (!r.ok) return r.error;
+    if (!("planId" in r)) return "Unexpected answer from the dev server.";
+    setOpen(null);
+    setAdding(null);
+    onReview({ file: r.files[0].file, endpoint: runtimeConfig().designEndpoint, run: () => Promise.resolve(r) });
+    return null;
+  };
 
   const all = useMemo<Item[]>(() => (system ? [...system.components, ...system.styles] : []), [system]);
   const opened = all.find((i) => keyOf(i) === open);
@@ -177,7 +145,7 @@ export default function DesignView({ query, onPage, version, background, top, ri
       )}
 
       {components.length > 0 && (
-        <Section title="Components" count={components.length}>
+        <Section title="Components" count={components.length} add="New component" onAdd={onNewComponent}>
           <div className="flex flex-wrap gap-4">
             {components.map((c) => (
               <Card key={keyOf(c)} item={c} name={c.name} onOpen={() => setOpen(keyOf(c))} onApprove={() => approve(c)} width={CARD_W}
@@ -191,9 +159,10 @@ export default function DesignView({ query, onPage, version, background, top, ri
       )}
       {SECTIONS.map(([kind, title]) => {
         const list = (system?.styles ?? []).filter((s) => s.kind === kind && matches(s)).sort(ORDER[kind] ?? bySize);
-        if (!list.length) return null;
+        // Even an empty group can get its first value.
+        if (!list.length && (!system || q || show !== "all")) return null;
         return (
-          <Section key={kind} title={title} count={list.length}>
+          <Section key={kind} title={title} count={list.length} add={`New ${NEW[kind]}`} onAdd={() => setAdding(kind)}>
             <div className="flex flex-wrap gap-3">
               {list.map((s) => (
                 <Card key={keyOf(s)} item={s} name={label(s)} onOpen={() => setOpen(keyOf(s))} onApprove={() => approve(s)} width={kind === "font" ? 260 : 168}
@@ -208,16 +177,23 @@ export default function DesignView({ query, onPage, version, background, top, ri
       })}
 
       {/* Next to the canvas, not in it, so the inspector and the command bar don't cover it. */}
-      {opened &&
+      {(opened || adding) &&
         box.current?.parentElement &&
         createPortal(
-          <Details
-            item={opened}
-            el={isStyle(opened) ? undefined : onPage.get(`${opened.file}#${opened.name}`)?.el}
-            onApprove={() => approve(opened)}
-            onShow={onShow}
-            onClose={() => setOpen(null)}
-          />,
+          opened ? (
+            <Details
+              key={keyOf(opened)}
+              item={opened}
+              styles={system!.styles}
+              el={isStyle(opened) ? undefined : onPage.get(`${opened.file}#${opened.name}`)?.el}
+              onApprove={() => approve(opened)}
+              onChange={change}
+              onShow={onShow}
+              onClose={() => setOpen(null)}
+            />
+          ) : (
+            <NewStyle kind={adding!} onChange={change} onClose={() => setAdding(null)} />
+          ),
           box.current.parentElement.parentElement ?? box.current.parentElement,
         )}
     </section>
@@ -228,12 +204,23 @@ const byUse = (a: DesignStyle, b: DesignStyle) => b.count - a.count || a.name.lo
 const bySize = (a: DesignStyle, b: DesignStyle) => (a.px ?? Infinity) - (b.px ?? Infinity) || byUse(a, b);
 const ORDER: Partial<Record<StyleKind, typeof byUse>> = { color: byUse, font: byUse, weight: (a, b) => Number(a.value) - Number(b.value) };
 
-function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+const NEW: Record<StyleKind, string> = { color: "color", text: "text size", weight: "font weight", font: "font", spacing: "spacing", radius: "corner" };
+
+type SectionProps = { title: string; count: number; add: string; onAdd?: () => void; children: ReactNode };
+
+function Section({ title, count, add, onAdd, children }: SectionProps) {
   return (
     <section aria-label={title} className="mt-7">
-      <h2 className="mb-2.5 text-sm font-semibold">
-        {title} <span className="font-normal text-white/45">{count}</span>
-      </h2>
+      <div className="mb-2.5 flex items-center gap-3">
+        <h2 className="text-sm font-semibold">
+          {title} <span className="font-normal text-white/45">{count}</span>
+        </h2>
+        {onAdd && (
+          <button type="button" onClick={onAdd} className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/15">
+            <Plus size={12} /> {add}
+          </button>
+        )}
+      </div>
       {children}
     </section>
   );
@@ -277,27 +264,6 @@ function Card({ item, name, detail, width, onOpen, onApprove, children }: CardPr
         <ApproveButton item={item} name={name} onApprove={onApprove} />
       </div>
     </article>
-  );
-}
-
-function ApproveButton({ item: { approved }, name, onApprove }: { item: Item; name: string; onApprove: () => void }) {
-  const current = approved && !approved.changed;
-  return (
-    <button
-      type="button"
-      aria-pressed={Boolean(current)}
-      aria-label={current ? `${name} is approved. Take the approval back` : `Approve ${name}${approved ? " again" : ""}`}
-      title={
-        approved
-          ? `${approved.changed ? "Changed since it was approved" : "Approved"}${approved.by ? ` by ${approved.by}` : ""} on ${approved.at}`
-          : "Make this the one your team should use"
-      }
-      onClick={onApprove}
-      className={`mt-auto inline-flex items-center gap-1 self-start rounded-md px-1.5 py-1 text-[11px] font-semibold ${current ? "bg-emerald-500/20 text-emerald-200" : approved ? "bg-amber-300/20 text-amber-100" : "bg-white/10 text-white/80 hover:bg-white/15"}`}
-    >
-      {current ? <BadgeCheck size={12} /> : <Check size={12} />}
-      {current ? "Approved" : approved ? "Changed: approve again" : "Approve"}
-    </button>
   );
 }
 
@@ -367,68 +333,5 @@ function Sample({ style: s }: { style: DesignStyle }) {
         </span>
       )}
     </div>
-  );
-}
-
-type DetailsProps = { item: Item; el?: Element; onApprove: () => void; onShow: (el: Element) => void; onClose: () => void };
-
-function Details({ item, el, onApprove, onShow, onClose }: DetailsProps) {
-  const [note, setNote] = useState<string | null>(null);
-  const { approved } = item;
-  const name = isStyle(item) ? label(item) : item.name;
-  const go = async (use: DesignUse) => setNote(await openInEditor({ ...use, id: "", component: "" }));
-  const from = { app: "Defined in your app's theme.", tailwind: "One of Tailwind's defaults.", code: "Written directly in the code, not in a theme." };
-  return (
-    <Dialog title={name} border="border-white/20" onClose={onClose}>
-      <div id="pe-dialog-text" className="mt-2 space-y-1.5 text-white/75">
-        {isStyle(item) ? (
-          <p>
-            <code className="break-all text-amber-100">{item.value}</code>
-            {item.px !== undefined && item.name !== "full" && item.value !== `${item.px}px` ? ` (${item.px}px)` : ""}. {from[item.from]}
-          </p>
-        ) : (
-          <button type="button" onClick={() => void go(item)} className="break-all text-left font-mono text-amber-100 hover:underline">
-            {item.file}:{item.line}
-          </button>
-        )}
-        {isStyle(item) && item.like && <p className="text-amber-200">Nearly the same as {likeLabel(item)}. It was probably meant to be that one.</p>}
-        {approved && (
-          <p>
-            {approved.changed ? "It changed since it was approved" : "Approved"}
-            {approved.by ? ` by ${approved.by}` : ""} on {approved.at}.
-          </p>
-        )}
-        <p>{times(item.count)}{item.count ? ":" : "."}</p>
-      </div>
-      {item.uses.length > 0 && (
-        <ul className="mt-1.5 max-h-60 overflow-auto rounded-md border border-white/15 bg-white/5 py-1">
-          {item.uses.map((u, i) => (
-            <li key={i}>
-              <button type="button" onClick={() => void go(u)} title="Open in your editor" className="w-full truncate px-2 py-0.5 text-left font-mono text-[11px] text-white/80 hover:bg-white/10">
-                {u.file}:{u.line}
-              </button>
-            </li>
-          ))}
-          {item.count > item.uses.length && <li className="px-2 py-0.5 text-white/50">and {item.count - item.uses.length} more</li>}
-        </ul>
-      )}
-      {note && (
-        <p role="alert" className="mt-2 text-amber-200">
-          {note}
-        </p>
-      )}
-      <div className="mt-4 flex items-center gap-2">
-        <ApproveButton item={item} name={name} onApprove={onApprove} />
-        <span className="flex-1" />
-        {el && (
-          <button type="button" onClick={() => onShow(el)} className={`${dialogButton} bg-white/10 hover:bg-white/15`}>
-            Show on the canvas
-          </button>
-        )}
-        <button type="button" data-first onClick={onClose} className={`${dialogButton} text-white/80 hover:bg-white/10`}>
-          Close
-        </button>
-      </div>
-    </Dialog>
   );
 }

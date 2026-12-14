@@ -1,3 +1,5 @@
+import type { CodeChangeResponse, CodeWriteResponse } from "./source.js";
+
 /**
  * The design system: the components, colours, type, spacing and corners the
  * project's code really uses, and which of them the team approved. Read from
@@ -50,6 +52,10 @@ export type DesignStyle = {
   px?: number;
   /** Where it's defined: the app's theme, Tailwind's defaults, or written directly in the code. */
   from: "app" | "tailwind" | "code";
+  /** Its value can be changed in one place. */
+  editable?: boolean;
+  /** The app's theme changes one of Tailwind's own; deleting it brings that back. */
+  overrides?: boolean;
   count: number;
   uses: DesignUse[];
   /** Another value so close to this one that it's probably meant to be the same. */
@@ -59,5 +65,26 @@ export type DesignStyle = {
 
 export type DesignSystem = { components: DesignComponent[]; styles: DesignStyle[] };
 
-export type DesignRequest = { action: "read" } | { action: "approve"; kind: DesignKind; name: string; file?: string; approved: boolean };
+/** A change to the design system. Each becomes a plan: every file it touches, shown before anything is written. */
+export type DesignChange =
+  /** Use another value of the same kind everywhere this one is used. */
+  | { do: "replace"; kind: StyleKind; name: string; with: string }
+  /** Add a value to the app's theme. `instead` is one written out in the code that it takes the place of. */
+  | { do: "create"; kind: StyleKind; name: string; value: string; instead?: string }
+  /** Change what a value comes to, everywhere at once. */
+  | { do: "edit"; kind: StyleKind; name: string; value: string }
+  /** Take a value out of the app's theme. One that's in use needs another to take its place. */
+  | { do: "delete"; kind: StyleKind; name: string; with?: string }
+  /** Delete a component nothing uses, with its file. */
+  | { do: "delete"; kind: "component"; name: string; file: string };
+
+export type DesignRequest =
+  | { action: "read" }
+  | { action: "approve"; kind: DesignKind; name: string; file?: string; approved: boolean }
+  | { action: "plan"; change: DesignChange }
+  | { action: "write"; planId: string }
+  | { action: "undo"; applyId: string };
+
+/** For `read` and `approve`. `plan` answers like a code change, `write` and `undo` like writing one. */
 export type DesignResponse = { ok: true; system: DesignSystem } | { ok: false; error: string };
+export type DesignAnswer = DesignResponse | CodeChangeResponse | CodeWriteResponse;

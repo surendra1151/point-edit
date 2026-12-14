@@ -1321,6 +1321,15 @@ export default function Canvas({
             background={background}
             top={(toolbar.current?.offsetHeight ?? 40) + 32}
             right={rightInset}
+            onReview={(job) => onReview(job, [])}
+            onNewComponent={
+              composeOn
+                ? () => {
+                    setMode("components");
+                    setComposer({ near: undefined });
+                  }
+                : undefined
+            }
             onShow={(el) => {
               setMode("components");
               onSelectElement(el);

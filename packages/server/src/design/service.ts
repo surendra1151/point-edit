@@ -1,10 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Approval, DesignKind, DesignRequest, DesignResponse, DesignSystem } from "@point-edit/core";
+import type { Approval, DesignAnswer, DesignChange, DesignKind, DesignRequest, DesignSystem } from "@point-edit/core";
 import { STYLE_KINDS } from "@point-edit/core";
+import type { createApplyService } from "../apply.js";
+import { writeCodeChange } from "../codeChange.js";
 import { gitName, hashOf } from "../compose/share.js";
+import { editTarget, planChange } from "./change.js";
 import { createScanner } from "./scan.js";
 import { markNearDuplicates } from "./styles.js";
+import { readAppTheme } from "./theme.js";
 
 /** What's stored when something is approved: one file each, so approvals on two branches don't conflict. */
 type Stored = { kind: DesignKind; name: string; file?: string; /** Its value, or a fingerprint of the component's code. */ is: string; by?: string; at: string };
@@ -14,7 +18,12 @@ const today = () => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 };
 
-export function createDesignService(root: string) {
+export function createDesignService(
+  root: string,
+  /** Writes reviewed plans; without it this only reads and approves. */
+  apply?: ReturnType<typeof createApplyService>,
+  compile?: (file: string) => Promise<void>,
+) {
   const dir = path.join(root, ".point-edit", "design");
   const scan = createScanner(root);
 
@@ -40,6 +49,7 @@ export function createDesignService(root: string) {
     const found = scan();
     const approvals = stored();
     const approval = (entry: Stored, is: string): Approval => ({ by: entry.by, at: entry.at, changed: entry.is !== is });
+    const theme = readAppTheme(root);
     const used = new Map<object, (typeof approvals)[number]>();
     for (const a of approvals) {
       const { kind, name, file } = a.entry;
@@ -61,15 +71,59 @@ export function createDesignService(root: string) {
       }),
       styles: found.styles.map((s) => {
         const a = used.get(s);
-        return a ? { ...s, approved: approval(a.entry, s.value) } : s;
+        const variable = { color: "--color-", text: "--text-", weight: "--font-weight-", font: "--font-", spacing: "--spacing-", radius: "--radius-" }[s.kind] + s.name;
+        return {
+          ...s,
+          ...(a && { approved: approval(a.entry, s.value) }),
+          ...(s.from !== "code" && typeof editTarget(s.kind, s.name, theme) !== "string" && { editable: true }),
+          ...(s.from === "app" && theme.own.has(variable) && theme.defaults.has(variable) && { overrides: true }),
+        };
       }),
     };
     markNearDuplicates(system.styles);
     return { system, found, used };
   }
 
-  async function handle(request: DesignRequest): Promise<DesignResponse> {
+  function plan(change: DesignChange): DesignAnswer {
+    if (!apply) return { ok: false, error: "Changes need the Vite dev server." };
+    const planned = planChange(root, change);
+    if ("error" in planned) return { ok: false, error: planned.error };
+    const files = [...planned.files];
+    if (planned.gone) {
+      const { used } = read();
+      for (const [item, a] of used) {
+        const { kind, name } = a.entry;
+        if (kind !== change.kind || name !== change.name || (change.kind === "component" && (item as { file: string }).file !== change.file)) continue;
+        files.push({ file: path.relative(root, a.path).split(path.sep).join("/"), before: fs.readFileSync(a.path, "utf8"), after: null });
+      }
+    }
+    const result = apply.planDesign(files);
+    if ("error" in result) return { ok: false, error: result.error };
+    return {
+      ok: true,
+      ...result,
+      summary: planned.summary,
+      model: "worked out from your code, no AI",
+      attempts: 1,
+      checks: [{ id: "parse", label: "Parses", status: "pass", problems: [] }],
+      review: { verdict: "unavailable", issues: planned.notes.map((message) => ({ severity: "warning" as const, message })) },
+      context: [],
+    };
+  }
+
+  async function handle(request: DesignRequest): Promise<DesignAnswer> {
     if (request.action === "read") return { ok: true, system: read().system };
+    if (request.action === "plan") return plan(request.change);
+    if (request.action === "write" || request.action === "undo") {
+      if (!apply) return { ok: false, error: "Changes need the Vite dev server." };
+      if (request.action === "write") {
+        return writeCodeChange(apply, String(request.planId), async (file) => {
+          if (!file.endsWith(".json")) await compile?.(file);
+        });
+      }
+      const result = apply.undo(String(request.applyId));
+      return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result };
+    }
     if (request.action !== "approve") return { ok: false, error: "Unknown action." };
     const { kind, name, file, approved } = request;
     if (kind !== "component" && !STYLE_KINDS.includes(kind)) return { ok: false, error: "Unknown kind." };
