@@ -4,12 +4,14 @@ import path from "node:path";
 import {
   atPosition,
   cleanPosition,
+  DRAFT_STATUSES,
   type CodeCheck,
   type CodeReview,
   type ComposeEnd,
   type ComposeRequest,
   type ComposeResponse,
   type Draft,
+  type DraftStatus,
   type ElementSpec,
   type FreePosition,
   type PlacePosition,
@@ -25,6 +27,7 @@ import { compileUtilities } from "../tailwind.js";
 import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, isElementSpec } from "./elements.js";
 import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
+import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, previewUrl } from "./store.js";
 
 /**
@@ -102,8 +105,16 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   const drafts = new Map<string, State>();
   const store = createDraftStore(root);
   const all = () => [...drafts.values()].map((s) => s.draft);
-  const save = () => store.save(all());
-  for (const draft of store.load((name, ext) => `${folderFor().folder}/${name}${ext}`)) {
+  const save = () => {
+    for (const d of all()) {
+      // What was approved isn't what it is now.
+      if (d.status === "approved" && d.approvedCode !== hashOf(d.code)) d.status = "review";
+      if (d.status !== "approved") delete d.approvedCode;
+    }
+    store.save(all());
+  };
+  const onDisk = () => store.load((name, ext) => `${folderFor().folder}/${name}${ext}`);
+  for (const draft of onDisk()) {
     const written = resolveProjectFile(root, draft.file);
     // Already written to the project as it is: it's a real component now.
     if (written && fs.existsSync(written) && fs.readFileSync(written, "utf8") === draft.code) store.remove(draft);
@@ -114,6 +125,12 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   /** Drafts edited in an editor (or just loaded) get their checks and CSS again. */
   const sync = () =>
     (syncing ??= (async () => {
+      // New ones, and new details, that came with a pull.
+      for (const draft of onDisk()) if (!drafts.has(draft.id)) drafts.set(draft.id, { draft, messages: [] });
+      for (const { draft } of drafts.values()) {
+        const now = store.changed(draft.id);
+        if (now) Object.assign(draft, { ...now, children: now.children.filter((c) => drafts.has(c)) });
+      }
       for (const { draft } of [...drafts.values()]) {
         const code = store.read(draft, all());
         if (code === null) {
@@ -317,6 +334,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       attempts: result.attempts,
       context: [...result.used, ...(reusable.length ? ["project components"] : []), ...(nearFile ? [`style: ${nearFile}`] : [])],
       children: [],
+      owner: (await gitName(root)) || undefined,
+      status: "draft",
     };
     drafts.set(id, { draft, messages });
     return { ok: true, action: "draft", draft: await finish(draft) };
@@ -393,6 +412,35 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         return state.draft;
       },
     };
+  }
+
+  async function setStatus(draftId: string, status: DraftStatus): Promise<ComposeResponse> {
+    const draft = await codeOf(draftId);
+    if (!draft) return { ok: false, error: "That draft is gone." };
+    if (!DRAFT_STATUSES.includes(status)) return { ok: false, error: "Unknown status." };
+    draft.status = status;
+    draft.approvedCode = status === "approved" ? hashOf(draft.code) : undefined;
+    save();
+    return { ok: true, action: "draft-updated", draft };
+  }
+
+  async function share(draftId: string, look: boolean): Promise<ComposeResponse> {
+    const draft = await codeOf(draftId);
+    if (!draft) return { ok: false, error: "That draft is gone." };
+    const { status, owner } = draft;
+    const files = [draft, ...allDescendants(draftId).map((d) => drafts.get(d)!.draft)].flatMap((d) => store.filesOf(d));
+    if (!look) {
+      draft.owner ??= (await gitName(root)) || undefined;
+      if (draft.status === "draft") draft.status = "review";
+    }
+    save();
+    try {
+      return { ok: true, action: "share", share: await shareDraft(root, draft, files, look), draft };
+    } catch (err) {
+      Object.assign(draft, { status, owner });
+      save();
+      throw err;
+    }
   }
 
   /** What a link starts from: its name, file, code (for a draft), and how to import it. */
@@ -646,6 +694,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       attempts: 1,
       context: ["blank, no AI"],
       children: [],
+      owner: (await gitName(root)) || undefined,
+      status: "draft",
     };
     drafts.set(id, { draft, messages: [] });
     return { ok: true, action: "blank", draft: await finish(draft) };
@@ -854,6 +904,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         case "discard":
           discard(request.draftId);
           return { ok: true, action: "discard" };
+        case "status":
+          return await setStatus(request.draftId, request.status);
+        case "share":
+          return await share(request.draftId, request.look === true);
         case "create":
           return await create(request.draftId);
         case "place":

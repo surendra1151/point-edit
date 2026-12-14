@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FilePlus2, Link2, Loader2, Maximize2, Plus, Sparkles, SquareDashed, Trash2, X } from "lucide-react";
-import type { ComposeEnd, ComposeRequest, ComposeResponse, Draft, PlacePosition, WireBehaviour } from "@point-edit/core";
+import { FilePlus2, Link2, Loader2, Maximize2, Plus, Share2, Sparkles, SquareDashed, Trash2, X } from "lucide-react";
+import type {
+  ComposeEnd,
+  ComposeRequest,
+  ComposeResponse,
+  Draft,
+  DraftStatus,
+  PlacePosition,
+  WireBehaviour,
+} from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { Checklist } from "../CodeChangeCard";
 import DraftPreview, { FRAME_W } from "./DraftPreview";
@@ -53,7 +61,7 @@ export type DraftEntry = Draft & { revision: number };
 /** Drafts the dev server holds. They live in `.point-edit/drafts/`, so they survive restarts. */
 export function useDrafts(version = 0) {
   const [drafts, setDrafts] = useState<DraftEntry[]>([]);
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!runtimeConfig().composeEndpoint) return;
     void compose({ action: "list" }).then((r) => {
       if (!(r.ok && r.action === "list")) return;
@@ -65,7 +73,13 @@ export function useDrafts(version = 0) {
         }),
       );
     });
-  }, [version]);
+  }, []);
+  useEffect(load, [version, load]);
+  // Back from the terminal or an editor: a pull may have brought drafts.
+  useEffect(() => {
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [load]);
   const upsert = useCallback((draft: Draft) => {
     // The inspector's code view reads the file again.
     window.dispatchEvent(new Event("pe:written"));
@@ -190,6 +204,12 @@ export function ComposerPanel({ near, onDrafted, onClose }: ComposerProps) {
   );
 }
 
+const STATUS: Record<DraftStatus, { label: string; look: string }> = {
+  draft: { label: "Draft", look: "bg-amber-400/20 text-amber-200" },
+  review: { label: "In review", look: "bg-sky-400/20 text-sky-200" },
+  approved: { label: "Approved", look: "bg-emerald-400/20 text-emerald-200" },
+};
+
 type DraftCardProps = {
   draft: DraftEntry;
   x: number;
@@ -199,6 +219,7 @@ type DraftCardProps = {
   linkTarget: End | null;
   onRevised: (draft: Draft) => void;
   onDelete: () => void;
+  onShare: () => void;
   onCreate: () => void;
   onLinkTo: (target: End) => void;
   /** Missing in the Elements view: there are no component cards to link to. */
@@ -214,6 +235,7 @@ export function DraftCard({
   linkTarget,
   onRevised,
   onDelete,
+  onShare,
   onCreate,
   onLinkTo,
   onStartDrag,
@@ -235,6 +257,13 @@ export function DraftCard({
     } else if (!r.ok) setError(r.error);
   };
 
+  const setStatus = async (status: DraftStatus) => {
+    setError(null);
+    const r = await compose({ action: "status", draftId: draft.id, status });
+    if (r.ok && r.action === "draft-updated") onRevised(r.draft);
+    else if (!r.ok) setError(r.error);
+  };
+
   const failed = draft.checks.filter((c) => c.status === "fail").length;
   return (
     <article
@@ -245,9 +274,19 @@ export function DraftCard({
       style={{ left: x, top: y, width: DRAFT_W }}
     >
       <header className="flex items-center gap-1.5 border-b border-white/10 px-2.5 py-1.5 text-xs">
-        <span className="rounded bg-amber-400/20 px-1 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
-          Draft
-        </span>
+        <select
+          value={draft.status}
+          onChange={(e) => void setStatus(e.target.value as DraftStatus)}
+          aria-label={`Status of ${draft.name}`}
+          title="Where it stands. Changing an approved draft's code puts it back in review."
+          className={`shrink-0 cursor-pointer rounded border-0 px-1 py-0.5 text-[10px] font-semibold ${STATUS[draft.status].look}`}
+        >
+          {Object.entries(STATUS).map(([value, { label }]) => (
+            <option key={value} value={value} className="bg-neutral-900 text-white">
+              {label}
+            </option>
+          ))}
+        </select>
         <span className="truncate font-mono font-medium">{draft.name}</span>
         <span className="ml-auto truncate text-[10px] text-white/40">{draft.file}</span>
         <button
@@ -266,6 +305,7 @@ export function DraftCard({
       </div>
       <div className="space-y-1.5 border-t border-white/10 p-2 text-[11px]">
         <p className="text-white/80">{draft.summary}</p>
+        {draft.owner && <p className="text-white/45">By {draft.owner}</p>}
         <Checklist checks={draft.checks} reviewed={draft.review.verdict} />
         {failed > 0 && <p className="text-red-200">{failed} check(s) failed.</p>}
         <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
@@ -296,6 +336,15 @@ export function DraftCard({
             title="Write it as a new file without using it yet"
           >
             <FilePlus2 size={12} /> Create file
+          </button>
+          <button
+            type="button"
+            onClick={onShare}
+            className={`${button} text-white/70 hover:bg-white/10`}
+            aria-label={`Share ${draft.name}`}
+            title="Open a pull request with only this draft"
+          >
+            <Share2 size={12} /> Share
           </button>
           <button
             type="button"

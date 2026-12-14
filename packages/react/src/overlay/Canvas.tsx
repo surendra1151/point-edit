@@ -25,6 +25,7 @@ import {
 } from "./compose/elements";
 import type { PartTools } from "./compose/parts";
 import { useEdits } from "./compose/useEdits";
+import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
@@ -744,6 +745,7 @@ export default function Canvas({
     review(fileOfEnd(target, drop.position), run, measured(scope, request ? null : problems));
   };
 
+  const [sharing, setSharing] = useState<Draft | null>(null);
   const [deletion, setDeletion] = useState<Deletion | null>(null);
   const edits = useEdits({
     endOf: (el) => {
@@ -1139,7 +1141,7 @@ export default function Canvas({
   // Delete, Cmd/Ctrl+D and Cmd/Ctrl+Z on the part selected at full size.
   const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true), openDraft) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
   useEffect(() => {
-    if (!composeOn || deletion) return;
+    if (!composeOn || deletion || sharing) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1292,6 +1294,7 @@ export default function Canvas({
                   linkTarget={groups || (selectedEnd && "draftId" in selectedEnd) ? null : selectedEnd}
                   onRevised={(d) => upsert(d)}
                   onDelete={() => edits.removeDraft(draft)}
+                  onShare={() => setSharing(draft)}
                   onCreate={() => review(draft.file, () => compose({ action: "create", draftId: draft.id }))}
                   onLinkTo={(target) =>
                     setLinkMenu({
@@ -1548,9 +1551,13 @@ export default function Canvas({
         />
       )}
       {/* Next to the canvas, not in it, so the inspector and the command bar don't cover it. */}
-      {deletion &&
+      {(deletion || sharing) &&
         createPortal(
-          <DeleteDialog {...deletion} onClose={() => setDeletion(null)} />,
+          deletion ? (
+            <DeleteDialog {...deletion} onClose={() => setDeletion(null)} />
+          ) : (
+            <ShareDialog draft={sharing!} onShared={upsert} onClose={() => setSharing(null)} />
+          ),
           viewport.current!.parentElement!.parentElement ?? viewport.current!.parentElement!,
         )}
       {confirm && (

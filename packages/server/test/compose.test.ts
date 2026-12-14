@@ -129,7 +129,7 @@ describe("compose service", () => {
     const { draft } = drafted;
     expect(draft.checks.filter((c) => c.status === "fail")).toEqual([]);
     expect(fs.readFileSync(path.join(root, draft.previewUrl), "utf8")).toBe(PRICING);
-    expect(JSON.parse(fs.readFileSync(path.join(draftDir(root), "drafts.json"), "utf8")).drafts[0]).toMatchObject({
+    expect(JSON.parse(fs.readFileSync(path.join(draftDir(root), `${draft.id}.json`), "utf8"))).toMatchObject({
       name: "PricingCard",
       file: "src/components/PricingCard.tsx",
     });
