@@ -9,8 +9,11 @@ import path from "node:path";
 
 const SKIP = new Set(["node_modules", "dist", "build", "coverage", "public"]);
 
+/** More than this and the project is too big to read whole. */
+export const MAX_FILES = 20_000;
+
 /** Files of the project with this kind of name, as paths from the root. Hidden folders are left out. */
-export function projectFiles(root: string, match: RegExp, limit = 3000): string[] {
+export function projectFiles(root: string, match: RegExp, limit = MAX_FILES): string[] {
   const out: string[] = [];
   const visit = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -25,7 +28,14 @@ export function projectFiles(root: string, match: RegExp, limit = 3000): string[
   return out;
 }
 
-export type Statement = { prelude: string; body: string | null; offset: number };
+export type Statement = {
+  prelude: string;
+  body: string | null;
+  /** Where the prelude starts in the file. */
+  offset: number;
+  /** Where the body starts. */
+  bodyAt: number;
+};
 
 /** Comments become spaces, so positions and line numbers still match the file. */
 export const withoutComments = (css: string) => css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, (c) => c.replace(/[^\n]/g, " "));
@@ -39,10 +49,10 @@ export function statements(css: string, offset = 0): Statement[] {
     const quote = css[i++];
     while (i < css.length && css[i] !== quote) i += css[i] === "\\" ? 2 : 1;
   };
-  const push = (end: number, body: string | null) => {
+  const push = (end: number, body: string | null, bodyAt = 0) => {
     const raw = css.slice(start, end);
     const prelude = raw.trim();
-    if (prelude) out.push({ prelude, body, offset: offset + start + raw.length - raw.trimStart().length });
+    if (prelude) out.push({ prelude, body, offset: offset + start + raw.length - raw.trimStart().length, bodyAt: offset + bodyAt });
   };
   let parens = 0;
   for (; i < css.length; i++) {
@@ -61,7 +71,7 @@ export function statements(css: string, offset = 0): Statement[] {
         else if (css[i] === "{") depth++;
         else if (css[i] === "}") depth--;
       }
-      push(open, css.slice(open + 1, i - 1));
+      push(open, css.slice(open + 1, i - 1), open + 1);
       start = i;
       i--;
       parens = 0;
@@ -75,6 +85,21 @@ export function statements(css: string, offset = 0): Statement[] {
 const SETUP = /^@(?:theme|utility|custom-variant|variant|plugin|config)\b/;
 const IMPORT = /^@import\s+(?:url\()?\s*["']([^"']+)["']/;
 
+/** A variable's definition in one of the app's stylesheets. Positions are in the file. */
+export type Definition = {
+  name: string;
+  /** Path from the root. */
+  file: string;
+  start: number;
+  end: number;
+  valueStart: number;
+  valueEnd: number;
+  /** As written, e.g. `var(--primary)`. */
+  raw: string;
+  /** `@theme`, or the selector it's under. */
+  under: string;
+};
+
 export type AppTheme = {
   /** Compile this instead of Tailwind's defaults: the same, plus the app's theme. */
   entry: string;
@@ -82,7 +107,16 @@ export type AppTheme = {
   values: Map<string, string>;
   /** Names the app's own CSS defines (the rest are Tailwind's). */
   own: Set<string>;
-  /** Files it was read from, to notice changes. */
+  /** Tailwind's own values, where the app doesn't clear them. */
+  defaults: Map<string, string>;
+  /** Definitions in `@theme`, and of every other variable in those stylesheets. */
+  defined: Definition[];
+  variables: Definition[];
+  /** Where a new value can go: the end of the last `@theme`, else a new one after the imports. */
+  insert?: { file: string; at: number; block: boolean };
+  /** `tw` in `@import "tailwindcss" prefix(tw)`. */
+  prefix: string;
+  /** Stylesheets it was read from, as paths from the root. */
   files: string[];
 };
 
@@ -94,23 +128,34 @@ function locate(root: string, name: string): string | null {
   }
 }
 
+const DECLARATION = /^(--[\w-]+\*?)\s*:\s*([\s\S]+)$/;
+
 /** Later wins, and `--color-*: initial` clears a whole group, as in Tailwind. */
-function readTheme(body: string, values: Map<string, string>, own?: Set<string>) {
+function readTheme(body: string, ...maps: (Map<string, string> | Set<string>)[]) {
+  const [values, ...others] = maps as [Map<string, string>, ...(Map<string, string> | Set<string>)[]];
   for (const s of statements(body)) {
-    const m = s.body === null && /^(--[\w-]+\*?)\s*:\s*([\s\S]+)$/.exec(s.prelude);
+    const m = s.body === null && DECLARATION.exec(s.prelude);
     if (!m) continue;
     const [, name, value] = m;
     if (name.endsWith("*")) {
       const start = name.slice(0, -1);
-      for (const key of [...values.keys()]) if (key.startsWith(start)) values.delete(key), own?.delete(key);
+      for (const map of maps) for (const key of [...map.keys()]) if (key.startsWith(start)) map.delete(key);
     } else if (value.trim() === "initial") {
-      values.delete(name);
-      own?.delete(name);
+      for (const map of maps) map.delete(name);
     } else {
       values.set(name, value.replace(/\s+/g, " ").trim());
-      own?.add(name);
+      for (const other of others) if (other instanceof Set) other.add(name);
     }
   }
+}
+
+function definitions(list: Statement[], file: string, under: string): Definition[] {
+  return list.flatMap((s) => {
+    const m = s.body === null && DECLARATION.exec(s.prelude);
+    if (!m || m[1].endsWith("*")) return [];
+    const end = s.offset + s.prelude.length;
+    return [{ name: m[1], file, start: s.offset, end, valueStart: end - m[2].length, valueEnd: end, raw: m[2], under }];
+  });
 }
 
 /** Reads the app's Tailwind setup from its stylesheets, following what they import from the project. */
@@ -120,6 +165,9 @@ export function readAppTheme(root: string): AppTheme {
   const files: string[] = [];
   const setup: string[] = [];
   const rootVars = new Map<string, string>();
+  const defined: Definition[] = [];
+  const variables: Definition[] = [];
+  let insert: AppTheme["insert"];
   let prefix = "";
 
   const defaults = locate(root, "tailwindcss/theme.css");
@@ -128,6 +176,8 @@ export function readAppTheme(root: string): AppTheme {
       if (s.body !== null && s.prelude.startsWith("@theme")) readTheme(s.body, values);
     }
   }
+
+  const defaultValues = new Map(values);
 
   const visit = (file: string) => {
     if (files.includes(file)) return;
@@ -139,20 +189,36 @@ export function readAppTheme(root: string): AppTheme {
       return;
     }
     const dir = path.dirname(file);
+    const here = path.relative(root, file).split(path.sep).join("/");
+    const collect = (list: Statement[]) => {
+      for (const s of list) {
+        if (s.body === null) continue;
+        const inner = statements(s.body, s.bodyAt);
+        if (!s.prelude.startsWith("@theme")) variables.push(...definitions(inner, here, s.prelude));
+        collect(inner);
+      }
+    };
+    collect(statements(css));
     for (const s of statements(css)) {
       const spec = IMPORT.exec(s.prelude)?.[1];
       if (spec) {
+        if (/^tailwindcss(\/|$)/.test(spec) && !insert) insert = { file: here, at: s.offset + s.prelude.length, block: false };
         if (/^tailwindcss(\/|$)/.test(spec)) prefix = /\bprefix\(\s*([\w-]+)\s*\)/.exec(s.prelude)?.[1] ?? prefix;
         else if (!/^(?:[a-z]+:|\/\/)/i.test(spec)) {
           const near = path.resolve(dir, spec);
           const target = [near, `${near}.css`].find((f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile());
           if (target) visit(target);
+          if (insert && !insert.block && insert.file === here) insert.at = s.offset + s.prelude.length;
         }
       } else if (SETUP.test(s.prelude)) {
         // Relative to the file it came from, which isn't where this is compiled.
         const prelude = s.prelude.replace(/^(@(?:plugin|config)\s+)(["'])(\.[^"']*)\2/, (_, at: string, q: string, rel: string) => `${at}${q}${path.resolve(dir, rel)}${q}`);
         setup.push(s.body === null ? `${prelude};` : `${prelude} {${s.body}}`);
-        if (s.prelude.startsWith("@theme") && s.body !== null) readTheme(s.body, values, own);
+        if (s.prelude.startsWith("@theme") && s.body !== null) {
+          readTheme(s.body, values, own, defaultValues);
+          defined.push(...definitions(statements(s.body, s.bodyAt), here, "@theme"));
+          insert = { file: here, at: s.bodyAt + s.body.length, block: true };
+        }
       }
       const isRoot = s.body !== null && /(?:^|,)\s*(?::root|html)\s*(?:,|$)/.test(s.prelude);
       const inner = isRoot ? [s] : s.body !== null && /^@layer\b/.test(s.prelude) ? statements(s.body).filter((r) => /(?:^|,)\s*(?::root|html)\s*(?:,|$)/.test(r.prelude)) : [];
@@ -187,5 +253,15 @@ export function readAppTheme(root: string): AppTheme {
     `@import "tailwindcss/utilities.css" layer(utilities);`,
     ...setup,
   ].join("\n");
-  return { entry, values, own, files };
+  return {
+    entry,
+    values,
+    own,
+    defaults: defaultValues,
+    defined: defined.filter((d) => own.has(d.name)),
+    variables,
+    insert,
+    prefix,
+    files: files.map((f) => path.relative(root, f).split(path.sep).join("/")),
+  };
 }

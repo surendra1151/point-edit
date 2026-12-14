@@ -79,7 +79,7 @@ export function whyKeep(
   component: { file: string; name: string },
   code: string,
   changed: { file: string; code: string },
-  drafts: Draft[],
+  drafts: Pick<Draft, "code" | "file" | "name">[],
 ): string | undefined {
   const { file, name } = component;
   if (file === changed.file) return "it's in the same file as the component that uses it";

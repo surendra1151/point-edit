@@ -456,3 +456,83 @@ test("the Design system lists what the code uses, and approving is saved in the 
     fs.rmSync(alone, { force: true });
   }
 });
+
+test("the Design system adds, edits, replaces and deletes values through a reviewed change", async ({ page }) => {
+  const css = at("index.css");
+  const cssBefore = fs.readFileSync(css, "utf8");
+  const read = () => fs.readFileSync(css, "utf8");
+  const review = page.getByRole("region", { name: "Code change" });
+  const view = page.getByRole("region", { name: "Design system" });
+  const open = (name: string) => view.getByRole("article", { name, exact: true }).getByRole("button", { name, exact: true }).click();
+  const write = async () => {
+    await review.getByRole("button", { name: /^Write / }).click();
+    await expect(review).toContainText("Written:", { timeout: 15_000 });
+    await review.getByRole("button", { name: "Done" }).click();
+  };
+  try {
+    await page.goto("/?pointedit");
+    await page.getByRole("tab", { name: "Design system" }).click();
+
+    // Add
+    await view.getByRole("button", { name: "New corner" }).click();
+    const fresh = page.getByRole("dialog", { name: "New corner" });
+    await fresh.getByRole("textbox", { name: "Name" }).fill("lg");
+    await fresh.getByRole("textbox", { name: "Value" }).fill("10px");
+    await fresh.getByRole("button", { name: "Review change" }).click();
+    await expect(fresh.getByRole("alert")).toContainText("already");
+    await fresh.getByRole("textbox", { name: "Name" }).fill("e2e");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-new.png` });
+    await fresh.getByRole("button", { name: "Review change" }).click();
+    await expect(review).toContainText("Add the corner e2e");
+    expect(read()).toBe(cssBefore);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-review.png` });
+    await write();
+    expect(read()).toContain("--radius-e2e: 10px;");
+
+    // Replace: the one near-duplicate, in a component
+    await open("rounded-md");
+    await page.getByRole("dialog", { name: "rounded-md" }).getByRole("button", { name: "Replace" }).click();
+    const replace = page.getByRole("dialog", { name: "Replace rounded-md" });
+    await expect(replace.getByRole("combobox", { name: "Use instead" })).toHaveValue("lg");
+    await replace.getByRole("combobox", { name: "Use instead" }).selectOption("e2e");
+    await replace.getByRole("button", { name: "Review change" }).click();
+    await expect(review).toContainText("Use e2e instead of md");
+    await write();
+    await expect(page.locator(".rounded-e2e").first()).toHaveCSS("border-top-left-radius", "10px");
+    await expect(view.getByRole("article", { name: "rounded-md" })).toHaveCount(0);
+
+    // Edit
+    await open("rounded-e2e");
+    await page.getByRole("dialog", { name: "rounded-e2e" }).getByRole("button", { name: "Edit" }).click();
+    const edit = page.getByRole("dialog", { name: "Edit rounded-e2e" });
+    await edit.getByRole("textbox", { name: "Value" }).fill("14px");
+    await edit.getByRole("button", { name: "Review change" }).click();
+    await write();
+    await expect(page.locator(".rounded-e2e").first()).toHaveCSS("border-top-left-radius", "14px");
+
+    // Delete: it's in use, so another takes its place
+    await open("rounded-e2e");
+    await page.getByRole("dialog", { name: "rounded-e2e" }).getByRole("button", { name: "Delete" }).click();
+    const gone = page.getByRole("alertdialog", { name: "Delete rounded-e2e?" });
+    await expect(gone).toContainText("can't be undone");
+    const instead = gone.getByRole("combobox", { name: "Use instead" });
+    await instead.selectOption("");
+    await expect(gone.getByRole("button", { name: "Review delete" })).toBeDisabled();
+    await instead.selectOption("lg");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-delete.png` });
+    await gone.getByRole("button", { name: "Review delete" }).click();
+    await review.getByRole("button", { name: "Write 2 files" }).click();
+    await expect(review).toContainText("Written:", { timeout: 15_000 });
+    expect(read()).not.toContain("e2e");
+    await review.getByRole("button", { name: "Undo" }).click();
+    await expect(review).toContainText("Undone");
+    expect(read()).toContain("--radius-e2e: 14px;");
+  } finally {
+    fs.writeFileSync(css, cssBefore);
+    for (const f of fs.readdirSync(at("components"))) {
+      const file = at(`components/${f}`);
+      const code = fs.readFileSync(file, "utf8");
+      if (code.includes("rounded-e2e")) fs.writeFileSync(file, code.replaceAll("rounded-e2e", "rounded-md"));
+    }
+  }
+});

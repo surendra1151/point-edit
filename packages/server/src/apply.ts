@@ -135,6 +135,26 @@ export function createApplyService(root: string) {
     };
   }
 
+  /**
+   * A plan for the design system: code and stylesheets of the project, and its
+   * own approval files. `before` is what the change was worked out from.
+   */
+  function planDesign(entries: { file: string; before: string; after: string | null }[]): ApplyPlan | { error: string } {
+    const changes: FileChange[] = [];
+    for (const { file, before, after } of entries) {
+      const absolute = path.resolve(root, file);
+      const parts = path.relative(root, absolute).split(path.sep);
+      const approval = parts.length === 3 && parts[0] === ".point-edit" && parts[1] === "design" && file.endsWith(".json");
+      const code = /\.(?:[cm]?[jt]sx?|css)$/.test(file) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
+      if (!absolute.startsWith(root + path.sep) || (!approval && !code)) return { error: `${file} can't be changed from here.` };
+      if (before !== after) changes.push({ absolute, file, before, after });
+    }
+    if (!changes.length) return { error: "Nothing would change." };
+    const planId = randomUUID();
+    remember(plans, planId, { at: Date.now(), changes });
+    return { planId, files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after ?? "") })), outcomes: [] };
+  }
+
   function write(planId: string): { files: string[]; applyId: string } | { error: string } {
     const planned = plans.get(planId);
     if (!planned || Date.now() - planned.at > PLAN_TTL_MS) return { error: "That review expired. Open Apply to code again." };
@@ -185,5 +205,5 @@ export function createApplyService(root: string) {
     }
   }
 
-  return { plan, planRewrite, planFiles, write, undo, handle };
+  return { plan, planRewrite, planFiles, planDesign, write, undo, handle };
 }
