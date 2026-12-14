@@ -1,22 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Draft } from "@point-edit/core";
+import { DRAFT_STATUSES, type Draft } from "@point-edit/core";
 import { importPath } from "./place.js";
 
 /**
  * Drafts on disk, in `.point-edit/drafts/`: one real component file per draft
- * (the canvas previews it, and you can edit it in your editor) and a
- * `drafts.json` manifest with the rest. They're meant to be committed, so
- * drafts survive restarts and reach your team. A component file dropped in
- * the folder without a manifest entry is picked up too, which is how imports
- * from other tools can arrive.
+ * (the canvas previews it, and you can edit it in your editor) and, next to
+ * it, a JSON file with its details. One per draft, so two people adding
+ * drafts never change the same file. They're meant to be committed, so drafts
+ * survive restarts and reach your team. A component file dropped in the
+ * folder without details is picked up too, which is how imports from other
+ * tools can arrive.
  */
 export const DRAFT_DIR = path.join(".point-edit", "drafts");
 const URL_DIR = DRAFT_DIR.split(path.sep).join("/");
-const MANIFEST = "drafts.json";
-const VERSION = 1;
+/** Earlier versions kept every draft's details in this one file. */
+const OLD_MANIFEST = "drafts.json";
 
-/** What the manifest keeps; the code is the file itself and the CSS is compiled again. */
+/** What the details file keeps; the code is the file itself and the CSS is compiled again. */
 type Entry = Omit<Draft, "code" | "css" | "previewUrl">;
 
 export const previewUrl = (draft: Pick<Draft, "id" | "file">) => `/${URL_DIR}/${draft.id}${path.extname(draft.file) || ".tsx"}`;
@@ -49,8 +50,21 @@ export function fromPreview(code: string, file: string, others: Pick<Draft, "id"
 
 export function createDraftStore(root: string) {
   const dir = path.join(root, DRAFT_DIR);
-  const manifest = path.join(dir, MANIFEST);
+  const manifest = path.join(dir, OLD_MANIFEST);
   const fileOf = (d: Pick<Draft, "id" | "file">) => path.join(dir, path.basename(previewUrl(d)));
+  /** Set once the old manifest was read: saving then replaces it. */
+  let moved = false;
+  /** Not overwritten: it may hold a merge conflict to solve. */
+  const readsBroken = (id: string) => {
+    const file = path.join(dir, `${id}.json`);
+    if (!fs.existsSync(file)) return false;
+    try {
+      JSON.parse(fs.readFileSync(file, "utf8"));
+      return false;
+    } catch {
+      return true;
+    }
+  };
   /** Writes only when it changed, so the dev server doesn't reload previews for nothing. */
   const put = (file: string, text: string) => {
     if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return;
@@ -58,40 +72,86 @@ export function createDraftStore(root: string) {
     fs.writeFileSync(file, text);
   };
 
+  const detailsOf = (id: string) => path.join(dir, `${id}.json`);
+  /** The details as last read or written, to notice a change made elsewhere (a pull, an editor). */
+  const seen = new Map<string, string>();
+  /** Null when there are none; "broken" when they can't be read, as in the middle of a merge. */
+  const readDetails = (id: string): Entry | "broken" | null => {
+    const file = detailsOf(id);
+    if (!fs.existsSync(file)) return null;
+    const text = fs.readFileSync(file, "utf8");
+    try {
+      const e = JSON.parse(text) as Entry;
+      if (typeof e.name !== "string" || typeof e.file !== "string") return "broken";
+      seen.set(id, text);
+      return {
+        ...e,
+        id,
+        status: DRAFT_STATUSES.includes(e.status) ? e.status : "draft",
+        children: Array.isArray(e.children) ? e.children : [],
+        checks: Array.isArray(e.checks) ? e.checks : [],
+        context: Array.isArray(e.context) ? e.context : [],
+        review: e.review ?? { verdict: "unavailable", issues: [] },
+      };
+    } catch {
+      return "broken";
+    }
+  };
+
   return {
     dir,
     fileOf,
+    filesOf: (draft: Pick<Draft, "id" | "file">) => [fileOf(draft), detailsOf(draft.id)],
+    /** Details changed on disk since they were last read or written here. */
+    changed(id: string): Entry | null {
+      const file = detailsOf(id);
+      if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") === seen.get(id)) return null;
+      const now = readDetails(id);
+      return now === "broken" ? null : now;
+    },
     save(drafts: Draft[]) {
       // Earlier versions git-ignored the folder.
       const ignore = path.join(dir, ".gitignore");
       if (fs.existsSync(ignore) && fs.readFileSync(ignore, "utf8").trim() === "*") fs.rmSync(ignore);
-      if (!drafts.length) {
-        fs.rmSync(manifest, { force: true });
-        return;
+      for (const d of drafts) {
+        put(fileOf(d), toPreview(d, drafts));
+        if (readsBroken(d.id)) continue;
+        const { code: _code, css: _css, previewUrl: _url, ...entry } = d;
+        const text = `${JSON.stringify(entry, null, 2)}\n`;
+        put(detailsOf(d.id), text);
+        seen.set(d.id, text);
       }
-      for (const d of drafts) put(fileOf(d), toPreview(d, drafts));
-      const entries: Entry[] = drafts.map(({ code: _code, css: _css, previewUrl: _url, ...entry }) => entry);
-      put(manifest, `${JSON.stringify({ version: VERSION, drafts: entries }, null, 2)}\n`);
+      if (moved) fs.rmSync(manifest, { force: true });
+      moved = false;
     },
     remove(draft: Draft) {
       fs.rmSync(fileOf(draft), { force: true });
+      fs.rmSync(detailsOf(draft.id), { force: true });
+      seen.delete(draft.id);
     },
     /** Every draft in the folder, with its code as it would be in the project. */
     load(fileFor: (name: string, ext: string) => string): Draft[] {
       if (!fs.existsSync(dir)) return [];
-      let entries: Entry[] = [];
+      let old: Entry[] = [];
       try {
         const saved = JSON.parse(fs.readFileSync(manifest, "utf8")) as { drafts?: Entry[] };
-        entries = (saved.drafts ?? []).filter(
-          (e) => /^[\w-]+$/.test(e?.id ?? "") && e.name && e.file && fs.existsSync(fileOf(e)),
-        );
+        if (Array.isArray(saved.drafts)) {
+          old = saved.drafts.filter((e) => /^[\w-]+$/.test(e?.id ?? "") && e.name && e.file);
+          moved = true;
+        }
       } catch {
-        // No manifest, or a broken one: the files still count.
+        // None, or a broken one: the files still count.
       }
-      const known = new Set(entries.map((e) => path.basename(fileOf(e))));
+      const entries: Entry[] = [];
       for (const name of fs.readdirSync(dir).sort()) {
         const m = /^([\w-]+)(\.[jt]sx)$/.exec(name);
-        if (!m || known.has(name)) continue;
+        if (!m) continue;
+        const details = readDetails(m[1]);
+        const known = details && details !== "broken" ? details : old.find((e) => e.id === m[1]);
+        if (known && path.basename(fileOf(known)) === name) {
+          entries.push({ ...known, status: known.status ?? "draft" });
+          continue;
+        }
         const component = /export\s+default\s+function\s+([A-Z]\w*)/.exec(fs.readFileSync(path.join(dir, name), "utf8"))?.[1];
         if (!component) continue;
         entries.push({
@@ -106,6 +166,7 @@ export function createDraftStore(root: string) {
           attempts: 1,
           context: ["from a file"],
           children: [],
+          status: "draft",
         });
       }
       return entries.map((e) => ({

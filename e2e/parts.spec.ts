@@ -330,3 +330,70 @@ test("edits a draft the same way, and a page component placed in it", async ({ p
     await post("/__point-edit/compose", { action: "discard", draftId: draft.id });
   }
 });
+
+test("a draft's card shows who made it and its status, and Share says what goes where before it does", async ({ page }) => {
+  const name = `E2eShare${Date.now() % 100000}`;
+  // Nothing here may reach a real repository.
+  const asked: boolean[] = [];
+  await page.route("**/__point-edit/compose", async (route) => {
+    const body = route.request().postDataJSON() as { action: string; look?: boolean; draftId: string };
+    if (body.action !== "share") return route.fallback();
+    asked.push(Boolean(body.look));
+    const share = {
+      repo: "github.com/acme/app",
+      base: "main",
+      branch: `point-edit/${body.draftId}`,
+      files: [`.point-edit/drafts/${body.draftId}.tsx`],
+      update: false,
+      untracked: true,
+      ...(body.look ? {} : { url: "https://github.com/acme/app/pull/7", opened: true }),
+    };
+    const list = await (await route.fetch({ postData: JSON.stringify({ action: "list" }) })).json();
+    const draft = list.drafts.find((d: { id: string }) => d.id === body.draftId);
+    return route.fulfill({ json: { ok: true, action: "share", share, draft: { ...draft, status: "review" } } });
+  });
+  await page.goto("/?pointedit");
+  const post = (body: object) =>
+    page.evaluate(
+      async (body) =>
+        (
+          await fetch("/__point-edit/compose", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        ).json(),
+      body,
+    );
+  const { draft } = (await post({ action: "blank", name })) as { draft: { id: string } };
+  try {
+    await page.reload();
+    const card = page.getByRole("article", { name: `Draft ${name}` });
+    const state = card.getByRole("combobox", { name: `Status of ${name}` });
+    await expect(state).toHaveValue("draft");
+    await state.selectOption("approved");
+    await expect
+      .poll(async () => ((await post({ action: "list" })) as { drafts: { id: string; status: string }[] }).drafts.find((d) => d.id === draft.id)!.status)
+      .toBe("approved");
+
+    await card.getByRole("button", { name: `Share ${name}` }).click();
+    const ask = page.getByRole("dialog", { name: `Share ${name}?` });
+    await expect(ask).toContainText("github.com/acme/app");
+    await expect(ask).toContainText(`.point-edit/drafts/${draft.id}.tsx`);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/share.png` });
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveCount(0);
+    expect(asked).not.toContain(false);
+
+    await card.getByRole("button", { name: `Share ${name}` }).click();
+    await ask.getByRole("button", { name: "Open pull request" }).click();
+    const done = page.getByRole("dialog", { name: `Shared ${name}` });
+    await expect(done.getByRole("link", { name: "View pull request" })).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
+    await expect(done).toContainText("git pull will stop");
+    await done.getByRole("button", { name: "Close" }).click();
+    await expect(state).toHaveValue("review");
+    if (process.env.SHOT) await card.screenshot({ path: `${process.env.SHOT}/share-card.png` });
+  } finally {
+    await post({ action: "discard", draftId: draft.id });
+  }
+});

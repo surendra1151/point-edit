@@ -441,6 +441,7 @@ test.describe("Canvas", () => {
       attempts: 1,
       context: [],
       children: [],
+      status: "draft",
     };
     const asked: Record<string, unknown>[] = [];
     await page.route("**/__point-edit/compose", (route) => {

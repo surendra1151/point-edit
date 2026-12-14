@@ -66,6 +66,31 @@ export type Draft = {
   context: string[];
   /** Drafts placed inside this one; written with it. */
   children: string[];
+  /** Who made it: their name in Git. */
+  owner?: string;
+  status: DraftStatus;
+  /** Names the code that was approved: once it changes, the draft is in review again. */
+  approvedCode?: string;
+};
+
+export const DRAFT_STATUSES = ["draft", "review", "approved"] as const;
+export type DraftStatus = (typeof DRAFT_STATUSES)[number];
+
+/** Where sharing a draft puts it, or put it. */
+export type ShareInfo = {
+  /** e.g. github.com/acme/app */
+  repo: string;
+  base: string;
+  branch: string;
+  /** Exactly what is pushed. */
+  files: string[];
+  /** It was shared before: this updates the same branch. */
+  update: boolean;
+  /** The user's own copy isn't committed, so pulling the merged draft would stop at it. */
+  untracked: boolean;
+  /** The pull request when `opened`, else the page to open one on. */
+  url?: string;
+  opened?: boolean;
 };
 
 export type ComposeRequest =
@@ -79,6 +104,9 @@ export type ComposeRequest =
   | { action: "revise"; draftId: string; request: string }
   | { action: "list" }
   | { action: "discard"; draftId: string }
+  | { action: "status"; draftId: string; status: DraftStatus }
+  /** Push the draft (and drafts inside it) to a branch of its own and open a pull request. `look` only says where. */
+  | { action: "share"; draftId: string; look?: boolean }
   /** Write a draft (and drafts inside it) as new files without linking it anywhere. */
   | { action: "create"; draftId: string }
   /**
@@ -131,6 +159,7 @@ export type ComposeResponse =
   | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }
+  | { ok: true; action: "share"; share: ShareInfo; draft: Draft }
   /** Placing a draft inside another draft changes the draft, not your files. */
   | { ok: true; action: "draft-updated"; draft: Draft }
   /** A reviewable plan, written through the code endpoint's write action. */
