@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
 import { atPosition, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
-import { CARD_H, CARD_W, THUMB_H, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
+import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
 import FocusView, { type DropResolver } from "./FocusView";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
@@ -29,7 +29,7 @@ import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
-import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
+import { Thumbnail } from "./Thumbnail";
 import { isTyping } from "../inspect/events";
 import { draftIdOf, sourceOf } from "../inspect/componentInfo";
 import type { CodeJob } from "./CodeChangeCard";
@@ -54,6 +54,9 @@ import {
  * joined by lines. Double-click (or the open button) enters a component to
  * see its headings, buttons and fields as cards. Loaded on demand.
  */
+
+// Loads when the Design system tab is opened.
+const DesignView = lazy(() => import("./design/DesignView"));
 
 type Props = {
   selected: Element | null;
@@ -155,37 +158,6 @@ function findNode(nodes: MapNode[], key: string): MapNode | null {
   return null;
 }
 
-function Thumbnail({ el, version, background }: { el: Element; version: number; background: string }) {
-  const host = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(false);
-  const [result, setResult] = useState<SnapshotResult>("ok");
-
-  // Only cards on screen draw their copy.
-  useEffect(() => {
-    const node = host.current;
-    if (!node) return;
-    const io = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: "200px" });
-    io.observe(node);
-    return () => io.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const node = host.current;
-    if (node && visible) setResult(drawSnapshot(node, el, CARD_W - 16, THUMB_H - 16));
-  }, [el, visible, version]);
-
-  return (
-    <div className="flex items-center justify-center overflow-hidden" style={{ background, height: THUMB_H }}>
-      <div ref={host} aria-hidden="true" {...{ inert: "" }} />
-      {result !== "ok" && (
-        <span className="text-[11px] text-slate-500">
-          {result === "hidden" ? "Not visible right now" : "Too large to preview"}
-        </span>
-      )}
-    </div>
-  );
-}
-
 type CardProps = {
   card: PlacedCard;
   active: boolean;
@@ -280,7 +252,7 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
 /** Long enough for a double-click to enter the card instead of opening it full size. */
 const FOCUS_DELAY = 260;
 const MODE_KEY = "pe:board";
-type Mode = "components" | "elements";
+type Mode = "components" | "elements" | "design";
 
 /** What the Elements view groups by, in this order. Regions (header, main, sections) are layout, not elements. */
 const ELEMENT_GROUPS: [string, string[]][] = [
@@ -309,10 +281,13 @@ export default function Canvas({
   const version = usePageVersion();
   const [background] = useState(pageBackground);
   const [entered, setEntered] = useState<string | null>(null);
+  const designOn = Boolean(runtimeConfig().designEndpoint);
   // Components: the component tree. Elements: every UI element as its own card, grouped by type.
+  // Design: the components and styles the whole project uses, whatever is on this page.
   const [mode, setModeState] = useState<Mode>(() => {
     try {
-      return localStorage.getItem(MODE_KEY) === "elements" ? "elements" : "components";
+      const saved = localStorage.getItem(MODE_KEY);
+      return saved === "elements" || (saved === "design" && designOn) ? saved : "components";
     } catch {
       return "components";
     }
@@ -320,6 +295,10 @@ export default function Canvas({
   const setMode = (next: Mode) => {
     setModeState(next);
     setEntered(null);
+    if (next === "design") {
+      setPalette(false);
+      setComposer(null);
+    }
     try {
       localStorage.setItem(MODE_KEY, next);
     } catch {
@@ -1044,7 +1023,7 @@ export default function Canvas({
   const [panning, setPanning] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e)) return;
+      if (isTyping(e) || mode === "design") return;
       if (e.key === " ") {
         space.current = e.type === "keydown";
         return;
@@ -1141,7 +1120,7 @@ export default function Canvas({
   // Delete, Cmd/Ctrl+D and Cmd/Ctrl+Z on the part selected at full size.
   const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true), openDraft) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
   useEffect(() => {
-    if (!composeOn || deletion || sharing) return;
+    if (!composeOn || deletion || sharing || mode === "design") return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1175,6 +1154,7 @@ export default function Canvas({
           backgroundImage: "radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)",
           backgroundSize: `${grid}px ${grid}px`,
           backgroundPosition: `${view.x}px ${view.y}px`,
+          visibility: mode === "design" ? "hidden" : undefined,
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -1332,7 +1312,24 @@ export default function Canvas({
         )}
       </div>
 
-      {focusCard && focusEl && (
+      {mode === "design" && (
+        <Suspense fallback={null}>
+          <DesignView
+            query={query}
+            onPage={components}
+            version={version}
+            background={background}
+            top={(toolbar.current?.offsetHeight ?? 40) + 32}
+            right={rightInset}
+            onShow={(el) => {
+              setMode("components");
+              onSelectElement(el);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {mode !== "design" && focusCard && focusEl && (
         <FocusView
           node={focusCard.node}
           el={focusEl}
@@ -1350,7 +1347,7 @@ export default function Canvas({
         />
       )}
 
-      {openDraft && (
+      {mode !== "design" && openDraft && (
         <DraftFocus
           draft={openDraft}
           background={background}
@@ -1391,6 +1388,7 @@ export default function Canvas({
                 [
                   ["components", tagged ? "Components" : "Parts"],
                   ["elements", "Elements"],
+                  ...(designOn ? [["design", "Design system"] as const] : []),
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -1417,7 +1415,7 @@ export default function Canvas({
             className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-white/35"
           />
         </label>
-        <div className="flex items-center rounded-md bg-white/5">
+        <div className={`items-center rounded-md bg-white/5 ${mode === "design" ? "hidden" : "flex"}`}>
           <button
             type="button"
             onClick={() => zoomCentre(0.8)}
@@ -1447,7 +1445,7 @@ export default function Canvas({
             <Maximize size={13} />
           </button>
         </div>
-        {composeOn && (
+        {composeOn && mode !== "design" && (
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"

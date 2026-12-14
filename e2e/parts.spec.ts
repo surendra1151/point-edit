@@ -397,3 +397,62 @@ test("a draft's card shows who made it and its status, and Share says what goes 
     await post({ action: "discard", draftId: draft.id });
   }
 });
+
+test("the Design system lists what the code uses, and approving is saved in the project", async ({ page }) => {
+  const dir = path.resolve(import.meta.dirname, "../apps/playground/.point-edit/design");
+  const before = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const mine = () => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => !before.includes(f)) : []);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // Not on the page, so it's rendered on its own.
+  const alone = at("components/E2eAlone.tsx");
+  fs.writeFileSync(alone, `export function E2eAlone() {\n  return <p className="rounded-lg bg-indigo-600 p-4 text-white">On my own</p>;\n}\n`);
+  try {
+    await page.goto("/?pointedit");
+    await page.getByRole("tab", { name: "Design system" }).click();
+    const view = page.getByRole("region", { name: "Design system" });
+    const components = view.getByRole("region", { name: "Components" });
+    const card = components.getByRole("article", { name: "ProjectCard" });
+    await expect(card).toContainText("src/components/ProjectGrid.tsx");
+    await expect(view.getByRole("region", { name: "Colors" }).getByRole("article", { name: "indigo-600" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add element" })).toHaveCount(0);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design.png` });
+    const own = components.getByRole("article", { name: "E2eAlone" });
+    await own.scrollIntoViewIfNeeded();
+    await expect(own.getByText("On my own")).toBeVisible();
+    await expect(own).toContainText("Not used");
+    if (process.env.SHOT) await own.screenshot({ path: `${process.env.SHOT}/design-alone.png` });
+
+    await card.getByRole("button", { name: "Approve ProjectCard" }).click();
+    await expect(card.getByRole("button", { name: /is approved/ })).toHaveAttribute("aria-pressed", "true");
+    expect(mine()).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, mine()[0]), "utf8"))).toMatchObject({ kind: "component", name: "ProjectCard" });
+
+    await view.getByRole("button", { name: /^Nearly the same/ }).click();
+    await expect(view.getByRole("article", { name: "rounded-md" })).toContainText("Nearly rounded-lg");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-close.png` });
+    await view.getByRole("article", { name: "#64748b" }).getByRole("button", { name: "#64748b", exact: true }).click();
+    const details = page.getByRole("dialog", { name: "#64748b" });
+    await expect(details).toContainText("slate-500");
+    await expect(details.getByRole("button", { name: "src/index.css:5" })).toBeVisible();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-details.png` });
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+
+    await view.getByRole("button", { name: /^Approved/ }).first().click();
+    await expect(view.getByRole("article")).toHaveCount(1 + before.length);
+    await card.getByRole("button", { name: /is approved/ }).click();
+    await expect.poll(mine).toHaveLength(0);
+
+    await view.getByRole("button", { name: /^Everything/ }).click();
+    await page.getByRole("textbox", { name: "Find a part of the page" }).fill("welcome");
+    await expect(components.getByRole("article")).toHaveCount(1);
+    await components.getByRole("button", { name: "Welcome", exact: true }).click();
+    await page.getByRole("button", { name: "Show on the canvas" }).click();
+    await expect(page.getByRole("tab", { name: "Components" })).toHaveAttribute("aria-selected", "true");
+    expect(errors).toEqual([]);
+  } finally {
+    for (const f of mine()) fs.rmSync(path.join(dir, f));
+    fs.rmSync(alone, { force: true });
+  }
+});

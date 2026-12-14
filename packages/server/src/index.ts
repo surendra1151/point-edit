@@ -19,3 +19,5 @@ export { createComposeService, classCandidates, draftDir, DRAFT_SYSTEM_PROMPT } 
 export { placeJsx, exportKind, importPath } from "./compose/place.js";
 export { moveJsx } from "./compose/move.js";
 export { elementJsx, blankComponent, ELEMENT_TEMPLATES } from "./compose/elements.js";
+export { createDesignService } from "./design/service.js";
+export { readAppTheme } from "./design/theme.js";

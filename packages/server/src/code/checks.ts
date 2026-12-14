@@ -63,7 +63,7 @@ export function parseCode(code: string, file: string): t.File {
 
 type Visitor = (node: t.Node, ancestors: t.Node[]) => void;
 
-function walk(node: unknown, visit: Visitor, ancestors: t.Node[] = []) {
+export function walk(node: unknown, visit: Visitor, ancestors: t.Node[] = []) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
     for (const child of node) walk(child, visit, ancestors);

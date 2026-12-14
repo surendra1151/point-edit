@@ -36,8 +36,12 @@ class Boundary extends Component<{ onError: (message: string) => void; children:
 }
 
 type Props = {
-  draft: Draft;
-  revision: number;
+  /** A draft, or a component of the project that can be shown on its own. */
+  draft: Pick<Draft, "id" | "previewUrl" | "css">;
+  /** The export to show. */
+  exported?: string;
+  /** Loads the file again when it changes. Without one, it shares the copy the page has loaded. */
+  revision?: number;
   width: number;
   maxHeight: number;
   background: string;
@@ -47,7 +51,7 @@ type Props = {
   onHeight?: (height: number) => void;
 };
 
-export default function DraftPreview({ draft, revision, width, maxHeight, background, live = false, onHeight }: Props) {
+export default function DraftPreview({ draft, exported = "default", revision, width, maxHeight, background, live = false, onHeight }: Props) {
   const host = useRef<HTMLDivElement | null>(null);
   const root = useRef<{ react: Root; frame: HTMLElement } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -105,12 +109,13 @@ export default function DraftPreview({ draft, revision, width, maxHeight, backgr
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    import(/* @vite-ignore */ `${draft.previewUrl}?t=${revision}`)
-      .then((mod: { default?: ComponentType }) => {
+    const url = revision === undefined ? draft.previewUrl : `${draft.previewUrl}?t=${revision}`;
+    import(/* @vite-ignore */ url)
+      .then((mod: Record<string, ComponentType | undefined>) => {
         if (cancelled || !root.current) return;
-        const Draft = mod.default;
+        const Draft = mod[exported];
         if (!Draft) {
-          setError("The draft has no default export.");
+          setError(exported === "default" ? "The draft has no default export." : `It no longer exports ${exported}.`);
           return;
         }
         root.current.react.render(
@@ -123,7 +128,7 @@ export default function DraftPreview({ draft, revision, width, maxHeight, backgr
     return () => {
       cancelled = true;
     };
-  }, [draft.previewUrl, revision]);
+  }, [draft.previewUrl, exported, revision]);
 
   return (
     <div

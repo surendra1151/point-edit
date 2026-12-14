@@ -16,6 +16,7 @@ vi.mock("@point-edit/server", () => ({
   createEditor: () => ({ handle: async () => ({ ok: false, reason: "error", error: "mocked" }) }),
   suggestCodeChange: async () => ({ ok: false, error: "mocked" }),
   writeCodeChange: async () => ({ ok: false, error: "mocked" }),
+  createDesignService: () => ({ handle: () => ({ ok: false, error: "mocked" }) }),
   createComposeService: () => ({ handle: async () => ({ ok: false, error: "mocked" }) }),
 }));
 
@@ -160,6 +161,7 @@ describe("runtime config", () => {
       agentEndpoint: "/__point-edit/agent",
       sourceEndpoint: "/__point-edit/source",
       codeEndpoint: "/__point-edit/code", composeEndpoint: "/__point-edit/compose",
+      designEndpoint: "/__point-edit/design",
     });
   });
 
