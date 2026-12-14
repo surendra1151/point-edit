@@ -1,0 +1,222 @@
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import type { CodeCheck, EditFailure, EditRequest, EditResponse, LineRange } from "@point-edit/core";
+import { resolveProjectFile, type createApplyService } from "./apply.js";
+import { failed, runChecks } from "./code/checks.js";
+import { gatherCodeContext } from "./code/context.js";
+import { writeCodeChange } from "./codeChange.js";
+import type { createComposeService } from "./compose/service.js";
+import { draftIdFrom } from "./compose/store.js";
+import { editPart } from "./compose/part.js";
+import { previewUrl } from "./compose/store.js";
+import { locate } from "./sourceView.js";
+
+/**
+ * The code panel's editor. It works on whole files: opens one with a revision
+ * (a hash of its content), and saves only over that same revision, so an edit
+ * made elsewhere meanwhile is never lost. Saves run the same checks as any
+ * code change. A syntax error is never written; other problems can be, if the
+ * user says so. Drafts go through the compose service, which keeps their
+ * imports, checks and CSS in step.
+ */
+
+const BOM = "﻿";
+const toEditor = (text: string) => text.replace(BOM, "").replace(/\r\n/g, "\n");
+/** Back to how the file was: its byte order mark and line endings. */
+const toFile = (code: string, before: string) =>
+  (before.startsWith(BOM) ? BOM : "") + (/\r\n/.test(before) ? code.replace(/\r?\n/g, "\r\n") : code);
+const revisionOf = (code: string) => createHash("sha1").update(code).digest("hex");
+
+const MAX_KEPT = 20;
+
+type Options = {
+  root: string;
+  apply: ReturnType<typeof createApplyService>;
+  compose?: ReturnType<typeof createComposeService> | null;
+  /** Compiles a written file through the dev server; throwing undoes the write. */
+  compile?: (file: string) => Promise<void>;
+};
+
+const error = (message: string): EditFailure => ({ ok: false, reason: "error", error: message });
+
+export function createEditor({ root, apply, compose, compile }: Options) {
+  /** What an undo puts back: a project file through the apply service, or a draft's earlier code. */
+  const saved = new Map<string, { file: string; draft?: { id: string; before: string; after: string } }>();
+  const remember = (id: string, value: { file: string; draft?: { id: string; before: string; after: string } }) => {
+    saved.set(id, value);
+    while (saved.size > MAX_KEPT) saved.delete(saved.keys().next().value as string);
+  };
+
+  async function read(
+    file: string,
+  ): Promise<{ raw: string; absolute?: string; draft?: { id: string; name: string; file: string } } | null> {
+    const draftId = draftIdFrom(file);
+    if (draftId) {
+      const draft = await compose?.codeOf(draftId);
+      return draft ? { raw: draft.code, draft: { id: draft.id, name: draft.name, file: draft.file } } : null;
+    }
+    const absolute = resolveProjectFile(root, file);
+    if (!absolute) return null;
+    try {
+      return { raw: fs.readFileSync(absolute, "utf8"), absolute };
+    } catch {
+      return null;
+    }
+  }
+
+  async function open(file: string, line?: number, column?: number): Promise<EditResponse> {
+    const now = await read(file);
+    if (!now) return error(`Couldn't open ${file}. Only JSX and TSX files inside the project can be edited here.`);
+    const code = toEditor(now.raw);
+    let component: LineRange | undefined;
+    let element: LineRange | undefined;
+    if (line && column) ({ component, element } = locate(code, file, line, column));
+    return { ok: true, action: "open", file, code, revision: revisionOf(code), component, element, draft: now.draft };
+  }
+
+  async function save(file: string, revision: string, edited: string, force: boolean): Promise<EditResponse> {
+    const now = await read(file);
+    if (!now) return error(`Couldn't read ${file}. It may have been moved or deleted.`);
+    const before = toEditor(now.raw);
+    const code = toEditor(edited);
+    if (revisionOf(before) !== revision) {
+      return {
+        ok: false,
+        reason: "conflict",
+        error: `${file} changed since you opened it.`,
+        code: before,
+        revision: revisionOf(before),
+      };
+    }
+    if (before === code) return { ok: true, action: "save", file, revision, checks: [] };
+
+    const refuse = (checks: CodeCheck[]): EditFailure | null => {
+      const problems = failed(checks);
+      const parse = problems.find((c) => c.id === "parse");
+      if (!problems.length || (force && !parse)) return null;
+      return {
+        ok: false,
+        reason: "checks",
+        error: parse ? "Not saved: the code has a syntax error." : `Not saved yet: ${problems.map((c) => c.label).join(", ")}.`,
+        checks,
+        canForce: !parse,
+      };
+    };
+
+    if (now.draft) {
+      const checks = await compose!.checkCode(now.draft.id, code);
+      const refused = refuse(checks);
+      if (refused) return refused;
+      const problem = await compose!.setCode(now.draft.id, code, checks);
+      if (problem) return error(problem);
+      const applyId = randomUUID();
+      remember(applyId, { file, draft: { id: now.draft.id, before, after: code } });
+      const updated = (await compose!.codeOf(now.draft.id)) ?? undefined;
+      return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId, updated };
+    }
+
+    const absolute = now.absolute!;
+    const checks = await runChecks({
+      root,
+      file,
+      absolute,
+      before,
+      after: code,
+      packages: gatherCodeContext(root, absolute, "").packages,
+      byHand: true,
+    });
+    const refused = refuse(checks);
+    if (refused) return refused;
+    const plan = apply.planRewrite(file, toFile(code, now.raw));
+    if ("error" in plan) return error(plan.error);
+    const written = await writeCodeChange(apply, plan.planId, compile);
+    if (!written.ok) return error(written.error);
+    if (written.action !== "write") return error("The dev server gave an unexpected answer.");
+    remember(written.applyId, { file });
+    return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId: written.applyId };
+  }
+
+  const draftOfFile = (file: string) => /^\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file)?.[1];
+  const UNUSED = /never (?:used|read)|is defined but|unused/i;
+  /**
+   * A change made on the preview. It's written at once, so nothing that
+   * fails a check gets through, except a name it leaves unused.
+   */
+  async function part({ target, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
+    if (!compose) return error("Editing on the preview needs AI on in the Vite plugin options.");
+    if ("draftId" in target) await compose.codeOf(target.draftId);
+    // Deleting or copying a component means its use in the parent; its text and size are its own.
+    const own = "file" in target ? { ...target, usage: undefined } : target;
+    const at = compose.spotIn(edit.do === "text" || edit.do === "size" ? own : target, "replace");
+    if ("error" in at)
+      return error(
+        /list/i.test(at.error) && edit.do !== "text"
+          ? "It's made from a list, once per item. Change the list in the code instead."
+          : at.error,
+      );
+    // A page component used in a draft: the draft's code as it is, not its preview file's.
+    const inDraft = !at.draft && draftOfFile(at.file);
+    const draft = inDraft && (await compose.codeOf(inDraft));
+    const spots = [draft ? { ...at, file: draft.file, code: draft.code, draft } : at];
+    if (edit.do === "text" && owner) {
+      const use = compose.spotIn(owner, "replace");
+      if (!("error" in use)) spots.push(use);
+    }
+    let problem = "";
+    for (const [i, spot] of spots.entries()) {
+      const usage = "file" in target && target.usage && edit.do !== "text" && edit.do !== "size";
+      const done = editPart(spot, edit, i || usage ? undefined : tag);
+      if ("error" in done) {
+        problem ||= done.error;
+        continue;
+      }
+      const file = spot.draft ? previewUrl(spot.draft).slice(1) : spot.file;
+      const revision = revisionOf(toEditor(spot.code));
+      let result = await save(file, revision, done.code, false);
+      if (!result.ok && result.reason === "checks" && result.canForce) {
+        const problems = failed(result.checks).flatMap((c) => c.problems);
+        if (!problems.every((p) => UNUSED.test(p))) return { ...result, error: problems.find((p) => !UNUSED.test(p))! };
+        result = await save(file, revision, done.code, true);
+        if (result.ok && result.action === "save") result.note = `Left over in the code: ${problems[0]}`;
+      }
+      return result;
+    }
+    return error(problem);
+  }
+
+  async function undo(applyId: string): Promise<EditResponse> {
+    const entry = saved.get(applyId);
+    if (!entry) return error("Nothing to undo for that save (the dev server may have restarted).");
+    if (entry.draft) {
+      const { id, before, after } = entry.draft;
+      const draft = await compose?.codeOf(id);
+      if (!draft) return error("That draft is gone.");
+      if (draft.code !== after) return error("The draft was changed after that save, so it can't be undone here.");
+      const problem = await compose!.setCode(id, before, await compose!.checkCode(id, before));
+      if (problem) return error(problem);
+    } else {
+      const result = apply.undo(applyId);
+      if ("error" in result) return error(result.error);
+    }
+    saved.delete(applyId);
+    const now = await read(entry.file);
+    const updated = entry.draft && ((await compose?.codeOf(entry.draft.id)) ?? undefined);
+    return { ok: true, action: "undo", file: entry.file, revision: revisionOf(toEditor(now?.raw ?? "")), updated };
+  }
+
+  async function handle(request: EditRequest): Promise<EditResponse> {
+    try {
+      if (request?.action === "open" && typeof request.file === "string")
+        return await open(request.file, request.line, request.column);
+      if (request?.action === "save" && typeof request.file === "string" && typeof request.code === "string")
+        return await save(request.file, String(request.revision), request.code, request.force === true);
+      if (request?.action === "part" && request.target && request.edit) return await part(request);
+      if (request?.action === "undo") return await undo(String(request.applyId));
+      return error("Malformed request.");
+    } catch (err) {
+      return error(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return { handle };
+}

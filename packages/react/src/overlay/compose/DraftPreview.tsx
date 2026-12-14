@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Draft } from "@point-edit/core";
 import { draftRoots } from "../../inspect/componentInfo";
@@ -43,14 +43,19 @@ type Props = {
   background: string;
   /** Full size: you can select its parts, or use it and scroll it. Otherwise it's a picture-like thumbnail. */
   live?: boolean;
+  /** Its height at full size, as it changes. */
+  onHeight?: (height: number) => void;
 };
 
-export default function DraftPreview({ draft, revision, width, maxHeight, background, live = false }: Props) {
+export default function DraftPreview({ draft, revision, width, maxHeight, background, live = false, onHeight }: Props) {
   const host = useRef<HTMLDivElement | null>(null);
   const root = useRef<{ react: Root; frame: HTMLElement } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [height, setHeight] = useState(120);
   const scale = width / FRAME_W;
+  const tell = useRef(onHeight);
+  tell.current = onHeight;
+  useLayoutEffect(() => tell.current?.(Math.max(60, height)), [height]);
 
   useEffect(() => {
     const el = host.current;

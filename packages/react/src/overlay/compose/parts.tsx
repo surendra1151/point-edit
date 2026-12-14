@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CopyPlus, Loader2, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, CopyPlus, Loader2, Trash2, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
 import { freeHolder } from "./free";
+import type { Resize } from "./resize";
 
 /**
  * Working with the parts of a component at full size, on the page or in a
@@ -86,8 +87,16 @@ export type PartTools = {
   /** Opens "Copy to… / Move to…" for the selected part; null when the whole component is selected. */
   onSend: ((e: React.MouseEvent) => void) | null;
   onTidy: () => void;
+  /** Null when the selected part can't go: a draft's outer element. */
+  onDuplicate: (() => void) | null;
+  onDelete: (() => void) | null;
+  onText: (el: Element, from: string, to: string) => void;
+  onResize: (el: Element, size: Resize) => void;
+  say: (message: string) => void;
   tidying: boolean;
 };
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 const tool =
   "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-35";
@@ -121,6 +130,16 @@ export function PartToolbar({ tools }: { tools: PartTools }) {
             <CopyPlus size={13} /> Copy or move…
           </button>
         </>
+      )}
+      {tools.onDuplicate && (
+        <button type="button" aria-label="Duplicate" title={`Duplicate (${MOD}D)`} onClick={tools.onDuplicate} className={tool}>
+          <Copy size={13} />
+        </button>
+      )}
+      {tools.onDelete && (
+        <button type="button" aria-label="Delete" title="Delete (Delete key)" onClick={tools.onDelete} className={tool}>
+          <Trash2 size={13} />
+        </button>
       )}
       <button
         type="button"

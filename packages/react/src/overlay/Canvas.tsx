@@ -23,6 +23,7 @@ import {
   usagesOf,
 } from "./compose/elements";
 import type { PartTools } from "./compose/parts";
+import { useEdits } from "./compose/useEdits";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
@@ -740,6 +741,17 @@ export default function Canvas({
     review(fileOfEnd(target, drop.position), run, measured(scope, request ? null : problems));
   };
 
+  const edits = useEdits({
+    endOf: (el) => {
+      const end = endOf(el);
+      return end && strip(end);
+    },
+    componentRoot,
+    upsert,
+    onSelect: onSelectElement,
+    say: setNote,
+  });
+
   const [tidying, setTidying] = useState(false);
   const tidy = async (root: Element) => {
     const end = endOf(root);
@@ -830,7 +842,14 @@ export default function Canvas({
     if (!composeOn) return undefined;
     const part = taggedAt(selected);
     const inside = Boolean(root && part && part !== root && root.contains(part));
+    // A draft's outer element is the draft: its card discards it.
+    const loose = inside || Boolean(part && part === root && !draftIdOf(sourceOf(part)?.file));
     return {
+      onDuplicate: loose ? () => edits.duplicate(part!) : null,
+      onDelete: loose ? () => edits.remove(part!) : null,
+      onText: edits.retype,
+      onResize: edits.resize,
+      say: setNote,
       // A free position has no earlier or later.
       canStep: (by) => Boolean(inside && !isPlacedFreely(part!) && stepFrom(part!, by)),
       onStep: (by) => {
@@ -996,6 +1015,7 @@ export default function Canvas({
 
   // Drag the background (or anything while holding Space, or with the middle button) to pan.
   const space = useRef(false);
+  const zoomsPreview = useRef(false);
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const [panning, setPanning] = useState(false);
   useEffect(() => {
@@ -1006,6 +1026,8 @@ export default function Canvas({
         return;
       }
       if (e.type !== "keydown" || e.metaKey || e.ctrlKey || e.altKey) return;
+      // A full-size preview is open: these zoom it, not the board behind.
+      if (zoomsPreview.current && e.key !== "Escape") return;
       if (e.shiftKey && (e.key === "!" || e.code === "Digit1")) {
         e.preventDefault();
         fit();
@@ -1089,7 +1111,28 @@ export default function Canvas({
   const openDraft = draftOpen ? shownDrafts.find((d) => d.id === draftOpen) : undefined;
   const focusCard = focus ? byKey.get(focus.key) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
+  zoomsPreview.current = Boolean((focusCard && focusEl) || openDraft);
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
+
+  // Delete, Cmd/Ctrl+D and Cmd/Ctrl+Z on the part selected at full size.
+  const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true)) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
+  useEffect(() => {
+    if (!composeOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.altKey || e.repeat) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.shiftKey && key === "z" && edits.canUndo()) edits.undo();
+      else if (mod && !e.shiftKey && key === "d" && openTools) openTools.onDuplicate?.();
+      else if (!mod && (key === "delete" || key === "backspace") && openTools) {
+        if (openTools.onDelete) openTools.onDelete();
+        else setNote(openDraft ? "That's the whole draft. Discard it from its card." : "Select a part to delete first.");
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
   const grid = 24 * view.k;
@@ -1274,7 +1317,7 @@ export default function Canvas({
           registerDrop={registerDrop}
           onShowPage={onShowPage}
           onClose={() => setFocus(null)}
-          tools={sourceOf(focusEl) ? toolsFor(focusEl) : undefined}
+          tools={sourceOf(focusEl) ? openTools : undefined}
           onMove={composeOn ? (el, drop) => void moveElement(el, drop) : undefined}
         />
       )}
@@ -1289,7 +1332,7 @@ export default function Canvas({
           onClose={() => setDraftOpen(null)}
           dragging={elementDrag}
           registerDrop={registerDrop}
-          tools={toolsFor(draftRootEl(openDraft.id, true))}
+          tools={openTools}
           onMove={(el, drop) => void moveElement(el, drop)}
         />
       )}
@@ -1298,7 +1341,7 @@ export default function Canvas({
         role="toolbar"
         aria-label="Canvas tools"
         style={{ maxWidth: `calc(100vw - 2rem - ${rightInset}px)` }}
-        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-2 py-1.5 text-xs shadow-2xl backdrop-blur"
+        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-1.5 py-1.5 text-xs shadow-2xl backdrop-blur"
       >
         <nav aria-label="Where you are" className="flex items-center gap-1 pl-1 font-semibold">
           {topLabel && !groups ? (
@@ -1335,14 +1378,14 @@ export default function Canvas({
             </div>
           )}
         </nav>
-        <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
+        <label className="flex min-w-16 max-w-44 flex-1 basis-16 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
           <Search size={13} className="text-white/40" />
           <input
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Find a part…"
             aria-label="Find a part of the page"
-            className="w-36 bg-transparent text-xs text-white outline-none placeholder:text-white/35"
+            className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-white/35"
           />
         </label>
         <div className="flex items-center rounded-md bg-white/5">
@@ -1515,6 +1558,11 @@ export default function Canvas({
           className="absolute bottom-[136px] left-4 max-w-[420px] rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl"
         >
           {note}
+          {note === edits.undoable && (
+            <button type="button" onClick={edits.undo} className="ml-2 font-semibold text-amber-300 hover:text-amber-200">
+              Undo
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setNote(null)}

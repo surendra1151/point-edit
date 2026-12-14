@@ -1,0 +1,230 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+
+// Deleting, duplicating, retyping and resizing on the preview write real files; they're put back afterwards.
+const at = (file: string) => path.resolve(import.meta.dirname, "../apps/playground/src", file);
+const WELCOME = at("components/Welcome.tsx");
+const FILES = [WELCOME, at("App.tsx"), at("components/ProjectGrid.tsx")].map((file) => ({
+  file,
+  code: fs.readFileSync(file, "utf8"),
+}));
+const welcome = () => fs.readFileSync(WELCOME, "utf8");
+const original = FILES[0].code;
+
+test.describe.configure({ mode: "serial" });
+test.afterEach(() => {
+  for (const { file, code } of FILES) if (fs.readFileSync(file, "utf8") !== code) fs.writeFileSync(file, code);
+});
+
+const status = (page: Page) => page.getByRole("status").filter({ hasText: /./ });
+const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Layout" });
+
+async function openFull(page: Page, name: string) {
+  await page.goto("/?pointedit");
+  await page
+    .getByRole("treeitem", { name, exact: true })
+    .first()
+    .getByRole("button", { name: `Select ${name}` })
+    .click();
+  const full = page.getByRole("region", { name: `${name}, full size` });
+  await expect(full.locator("[data-screen]")).toBeVisible();
+  return full;
+}
+
+/** Where a live-page element shows in the preview of `root`. */
+async function spot(page: Page, root: string, selector: string, text?: string) {
+  const at = await page.evaluate(
+    ([root, selector, text]) => {
+      const top = Array.from(document.querySelectorAll(root)).find((e) => !e.closest("[data-point-edit-overlay]"))!;
+      const el = Array.from(top.querySelectorAll(selector)).find((e) => !text || e.textContent === text)!;
+      const o = top.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return {
+        x: (r.left - o.left) / o.width,
+        y: (r.top - o.top) / o.height,
+        w: r.width / o.width,
+        h: r.height / o.height,
+        px: r.width,
+      };
+    },
+    [root, selector, text] as const,
+  );
+  const s = (await page.locator("[data-screen]").boundingBox())!;
+  return { x: s.x + at.x * s.width, y: s.y + at.y * s.height, w: at.w * s.width, h: at.h * s.height, px: at.px };
+}
+const SECTION = "section:has(> h2.text-3xl)";
+
+test("Delete takes the selected part out of the code at once, and Cmd+Z and Undo bring it back", async ({ page }) => {
+  const full = await openFull(page, "Welcome");
+  const docs = await spot(page, SECTION, "button", "Read the docs");
+  await page.mouse.click(docs.x + 20, docs.y + 10);
+  await page.keyboard.press("Delete");
+  await expect(status(page)).toContainText("Deleted the button", { timeout: 15_000 });
+  expect(welcome()).not.toContain("Read the docs");
+  expect(welcome()).toContain("New project");
+  await expect(page.getByRole("button", { name: "Read the docs" })).toHaveCount(0);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/delete.png` });
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(status(page)).toContainText("Undone");
+  expect(welcome()).toBe(original);
+
+  // Two quick ones, by key and by button: each hits its own part.
+  await expect(page.getByRole("button", { name: "Read the docs" })).toBeAttached();
+  await page.waitForTimeout(500);
+  await page.mouse.click(docs.x + 20, docs.y + 10);
+  await page.keyboard.press("Backspace");
+  const text = await spot(page, SECTION, "p");
+  await page.mouse.click(text.x + 20, text.y + 5);
+  await toolbar(page).getByRole("button", { name: "Delete" }).click();
+  await expect(status(page)).toContainText("Deleted the text", { timeout: 15_000 });
+  expect(welcome()).not.toContain("Read the docs");
+  expect(welcome()).not.toContain("Three deploys");
+  expect(welcome()).toContain("New project");
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(welcome).toContain("Three deploys");
+  await expect(full).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(welcome).toBe(original);
+});
+
+test("a whole component goes from its parent's code; what a list makes is refused", async ({ page }) => {
+  await openFull(page, "Welcome");
+  await page.keyboard.press("Delete");
+  await expect(status(page)).toContainText("Deleted", { timeout: 15_000 });
+  const app = fs.readFileSync(FILES[1].file, "utf8");
+  expect(app).not.toContain("<Welcome />");
+  expect(app).not.toContain("import Welcome");
+  expect(welcome()).toBe(original);
+  await expect(page.getByRole("region", { name: "Welcome, full size" })).toHaveCount(0);
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => fs.readFileSync(FILES[1].file, "utf8")).toBe(FILES[1].code);
+
+  await openFull(page, "ProjectCard");
+  await page.keyboard.press("Delete");
+  await expect(status(page)).toContainText("made from a list");
+  expect(fs.readFileSync(FILES[2].file, "utf8")).toBe(FILES[2].code);
+});
+
+test("double-click retypes text in place", async ({ page }) => {
+  const full = await openFull(page, "Welcome");
+  const h2 = await spot(page, SECTION, "h2");
+  await page.mouse.dblclick(h2.x + 30, h2.y + h2.h / 2);
+  const field = full.getByRole("textbox", { name: "Text" });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Welcome back, Sam");
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/text.png` });
+  // Keys are text here, not shortcuts.
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("Good day, Kim");
+  await page.keyboard.press("Enter");
+  await expect(status(page)).toContainText("Changed the text", { timeout: 15_000 });
+  expect(welcome()).toBe(original.replace("Welcome back, Sam", "Good day, Kim"));
+  await expect(page.getByRole("heading", { name: "Good day, Kim" })).toBeVisible();
+
+  // Escape leaves it alone, and keeps the view open.
+  await page.mouse.dblclick(h2.x + 30, h2.y + h2.h / 2);
+  await page.keyboard.type("Nope");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(full).toBeVisible();
+  expect(welcome()).not.toContain("Nope");
+});
+
+test("duplicates a part, and drags an edge to a size on the scale", async ({ page }) => {
+  const full = await openFull(page, "Welcome");
+  const docs = await spot(page, SECTION, "button", "Read the docs");
+  await page.mouse.click(docs.x + 20, docs.y + 10);
+  const edge = full.locator("[data-resize=width]");
+  await expect(edge).toBeAttached();
+  const handle = (await edge.boundingBox())!;
+  const by = 60 * (docs.w / docs.px);
+  await page.mouse.move(handle.x + 4, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 4 + by, handle.y + handle.height / 2, { steps: 6 });
+  await expect(full).toContainText(/w-\d+ · \d+px/);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/resize.png` });
+  const size = Number(/w-(\d+) ·/.exec((await full.textContent())!)![1]);
+  await page.mouse.up();
+  await expect(status(page)).toContainText("Resized", { timeout: 15_000 });
+  expect(welcome()).toContain(`px-5 py-2.5 font-semibold w-${size}"`);
+  await expect.poll(async () => Math.round((await spot(page, SECTION, "button", "Read the docs")).px)).toBe(size * 4);
+
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(status(page)).toContainText("Duplicated", { timeout: 15_000 });
+  expect(welcome().match(/Read the docs/g)).toHaveLength(2);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(welcome).not.toMatch(/Read the docs[\s\S]*Read the docs/);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(welcome).toBe(original);
+});
+
+test("edits a draft the same way, and a page component placed in it", async ({ page }) => {
+  const name = `E2eParts${Date.now() % 100000}`;
+  await page.goto("/?pointedit");
+  const post = (url: string, body: object) =>
+    page.evaluate(
+      async ([url, body]) => {
+        const r = await fetch(url as string, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return r.json();
+      },
+      [url, body] as const,
+    );
+  const { draft } = (await post("/__point-edit/compose", { action: "blank", name })) as { draft: { id: string; file: string } };
+  const code = async () => {
+    const { drafts } = (await post("/__point-edit/compose", { action: "list" })) as { drafts: { id: string; code: string }[] };
+    return drafts.find((d) => d.id === draft.id)!.code;
+  };
+  try {
+    const target = { draftId: draft.id };
+    await post("/__point-edit/compose", {
+      action: "element",
+      element: { kind: "heading", className: "text-2xl" },
+      target,
+      position: "inside-end",
+    });
+    await post("/__point-edit/compose", {
+      action: "place",
+      source: { file: "src/components/Welcome.tsx", line: 3, column: 5, component: "Welcome" },
+      target,
+      position: "inside-end",
+    });
+    expect(await code()).toContain("<Welcome />");
+    await page.reload();
+    await page.getByRole("button", { name: `Open ${name} full size` }).click();
+    const full = page.getByRole("region", { name: `Draft ${name}, full size` });
+    const heading = full.locator("[data-frame] h2").first();
+    await expect(heading).toBeVisible();
+    const was = (await heading.textContent())!;
+
+    let box = (await heading.boundingBox())!;
+    await page.mouse.dblclick(box.x + 10, box.y + box.height / 2);
+    await expect(full.getByRole("textbox", { name: "Text" })).toHaveValue(was);
+    await page.keyboard.type("Prices");
+    await page.keyboard.press("Enter");
+    await expect(full.locator("[data-frame]").getByRole("heading", { name: "Prices" })).toBeVisible({ timeout: 15_000 });
+    expect(await code()).toContain(">Prices<");
+
+    // Its own part, then the page component: only its use in the draft goes.
+    await expect(status(page)).toContainText("Changed the text");
+    await page.waitForTimeout(300);
+    const used = full.locator("[data-frame] section section");
+    box = (await used.boundingBox())!;
+    await page.mouse.click(box.x + 3, box.y + box.height - 4);
+    await page.keyboard.press("Delete");
+    await expect(used).toHaveCount(0, { timeout: 15_000 });
+    expect(await code()).not.toContain("Welcome");
+    expect(welcome()).toBe(original);
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await expect(used).toHaveCount(1, { timeout: 15_000 });
+    expect(await code()).toContain("<Welcome />");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/draft-parts.png` });
+  } finally {
+    await post("/__point-edit/compose", { action: "discard", draftId: draft.id });
+  }
+});

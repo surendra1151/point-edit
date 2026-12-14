@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FilePlus2, Link2, Loader2, Maximize2, Plus, Sparkles, SquareDashed, Trash2, X } from "lucide-react";
 import type { ComposeEnd, ComposeRequest, ComposeResponse, Draft, PlacePosition, WireBehaviour } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
@@ -9,8 +9,10 @@ import type { DropResolver } from "../FocusView";
 import { isTyping } from "../../inspect/events";
 import { partAt } from "./elements";
 import { dropAt, type DropOptions } from "./free";
+import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
 import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
+import { useZoom, ZoomControls } from "../zoom";
 
 /**
  * Compose on the canvas: describe a component and the AI drafts it (checked
@@ -442,16 +444,25 @@ export function DraftFocus(props: DraftFocusProps) {
   const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, tools, onMove } = props;
   const HEADER = 44;
   const PAD = 24;
-  const width = Math.min(FRAME_W, area.width - PAD * 2);
   const [trying, setTrying] = useState(false);
+  const [height, setHeight] = useState(120);
+  const zoom = useZoom({
+    content: { width: FRAME_W, height },
+    // Without the header and the dashed border.
+    frame: { width: area.width - 4, height: area.height - HEADER - 4 },
+    pad: PAD,
+    top: true,
+    id: draft.id,
+    using: trying,
+  });
   const [hover, setHover] = useState<Element | null>(null);
   const layer = useRef<HTMLDivElement | null>(null);
-  const body = useRef<HTMLDivElement | null>(null);
+  const body = zoom.frameProps.ref;
   /** The draft's own outer element, inside its preview's shadow root. */
   const draftRoot = useCallback(
     () =>
       body.current?.querySelector(`[data-draft-preview="${draft.id}"]`)?.shadowRoot?.querySelector("[data-frame] > *") ?? null,
-    [draft.id],
+    [draft.id, body],
   );
   const resolve = useCallback<DropResolver>(
     (x, y, options) => {
@@ -468,7 +479,7 @@ export function DraftFocus(props: DraftFocusProps) {
             : null;
       return hit && { ...hit, scope: root };
     },
-    [draftRoot],
+    [draftRoot, body],
   );
   useEffect(() => {
     registerDrop?.(resolve);
@@ -520,12 +531,22 @@ export function DraftFocus(props: DraftFocusProps) {
       />
     );
   };
+  const [words, setWords] = useState<Words | null>(null);
+  useEffect(() => setWords(null), [draft.revision, trying]);
+  const inLayer = (r: DOMRect) => ({
+    left: r.left - (origin?.left ?? 0),
+    top: r.top - (origin?.top ?? 0),
+    width: r.width,
+    height: r.height,
+  });
+
   // Outlines are measured while rendering: measure again once the preview has drawn.
   const [, redraw] = useState(0);
   useEffect(() => {
     const t = window.setTimeout(() => redraw((n) => n + 1), 80);
     return () => window.clearTimeout(t);
   }, [selected, draft.revision, area.width]);
+  useLayoutEffect(() => redraw((n) => n + 1), [zoom.scale, zoom.x, zoom.y]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !isTyping(e) && onClose();
@@ -546,9 +567,6 @@ export function DraftFocus(props: DraftFocusProps) {
           </span>
           <span className="truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
           <span className="truncate text-white/45">{draft.file}</span>
-          <span className="shrink-0 font-mono text-[11px] text-white/40">
-            {width < FRAME_W ? `${Math.round((width / FRAME_W) * 100)}%` : "actual size"}
-          </span>
           <span className="flex-1" />
           {tools && !trying && <PartToolbar tools={tools} />}
           <button
@@ -569,33 +587,64 @@ export function DraftFocus(props: DraftFocusProps) {
             <X size={14} />
           </button>
         </header>
-        <div ref={body} className="relative flex flex-1 justify-center overflow-auto" style={{ padding: PAD }}>
-          <div className="relative h-max">
+        <div {...zoom.frameProps} className={`relative flex-1 overflow-hidden ${zoom.cursor}`}>
+          <div className="absolute" style={{ left: zoom.x, top: zoom.y }}>
             <DraftPreview
               draft={draft}
               revision={draft.revision}
-              width={width}
+              width={FRAME_W * zoom.scale}
               maxHeight={Infinity}
               background={background}
               live
+              onHeight={setHeight}
             />
             <div
               ref={layer}
               role={trying ? undefined : "application"}
-              aria-label={trying ? undefined : `Parts of ${draft.name}: click to select, drag to move`}
-              className={`absolute inset-0 ${trying ? "pointer-events-none" : parts.drag ? "cursor-grabbing" : "cursor-crosshair"}`}
+              aria-label={
+                trying ? undefined : `Parts of ${draft.name}: click to select, drag to move, double-click text to change it`
+              }
+              className={`absolute inset-0 ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : "cursor-crosshair")}`}
               {...parts.handlers}
               onPointerMove={(e) => {
                 parts.handlers.onPointerMove(e);
                 setHover(hit(e.clientX, e.clientY));
               }}
               onPointerLeave={() => setHover(null)}
+              onDoubleClick={(e) => {
+                const part = hit(e.clientX, e.clientY);
+                const found = part && wordsAt(part, e.clientX, e.clientY, (r) => r);
+                if (found) setWords(found);
+                else tools?.say("There's no text there to change.");
+              }}
             >
               {!trying && isMine && outline(selected, "2px solid #fbbf24")}
-              {!trying && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {!trying && !words && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {tools && !trying && isMine && selected?.isConnected && !parts.drag && !words && (
+                <ResizeHandles
+                  el={selected}
+                  box={inLayer(selected.getBoundingClientRect())}
+                  scale={zoom.scale}
+                  onResize={tools.onResize}
+                />
+              )}
+              {words && tools && (
+                <TextEdit
+                  key={words.from}
+                  words={words}
+                  place={inLayer}
+                  scale={zoom.scale}
+                  background={background}
+                  onDone={(text) => {
+                    setWords(null);
+                    if (text !== null) tools.onText(words.el, words.from, text);
+                  }}
+                />
+              )}
               {insertion && origin && <InsertionMark insertion={insertion} origin={origin} />}
             </div>
           </div>
+          <ZoomControls zoom={zoom} />
         </div>
       </section>
       {parts.drag && <MoveChip drag={parts.drag} />}

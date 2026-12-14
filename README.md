@@ -53,6 +53,9 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 | `Shift+1`, `+` / `-` | Canvas: fit everything, zoom in / out |
 | `Cmd/Ctrl+K` | Focus the command bar (type `/` for commands) |
 | `↑` / `↓` | Select parent / first child |
+| `Delete` / `Backspace` | Full-size view: delete the selected part |
+| `Cmd/Ctrl+D` | Full-size view: duplicate it |
+| `Cmd/Ctrl+Z` | Canvas: undo the last change made on the preview |
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
 | `/select <name>` | Select a component by name |
@@ -69,6 +72,29 @@ No key yet? The dev server answers a few requests with built-in demo patches, so
 Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_API_KEY`. The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs); set `POINT_EDIT_MODEL` / `POINT_EDIT_BASE_URL` for another OpenAI-compatible provider.
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
+
+### Editing on the full-size view
+
+Select a part in a full-size view, on the page or in a draft, and change it right there:
+
+- **Delete** it with `Delete`, `Backspace` or the trash button. Its condition (`{open && …}`) and imports only it used go too. With the whole component selected, its use in the parent goes and its file stays.
+- **Duplicate** it with `Cmd/Ctrl+D` or the copy button. The copy goes right after it.
+- **Change its text** by double-clicking the words. `Enter` or a click elsewhere saves, `Esc` doesn't. Text passed to a component (`<Card label="Total" />`) is changed where it's passed.
+- **Resize** it by dragging its edges or corner. Sizes snap to the Tailwind scale, and to `w-full` at the container's edge.
+
+The change is checked, then written at once; **Undo** or `Cmd/Ctrl+Z` takes it back. When it would break the code, nothing is written and you see why. Items made from a list and text that comes from data are changed in the code instead. If the code is shared by several copies on the page, they all change, and the message says how many. This needs AI turned on in the plugin options, though no AI is used.
+
+### Zooming the full-size view
+
+A card opens fitted to the screen. Scroll the mouse wheel to zoom at the pointer (10% to 800%), or use a pinch, `+` / `-`, or the buttons in the corner. To move around, drag the empty area, or drag anywhere with Space or the middle mouse button. `0` or **Fit** shows it all again, and the percentage goes to actual size. Selecting, dragging and dropping work at any zoom. While **Try it** is on in a draft, the wheel moves around instead, and Cmd/Ctrl + wheel zooms.
+
+### Editing the code
+
+Select anything and press **Edit** on its code (or double-click it) to change the source right there, with or without AI. The editor takes the inspector's place, next to the page or the card, and follows what you select.
+
+- **Component or whole file.** It opens on the selected component with the element's lines marked; **Whole file** shows imports, types and helpers too. Drafts work the same way.
+- **Save** (Cmd/Ctrl+S) runs the parse, type, lint, React, safety and accessibility checks, writes the file, and the page hot-reloads. A syntax error is never written. Other problems are marked on their lines and wait for **Save anyway**. **Undo save** puts the file back.
+- **Nothing gets lost.** Unsaved edits survive a reload. If the file changed on disk since you opened it, you choose which version to keep. If a save stops the file compiling or blanks the page, the file is put back and your text stays in the editor.
 
 ### Apply to code and Send to editor
 

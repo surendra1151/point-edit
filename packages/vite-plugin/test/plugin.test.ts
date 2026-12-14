@@ -13,6 +13,7 @@ vi.mock("@point-edit/server", () => ({
   createAgentHub: () => ({ handle: () => ({ ok: true, tasks: [] }) }),
   createMcpHandler: () => async () => {},
   readSourceView: () => ({ ok: false, error: "mocked" }),
+  createEditor: () => ({ handle: async () => ({ ok: false, reason: "error", error: "mocked" }) }),
   suggestCodeChange: async () => ({ ok: false, error: "mocked" }),
   writeCodeChange: async () => ({ ok: false, error: "mocked" }),
   createComposeService: () => ({ handle: async () => ({ ok: false, error: "mocked" }) }),

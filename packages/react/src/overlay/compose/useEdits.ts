@@ -1,0 +1,171 @@
+import { useRef, useState } from "react";
+import type { ComposeEnd, Draft, PartEdit } from "@point-edit/core";
+import { POINT_EDIT } from "../../config";
+import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
+import { ask, pageBroke } from "../editing";
+import { nameOf, taggedAt } from "./elements";
+import { freeHolder } from "./free";
+import { sizedOf, type Resize } from "./resize";
+
+/**
+ * Changes made right on the preview: delete, duplicate, retype, resize. Each
+ * is written at once after the checks pass, and each can be undone.
+ */
+
+const KEY = "pe:undo";
+type Entry = { applyId: string; what: string };
+
+/** Kept for the tab: a change to some files reloads the whole page. */
+function kept(): Entry[] {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(KEY) ?? "[]") as Entry[];
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Once the page shows the new code its tags are right again; until then another edit could hit the wrong line. */
+function nextUpdate(el: Element) {
+  let seen = false;
+  const tagged = (n: Node) =>
+    n instanceof Element && (n.matches(`[${POINT_EDIT.attr}]`) || n.querySelector(`[${POINT_EDIT.attr}]`));
+  const observer = new MutationObserver((list) => {
+    seen ||= list.some((m) => m.type === "attributes" || [...m.addedNodes, ...m.removedNodes].some(tagged));
+  });
+  for (const root of [document, ...draftRoots])
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: [POINT_EDIT.attr] });
+  return async (wait: boolean) => {
+    const until = Date.now() + 2000;
+    while (wait && !seen && el.isConnected && Date.now() < until) await new Promise((r) => setTimeout(r, 30));
+    if (wait) await new Promise((r) => setTimeout(r, 60));
+    observer.disconnect();
+  };
+}
+
+type Options = {
+  endOf: (el: Element) => ComposeEnd | null;
+  componentRoot: (el: Element) => Element;
+  upsert: (draft: Draft) => void;
+  onSelect: (el: Element) => void;
+  say: (message: string) => void;
+};
+
+export function useEdits({ endOf, componentRoot, upsert, onSelect, say }: Options) {
+  const stack = useRef<Entry[]>(kept());
+  /** The message that Undo goes with. */
+  const [undoable, setUndoable] = useState<string | null>(null);
+  const keep = (next: Entry[]) => {
+    stack.current = next.slice(-30);
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(stack.current));
+    } catch {
+      // Blocked storage: undo then lasts until the page reloads.
+    }
+  };
+  // One at a time, in order: each changes lines the next one counts on.
+  const queue = useRef(Promise.resolve());
+  const enqueue = (job: () => Promise<void>) => {
+    queue.current = queue.current.then(job).catch((err: unknown) => say(err instanceof Error ? err.message : String(err)));
+  };
+  const show = (draft: Draft | undefined) => {
+    if (draft) upsert(draft);
+    else window.dispatchEvent(new Event("pe:written"));
+  };
+
+  const undoNow = async () => {
+    const last = stack.current[stack.current.length - 1];
+    if (!last) return say("Nothing to undo.");
+    keep(stack.current.slice(0, -1));
+    const updated = nextUpdate(document.body);
+    const r = await ask({ action: "undo", applyId: last.applyId });
+    if (!r.ok) say(`Couldn't undo “${last.what}”: ${r.error}`);
+    else if (r.action === "undo") {
+      show(r.updated);
+      say(`Undone: ${last.what}.`);
+    }
+    await updated(r.ok);
+  };
+
+  const run = (el: Element, edit: PartEdit, what: string, note: (copies: number) => string) =>
+    enqueue(async () => {
+      if (!el.isConnected) return say("That part was just redrawn. Select it again.");
+      const end = endOf(el);
+      if (!end) return say("That part has no source tag, so its code can't be changed.");
+      const own = edit.do === "text" || edit.do === "size";
+      const root = componentRoot(el);
+      const owner = edit.do === "text" ? endOf(root) : null;
+      // The same code can show up several times on the page.
+      const shared = "file" in end && (own || !end.usage?.length);
+      const copies = shared ? instancesOf(el.getAttribute(POINT_EDIT.attr) ?? "").length : 1;
+      const parent = taggedAt(el.parentElement);
+      const hadPage = queryTagged().length > 0;
+      const updated = nextUpdate(el);
+      const r = await ask({
+        action: "part",
+        target: end,
+        tag: el.tagName.toLowerCase(),
+        owner: owner && "usage" in owner && owner.usage?.length ? owner : undefined,
+        edit,
+      });
+      if (!r.ok || r.action !== "save") {
+        await updated(false);
+        return say(r.ok ? "Unexpected answer from the dev server." : r.error);
+      }
+      if (!r.applyId) {
+        await updated(false);
+        return say("That's how it is already.");
+      }
+      // Before the page changes, so the selection doesn't land on whatever takes its line.
+      if (edit.do === "delete" && parent) onSelect(parent);
+      keep([...stack.current, { applyId: r.applyId, what }]);
+      const message = [note(copies), r.note].filter(Boolean).join(" ");
+      say(message);
+      setUndoable(message);
+      show(r.updated);
+      if (!r.updated && !draftIdOf(r.file)) {
+        void pageBroke(hadPage).then((broke) => {
+          if (broke && stack.current[stack.current.length - 1]?.applyId === r.applyId)
+            enqueue(async () => {
+              await undoNow();
+              say(`After that, ${broke}, so it was undone.`);
+            });
+        });
+      }
+      await updated(true);
+    });
+
+  const everywhere = (copies: number, verb: string) =>
+    copies > 1 ? ` It's shared code, so ${verb} in all ${copies} places.` : "";
+  const label = (el: Element) => nameOf(el).replace(/^the /, "");
+  return {
+    undoable,
+    canUndo: () => stack.current.length > 0,
+    undo: () => enqueue(undoNow),
+    remove: (part: Element) => {
+      const name = label(part);
+      run(freeHolder(part), { do: "delete" }, `delete the ${name}`, (n) => `Deleted the ${name}.${everywhere(n, "it's gone")}`);
+    },
+    duplicate: (part: Element) => {
+      const name = label(part);
+      run(
+        freeHolder(part),
+        { do: "duplicate" },
+        `duplicate the ${name}`,
+        (n) => `Duplicated the ${name}.${everywhere(n, "it's there twice")}`,
+      );
+    },
+    retype: (el: Element, from: string, to: string) =>
+      run(el, { do: "text", from, to }, "change the text", (n) => `Changed the text.${everywhere(n, "it changed")}`),
+    resize: (part: Element, { add, remove, label: size }: Resize) => {
+      if (!add.length && !remove.length) return;
+      const name = label(part);
+      run(
+        sizedOf(part),
+        { do: "size", add, remove },
+        `resize the ${name}`,
+        (n) => `Resized the ${name}: ${size}.${everywhere(n, "it changed")}`,
+      );
+    },
+  };
+}
