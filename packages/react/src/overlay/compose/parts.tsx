@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, CopyPlus, Loader2, Trash2, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, CopyPlus, Loader2, Move, Trash2, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
 import { freeHolder } from "./free";
@@ -7,27 +7,33 @@ import type { Resize } from "./resize";
 
 /**
  * Working with the parts of a component at full size, on the page or in a
- * draft: click to select, drag to move within the layout (the code moves to
- * the place the line shows), or use the buttons.
+ * draft: click to select, or use the buttons. Dragging only moves a part while
+ * Move is on, so a slip of the hand while selecting never changes the code.
  */
 
 export type PartDrop = Insertion & { scope: Element };
 
 type DragOptions = {
+  /** What's open. Move is off again for the next one. */
+  id: string;
   root: () => Element | null;
   selected: Element | null;
   hit: (x: number, y: number) => Element | null;
   resolve: DropResolver;
   onSelect: (el: Element) => void;
   onMove?: (el: Element, drop: PartDrop) => void;
+  /** Dragged while Move is off. */
+  onStill?: () => void;
 };
 
 const THRESHOLD = 5;
 
-/** Pointer handlers for a layer over the component: a click selects, a drag moves the part (or the selected one around it). */
-export function usePartDrag({ root, selected, hit, resolve, onSelect, onMove }: DragOptions) {
+/** Pointer handlers for a layer over the component: a click selects; with Move on, a drag moves the part (or the selected one around it). */
+export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove, onStill }: DragOptions) {
   const start = useRef<{ x: number; y: number; part: Element; el: Element | null } | null>(null);
   const [drag, setDrag] = useState<{ el: Element; x: number; y: number; flip: boolean } | null>(null);
+  const [movingIn, setMovingIn] = useState<string | null>(null);
+  const moving = Boolean(onMove) && movingIn === id;
   const options = (el: Element, flip: boolean) => ({ moving: el, from: start.current ?? undefined, flip });
   const end = () => {
     start.current = null;
@@ -35,6 +41,8 @@ export function usePartDrag({ root, selected, hit, resolve, onSelect, onMove }: 
   };
   return {
     drag,
+    /** For the toolbar's Move button; absent when nothing here can be moved. */
+    move: onMove && { on: moving, toggle: () => setMovingIn(moving ? null : id) },
     insertion: drag && resolve(drag.x, drag.y, options(drag.el, drag.flip)),
     handlers: {
       onPointerDown(e: React.PointerEvent) {
@@ -49,7 +57,7 @@ export function usePartDrag({ root, selected, hit, resolve, onSelect, onMove }: 
       },
       onPointerMove(e: React.PointerEvent) {
         const s = start.current;
-        if (!s?.el || !onMove) return;
+        if (!s?.el || !moving) return;
         if (drag || Math.hypot(e.clientX - s.x, e.clientY - s.y) >= THRESHOLD)
           setDrag({ el: s.el, x: e.clientX, y: e.clientY, flip: e.altKey });
       },
@@ -59,10 +67,16 @@ export function usePartDrag({ root, selected, hit, resolve, onSelect, onMove }: 
         const drop = s && moved && resolve(e.clientX, e.clientY, options(moved.el, e.altKey));
         end();
         if (!s) return;
-        if (!moved) return onSelect(s.part);
+        if (!moved) {
+          onSelect(s.part);
+          if (s.el && onMove && !moving && Math.hypot(e.clientX - s.x, e.clientY - s.y) >= THRESHOLD * 3) onStill?.();
+          return;
+        }
         if (drop) onMove?.(moved.el, drop);
       },
       onPointerCancel: end,
+      // The browser dragging text or an image would cancel ours.
+      onDragStart: (e: React.DragEvent) => e.preventDefault(),
     },
   };
 }
@@ -103,9 +117,22 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const tool =
   "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-35";
 
-export function PartToolbar({ tools }: { tools: PartTools }) {
+export const MOVE_IS_OFF = "Selected, not moved. To change positions, turn on Move at the top first.";
+
+export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: boolean; toggle: () => void } }) {
   return (
     <div role="toolbar" aria-label="Layout" className="flex shrink-0 items-center gap-0.5">
+      {move && (
+        <button
+          type="button"
+          aria-pressed={move.on}
+          title={move.on ? "Stop moving parts" : "Change positions: drag parts to a new place"}
+          onClick={move.toggle}
+          className={move.on ? "inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500 px-1.5 py-1 font-semibold text-white" : tool}
+        >
+          <Move size={13} /> Move
+        </button>
+      )}
       {tools.onSend && (
         <>
           <button

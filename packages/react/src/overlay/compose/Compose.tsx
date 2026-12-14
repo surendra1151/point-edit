@@ -18,7 +18,7 @@ import { isTyping } from "../../inspect/events";
 import { partAt } from "./elements";
 import { dropAt, type DropOptions } from "./free";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
-import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
+import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
 import { useZoom, ZoomControls } from "../zoom";
 
@@ -560,12 +560,14 @@ export function DraftFocus(props: DraftFocusProps) {
     return root && partAt(root, x, y);
   };
   const parts = usePartDrag({
+    id: draft.id,
     root: draftRoot,
     selected: isMine ? selected : null,
     hit,
     resolve,
     onSelect: onSelectElement,
-    onMove,
+    onMove: tools && onMove,
+    onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
   const origin = layer.current?.getBoundingClientRect();
@@ -616,7 +618,7 @@ export function DraftFocus(props: DraftFocusProps) {
           <span className="truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
           <span className="truncate text-white/45">{draft.file}</span>
           <span className="flex-1" />
-          {tools && !trying && <PartToolbar tools={tools} />}
+          {tools && !trying && <PartToolbar tools={tools} move={parts.move} />}
           <button
             type="button"
             aria-pressed={trying}
@@ -650,9 +652,9 @@ export function DraftFocus(props: DraftFocusProps) {
               ref={layer}
               role={trying ? undefined : "application"}
               aria-label={
-                trying ? undefined : `Parts of ${draft.name}: click to select, drag to move, double-click text to change it`
+                trying ? undefined : `Parts of ${draft.name}: click to select, ${parts.move?.on ? "drag to move, " : ""}double-click text to change it`
               }
-              className={`absolute inset-0 ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : "cursor-crosshair")}`}
+              className={`absolute inset-0 select-none ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
               {...parts.handlers}
               onPointerMove={(e) => {
                 parts.handlers.onPointerMove(e);

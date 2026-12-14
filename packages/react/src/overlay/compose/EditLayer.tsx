@@ -183,7 +183,7 @@ export function TextEdit({ words, place, scale, background, onDone }: TextProps)
       onPointerMove={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="absolute z-10 cursor-text resize-none overflow-hidden rounded-sm p-0 outline outline-2 outline-offset-2 outline-sky-400"
+      className="absolute z-10 cursor-text select-text resize-none overflow-hidden rounded-sm p-0 outline outline-2 outline-offset-2 outline-sky-400"
       style={{
         left: box.left,
         top: box.top,

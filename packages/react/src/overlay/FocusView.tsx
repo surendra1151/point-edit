@@ -9,7 +9,7 @@ import type { Insertion } from "./compose/elements";
 import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./compose/EditLayer";
-import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
+import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
 export type DropResolver = (x: number, y: number, options?: DropOptions) => (Insertion & { scope: Element }) | null;
@@ -18,8 +18,8 @@ export type DropResolver = (x: number, y: number, options?: DropOptions) => (Ins
  * One screen of the canvas at its real size (scaled down if it doesn't fit,
  * until you zoom), over the board. Components are outlined in purple dashes and UI
  * elements in blue, each with a tag. Hover outlines the part under the
- * pointer; a click selects it, the same as clicking it on the live page, and
- * a drag moves it within the layout.
+ * pointer; a click selects it, the same as clicking it on the live page. With
+ * Move on, a drag moves it within the layout.
  */
 
 export type Area = { left: number; top: number; width: number; height: number };
@@ -181,13 +181,15 @@ export default function FocusView(props: Props) {
     return r ? hitTest(among, (x - r.left) / scale, (y - r.top) / scale) : null;
   };
   const parts = usePartDrag({
+    id: node.key,
     root: () => el,
     selected,
     // Measured now: right after an edit, `boxes` still holds elements the page has replaced.
     hit: (x, y) => hit(x, y, boxesIn(el)),
     resolve,
     onSelect: onSelectElement,
-    onMove,
+    onMove: tools && onMove,
+    onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
   const hoverBox = hover && hover !== selected ? boxOf(hover) : undefined;
@@ -209,7 +211,7 @@ export default function FocusView(props: Props) {
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
           )}
           <span className="flex-1" />
-          {tools && <PartToolbar tools={tools} />}
+          {tools && <PartToolbar tools={tools} move={parts.move} />}
           <div role="group" aria-label="Show outlines" className="flex items-center gap-1">
             {(["component", "element"] as const).map((kind) => (
               <button
@@ -262,10 +264,10 @@ export default function FocusView(props: Props) {
             {result === "ok" && (
               <div
                 role="application"
-                aria-label={`Parts of ${node.label}: hover to outline, click to select, drag to move, double-click text to change it`}
+                aria-label={`Parts of ${node.label}: hover to outline, click to select, ${parts.move?.on ? "drag to move, " : ""}double-click text to change it`}
                 data-screen=""
                 ref={screen}
-                className={`absolute inset-0 ${zoom.cursor || (parts.drag ? "cursor-grabbing" : "cursor-crosshair")}`}
+                className={`absolute inset-0 select-none ${zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
                 {...parts.handlers}
                 onPointerMove={(e) => {
                   parts.handlers.onPointerMove(e);
