@@ -87,9 +87,11 @@ export type PartTools = {
   /** Opens "Copy to… / Move to…" for the selected part; null when the whole component is selected. */
   onSend: ((e: React.MouseEvent) => void) | null;
   onTidy: () => void;
-  /** Null when the selected part can't go: a draft's outer element. */
+  /** Null for a whole draft, and for the page's root. */
   onDuplicate: (() => void) | null;
   onDelete: (() => void) | null;
+  /** The whole component or draft is selected, and this is its name; null for a part of it. */
+  whole: string | null;
   onText: (el: Element, from: string, to: string) => void;
   onResize: (el: Element, size: Resize) => void;
   say: (message: string) => void;
@@ -137,7 +139,13 @@ export function PartToolbar({ tools }: { tools: PartTools }) {
         </button>
       )}
       {tools.onDelete && (
-        <button type="button" aria-label="Delete" title="Delete (Delete key)" onClick={tools.onDelete} className={tool}>
+        <button
+          type="button"
+          aria-label={tools.whole ? `Delete ${tools.whole}` : "Delete"}
+          title={`Delete ${tools.whole ?? "the selected part"} (Delete key)`}
+          onClick={tools.onDelete}
+          className={tool}
+        >
           <Trash2 size={13} />
         </button>
       )}

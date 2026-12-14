@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Deleting, duplicating, retyping and resizing on the preview write real files; they're put back afterwards.
 const at = (file: string) => path.resolve(import.meta.dirname, "../apps/playground/src", file);
 const WELCOME = at("components/Welcome.tsx");
-const FILES = [WELCOME, at("App.tsx"), at("components/ProjectGrid.tsx")].map((file) => ({
+const FILES = [WELCOME, at("App.tsx"), at("components/ProjectGrid.tsx"), at("components/Stats.tsx")].map((file) => ({
   file,
   code: fs.readFileSync(file, "utf8"),
 }));
@@ -14,7 +14,7 @@ const original = FILES[0].code;
 
 test.describe.configure({ mode: "serial" });
 test.afterEach(() => {
-  for (const { file, code } of FILES) if (fs.readFileSync(file, "utf8") !== code) fs.writeFileSync(file, code);
+  for (const { file, code } of FILES) if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== code) fs.writeFileSync(file, code);
 });
 
 const status = (page: Page) => page.getByRole("status").filter({ hasText: /./ });
@@ -89,10 +89,23 @@ test("Delete takes the selected part out of the code at once, and Cmd+Z and Undo
   await expect.poll(welcome).toBe(original);
 });
 
-test("a whole component goes from its parent's code; what a list makes is refused", async ({ page }) => {
+const warning = (page: Page) => page.getByRole("alertdialog", { name: /^Delete / });
+
+test("a whole component can leave the page and keep its file; what a list makes is refused", async ({ page }) => {
   await openFull(page, "Welcome");
   await page.keyboard.press("Delete");
-  await expect(status(page)).toContainText("Deleted", { timeout: 15_000 });
+  // Nothing happens until the warning is answered; Escape closes only that.
+  await expect(warning(page)).toContainText("lose the component entirely", { timeout: 15_000 });
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/warning.png` });
+  await expect(warning(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(warning(page)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Welcome, full size" })).toBeVisible();
+  expect(fs.readFileSync(FILES[1].file, "utf8")).toBe(FILES[1].code);
+
+  await page.keyboard.press("Delete");
+  await warning(page).getByRole("button", { name: "Remove from page" }).click();
+  await expect(status(page)).toContainText("Removed Welcome from the page", { timeout: 15_000 });
   const app = fs.readFileSync(FILES[1].file, "utf8");
   expect(app).not.toContain("<Welcome />");
   expect(app).not.toContain("import Welcome");
@@ -105,6 +118,80 @@ test("a whole component goes from its parent's code; what a list makes is refuse
   await page.keyboard.press("Delete");
   await expect(status(page)).toContainText("made from a list");
   expect(fs.readFileSync(FILES[2].file, "utf8")).toBe(FILES[2].code);
+});
+
+test("from the card's menu a component goes with its file, and Undo brings both back", async ({ page }) => {
+  await page.goto("/?pointedit");
+  await page.getByRole("button", { name: "Actions for Welcome" }).click();
+  await page.getByRole("dialog", { name: "Actions for Welcome" }).getByRole("button", { name: "Delete Welcome" }).click();
+  await warning(page).getByRole("button", { name: "Delete file too" }).click();
+  await expect(status(page)).toContainText("Deleted Welcome and Welcome.tsx", { timeout: 15_000 });
+  expect(fs.existsSync(WELCOME)).toBe(false);
+  expect(fs.readFileSync(FILES[1].file, "utf8")).not.toMatch(/<Welcome|components\/Welcome/);
+  await expect(page.getByRole("treeitem", { name: "Welcome", exact: true })).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(page.locator("vite-error-overlay")).toHaveCount(0);
+
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("treeitem", { name: "Welcome", exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(welcome()).toBe(original);
+  expect(fs.readFileSync(FILES[1].file, "utf8")).toBe(FILES[1].code);
+});
+
+test("the root can't be deleted, from its menu or by key", async ({ page }) => {
+  await page.goto("/?pointedit");
+  await page.getByRole("button", { name: "Actions for App" }).click();
+  const menu = page.getByRole("dialog", { name: "Actions for App" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button", { name: /Delete/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await openFull(page, "App");
+  await expect(toolbar(page).getByRole("button", { name: /Delete/ })).toHaveCount(0);
+  await page.keyboard.press("Delete");
+  await expect(status(page)).toContainText("root of the page");
+  expect(fs.readFileSync(FILES[1].file, "utf8")).toBe(FILES[1].code);
+});
+
+test("a narrow window keeps the delete button in reach, and a draft goes with Undo", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  const name = `E2eGone${Date.now() % 100000}`;
+  await page.goto("/?pointedit");
+  const post = (body: object) =>
+    page.evaluate(
+      async (body) =>
+        (
+          await fetch("/__point-edit/compose", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        ).json(),
+      body,
+    );
+  const ids = async () => ((await post({ action: "list" })) as { drafts: { id: string }[] }).drafts.map((d) => d.id);
+  const { draft } = (await post({ action: "blank", name })) as { draft: { id: string } };
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: `Open ${name} full size` }).click();
+    const full = page.getByRole("region", { name: `Draft ${name}, full size` });
+    await toolbar(page)
+      .getByRole("button", { name: `Delete ${name}` })
+      .click();
+    await expect(status(page)).toContainText(`Deleted the draft ${name}`, { timeout: 15_000 });
+    await expect(full).toHaveCount(0);
+    expect(await ids()).not.toContain(draft.id);
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("button", { name: `Open ${name} full size` })).toBeVisible({ timeout: 15_000 });
+    expect(await ids()).toContain(draft.id);
+    // And by key.
+    await page.getByRole("button", { name: `Open ${name} full size` }).click();
+    await expect(full).toBeVisible();
+    await page.keyboard.press("Delete");
+    await expect(full).toHaveCount(0, { timeout: 15_000 });
+    expect(await ids()).not.toContain(draft.id);
+  } finally {
+    await post({ action: "discard", draftId: draft.id });
+  }
 });
 
 test("double-click retypes text in place", async ({ page }) => {

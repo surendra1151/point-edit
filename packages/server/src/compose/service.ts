@@ -373,6 +373,28 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     save();
   }
 
+  /** Like discard, but it can be put back; refused while another draft renders it. */
+  function removeDraft(draftId: string): { error: string } | { restore: () => Draft | { error: string } } {
+    const state = drafts.get(draftId);
+    if (!state) return { error: "That draft is gone." };
+    const parent = all().find((d) => d.children.includes(draftId));
+    if (parent) return { error: `The draft ${parent.name} uses ${state.draft.name}. Delete it there first.` };
+    const index = [...drafts.keys()].indexOf(draftId);
+    discard(draftId);
+    return {
+      restore: () => {
+        if (drafts.has(draftId) || fs.existsSync(store.fileOf(state.draft))) return { error: "There's a draft in its place now." };
+        const entries = [...drafts];
+        entries.splice(index, 0, [draftId, state]);
+        drafts.clear();
+        for (const [id, s] of entries) drafts.set(id, s);
+        state.draft.children = state.draft.children.filter((c) => drafts.has(c));
+        save();
+        return state.draft;
+      },
+    };
+  }
+
   /** What a link starts from: its name, file, code (for a draft), and how to import it. */
   function sourceOf(end: ComposeEnd) {
     if ("draftId" in end) {
@@ -886,7 +908,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return null;
   }
 
-  return { handle, drafts: all, codeOf, checkCode, setCode, spotIn };
+  return { handle, drafts: all, codeOf, checkCode, setCode, spotIn, removeDraft };
 }
 
 /** A name the overlay sent for an element, safe to show in a summary. */

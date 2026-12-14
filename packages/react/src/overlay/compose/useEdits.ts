@@ -6,6 +6,7 @@ import { ask, pageBroke } from "../editing";
 import { nameOf, taggedAt } from "./elements";
 import { freeHolder } from "./free";
 import { sizedOf, type Resize } from "./resize";
+import type { Deletion } from "./DeleteDialog";
 
 /**
  * Changes made right on the preview: delete, duplicate, retype, resize. Each
@@ -49,9 +50,18 @@ type Options = {
   upsert: (draft: Draft) => void;
   onSelect: (el: Element) => void;
   say: (message: string) => void;
+  /** Shows the warning before a component's file is deleted. */
+  onConfirm: (deletion: Deletion) => void;
+  onDraftGone: (id: string) => void;
 };
 
-export function useEdits({ endOf, componentRoot, upsert, onSelect, say }: Options) {
+/** The component an element is the whole of, when the page (not a draft) uses it. */
+function wholeComponent(end: ComposeEnd | null): { file: string; name: string } | null {
+  if (!end || !("file" in end) || !end.component || !end.usage?.length) return null;
+  return end.usage.some((u) => draftIdOf(u.file)) ? null : { file: end.file, name: end.component };
+}
+
+export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone }: Options) {
   const stack = useRef<Entry[]>(kept());
   /** The message that Undo goes with. */
   const [undoable, setUndoable] = useState<string | null>(null);
@@ -138,11 +148,49 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say }: Option
   const everywhere = (copies: number, verb: string) =>
     copies > 1 ? ` It's shared code, so ${verb} in all ${copies} places.` : "";
   const label = (el: Element) => nameOf(el).replace(/^the /, "");
+
+  const removeComponent = (part: Element, component: { file: string; name: string }) =>
+    enqueue(async () => {
+      const target = part.isConnected ? endOf(freeHolder(part)) : null;
+      if (!target) return say("That part was just redrawn. Select it again.");
+      const { name, file } = component;
+      const r = await ask({ action: "part", target, edit: { do: "delete", component, look: true } });
+      if (!r.ok) return say(r.error);
+      const fileName = file.split("/").pop();
+      const go = (withFile: boolean, after: string) =>
+        run(
+          freeHolder(part),
+          withFile ? { do: "delete", component } : { do: "delete" },
+          `delete ${name}`,
+          () => `${withFile ? `Deleted ${name} and ${fileName}.` : `Removed ${name} from the page.`}${after}`,
+        );
+      // Nothing is lost when the file has to stay, so there's nothing to warn about.
+      if (r.action === "look" && r.keep) return go(false, ` ${fileName} stays: ${r.keep}.`);
+      onConfirm({
+        name,
+        file,
+        onPage: () => go(false, ` ${fileName} is still in your project.`),
+        withFile: () => go(true, ""),
+      });
+    });
+
   return {
     undoable,
     canUndo: () => stack.current.length > 0,
     undo: () => enqueue(undoNow),
+    removeDraft: (draft: Pick<Draft, "id" | "name">) =>
+      enqueue(async () => {
+        const r = await ask({ action: "part", target: { draftId: draft.id }, edit: { do: "delete" } });
+        if (!r.ok || r.action !== "draft-deleted") return say(r.ok ? "Unexpected answer from the dev server." : r.error);
+        onDraftGone(draft.id);
+        keep([...stack.current, { applyId: r.applyId, what: `delete the draft ${draft.name}` }]);
+        const message = `Deleted the draft ${draft.name}.`;
+        say(message);
+        setUndoable(message);
+      }),
     remove: (part: Element) => {
+      const component = wholeComponent(endOf(part));
+      if (component) return removeComponent(part, component);
       const name = label(part);
       run(freeHolder(part), { do: "delete" }, `delete the ${name}`, (n) => `Deleted the ${name}.${everywhere(n, "it's gone")}`);
     },

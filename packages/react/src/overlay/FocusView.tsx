@@ -176,11 +176,19 @@ export default function FocusView(props: Props) {
     registerDrop?.(resolve);
     return () => registerDrop?.(null);
   }, [resolve, registerDrop]);
-  const hit = (x: number, y: number) => {
+  const hit = (x: number, y: number, among = boxes) => {
     const r = screen.current?.getBoundingClientRect();
-    return r ? hitTest(boxes, (x - r.left) / scale, (y - r.top) / scale) : null;
+    return r ? hitTest(among, (x - r.left) / scale, (y - r.top) / scale) : null;
   };
-  const parts = usePartDrag({ root: () => el, selected, hit, resolve, onSelect: onSelectElement, onMove });
+  const parts = usePartDrag({
+    root: () => el,
+    selected,
+    // Measured now: right after an edit, `boxes` still holds elements the page has replaced.
+    hit: (x, y) => hit(x, y, boxesIn(el)),
+    resolve,
+    onSelect: onSelectElement,
+    onMove,
+  });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
   const hoverBox = hover && hover !== selected ? boxOf(hover) : undefined;
   const selectedBox = boxOf(selected);
@@ -267,7 +275,7 @@ export default function FocusView(props: Props) {
                 onPointerLeave={() => setHover(null)}
                 onDoubleClick={(e) => {
                   if (!tools) return;
-                  const part = hit(e.clientX, e.clientY);
+                  const part = hit(e.clientX, e.clientY, boxesIn(el));
                   const found = part && wordsAt(part, e.clientX, e.clientY, onScreen);
                   if (found) setWords(found);
                   else tools.say("There's no text there to change.");

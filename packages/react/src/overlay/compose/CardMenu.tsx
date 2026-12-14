@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import type { PlacePosition } from "@point-edit/core";
 
 /**
@@ -27,12 +27,14 @@ type Props = {
   places: [PlacePosition, string][];
   onChoose: (choice: CardChoice) => void;
   onNew: () => void;
+  /** Missing for the page's root, which can't go. */
+  onDelete?: () => void;
   onClose: () => void;
 };
 
 const field = "mt-0.5 w-full rounded-md border border-white/15 bg-neutral-900 px-1.5 py-1 text-xs text-white";
 
-export default function CardMenu({ label, at, actions, components, targets, places, onChoose, onNew, onClose }: Props) {
+export default function CardMenu({ label, at, actions, components, targets, places, onChoose, onNew, onDelete, onClose }: Props) {
   const [action, setAction] = useState(actions[0]);
   const around = action === "add" || action === "replace";
   // An element is moved inside the page or copied into a draft; a draft isn't part of the page yet.
@@ -147,6 +149,15 @@ export default function CardMenu({ label, at, actions, components, targets, plac
           {SUBMIT[action]}
         </button>
       </div>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={onDelete}
+          className="mt-2 flex w-full items-center gap-1.5 border-t border-white/10 px-1.5 pb-0.5 pt-2.5 font-semibold text-red-300 hover:text-red-200"
+        >
+          <Trash2 size={12} /> Delete {label}
+        </button>
+      )}
     </div>
   );
 }
