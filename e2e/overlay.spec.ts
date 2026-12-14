@@ -774,6 +774,8 @@ test.describe("Canvas", () => {
     await page.mouse.up();
     await expect(page.getByRole("status").filter({ hasText: "turn on Move" })).toBeVisible();
     await expect(dock(page)).toContainText("Read the docs");
+    // Nor does it select the tags' text, which the next drag would pick up instead of the part.
+    expect(await page.evaluate(() => String(getSelection()))).toBe("");
     expect(asked.filter((a) => a.action === "move")).toHaveLength(0);
 
     await move.click();

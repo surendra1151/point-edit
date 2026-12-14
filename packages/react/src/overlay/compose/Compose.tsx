@@ -654,7 +654,7 @@ export function DraftFocus(props: DraftFocusProps) {
               aria-label={
                 trying ? undefined : `Parts of ${draft.name}: click to select, ${parts.move?.on ? "drag to move, " : ""}double-click text to change it`
               }
-              className={`absolute inset-0 ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
+              className={`absolute inset-0 select-none ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
               {...parts.handlers}
               onPointerMove={(e) => {
                 parts.handlers.onPointerMove(e);

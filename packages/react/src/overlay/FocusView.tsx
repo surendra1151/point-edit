@@ -267,7 +267,7 @@ export default function FocusView(props: Props) {
                 aria-label={`Parts of ${node.label}: hover to outline, click to select, ${parts.move?.on ? "drag to move, " : ""}double-click text to change it`}
                 data-screen=""
                 ref={screen}
-                className={`absolute inset-0 ${zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
+                className={`absolute inset-0 select-none ${zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
                 {...parts.handlers}
                 onPointerMove={(e) => {
                   parts.handlers.onPointerMove(e);

@@ -75,6 +75,8 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
         if (drop) onMove?.(moved.el, drop);
       },
       onPointerCancel: end,
+      // The browser dragging text or an image would cancel ours.
+      onDragStart: (e: React.DragEvent) => e.preventDefault(),
     },
   };
 }
