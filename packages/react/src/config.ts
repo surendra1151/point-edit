@@ -28,6 +28,8 @@ export type RuntimeConfig = {
   /** Dev only: code changes styling can't make, reviewed as a diff. */
   codeEndpoint?: string;
   composeEndpoint?: string;
+  /** Dev only: the design system, read from the code. */
+  designEndpoint?: string;
 };
 
 declare global {
@@ -57,5 +59,6 @@ export function runtimeConfig(): RuntimeConfig {
     editEndpoint: overrides.editEndpoint ?? injected.editEndpoint,
     codeEndpoint: overrides.codeEndpoint ?? injected.codeEndpoint,
     composeEndpoint: overrides.composeEndpoint ?? injected.composeEndpoint,
+    designEndpoint: overrides.designEndpoint ?? injected.designEndpoint,
   };
 }

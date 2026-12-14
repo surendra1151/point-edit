@@ -16,7 +16,7 @@ const SPECIFIER = /(?:\bfrom|\bimport|\brequire|\bmock)\s*\(?\s*(["'`])([^"'`\n]
 const bare = (file: string) => file.replace(/\.(?:[cm]?[jt]sx?)$/, "").replace(/\/index$/, "");
 
 /** `spec`, as written in `from`, may be `file`. An alias like `@/components/Card` is matched by its end. */
-function names(spec: string, from: string, file: string): boolean {
+export function names(spec: string, from: string, file: string): boolean {
   const clean = spec.replace(/[?#].*$/, "");
   const target = bare(file);
   if (clean.startsWith(".")) return bare(path.posix.join(path.posix.dirname(from), clean)) === target;

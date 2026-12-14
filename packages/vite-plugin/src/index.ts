@@ -13,6 +13,8 @@ import {
   DEV_COMPOSE_ENDPOINT,
   type ComposeRequest,
   DEV_CSS_ENDPOINT,
+  DEV_DESIGN_ENDPOINT,
+  type DesignRequest,
   DEV_MCP_ENDPOINT,
   type AgentRequest,
   type AiResponse,
@@ -29,6 +31,7 @@ import {
   readSourceView,
   suggestCodeChange,
   createComposeService,
+  createDesignService,
   createEditor,
   suggestPatch,
   writeCodeChange,
@@ -94,6 +97,8 @@ export type PointEditRuntimeConfig = {
   /** Dev only: code changes styling can't make (the AI rewrites the file; you review the diff). */
   codeEndpoint?: string;
   composeEndpoint?: string;
+  /** Dev only: the components and styles the code uses, and which are approved. Works with AI off too. */
+  designEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -393,6 +398,18 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
+      const design = createDesignService(root);
+      server.middlewares.use(DEV_DESIGN_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const result = await design.handle(JSON.parse(await readBody(req)) as DesignRequest);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+        }
+      });
+
       // Code changes styling can't make: the AI rewrites the file into a plan; writing goes through `apply`.
       server.middlewares.use(DEV_CODE_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
@@ -543,6 +560,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         editEndpoint: config.command === "serve" ? DEV_EDIT_ENDPOINT : undefined,
         codeEndpoint: config.command === "serve" && ai !== false ? DEV_CODE_ENDPOINT : undefined,
         composeEndpoint: config.command === "serve" && ai !== false ? DEV_COMPOSE_ENDPOINT : undefined,
+        designEndpoint: config.command === "serve" ? DEV_DESIGN_ENDPOINT : undefined,
       };
       return [
         {

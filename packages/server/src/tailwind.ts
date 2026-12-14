@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { readAppTheme } from "./design/theme.js";
 
 /**
  * A host app's stylesheet only contains the Tailwind utilities its source
@@ -8,16 +9,17 @@ import { pathToFileURL } from "node:url";
  * In dev, this compiles CSS for just those classes with the project's own
  * Tailwind install, so the live preview shows the real result.
  *
- * Uses Tailwind's default theme. Custom @theme values from the app's CSS are
- * a v0.2 improvement (pass the app's CSS entry instead of the default imports).
+ * The app's own theme counts: its @theme, @utility, @custom-variant, @plugin
+ * and @config come along, but not its rules, which the page already has.
  */
 
 type Compiler = { build(candidates: string[]): string };
 type TailwindNode = { compile(css: string, options: { base: string; onDependency: (p: string) => void }): Promise<Compiler> };
 
-const ENTRY_CSS = `@import "tailwindcss/theme.css" layer(theme);\n@import "tailwindcss/utilities.css" layer(utilities);`;
+const DEFAULT_CSS = `@import "tailwindcss/theme.css" layer(theme);\n@import "tailwindcss/utilities.css" layer(utilities);`;
 
-const compilers = new Map<string, Promise<Compiler | null>>();
+/** One per project, and the stylesheet it was made from: a changed theme makes a new one. */
+const compilers = new Map<string, { entry: string; compiler: Promise<Compiler | null> }>();
 
 /** Find @tailwindcss/node by walking up from the project root, as Node would. */
 function findTailwindNode(root: string): string | null {
@@ -39,11 +41,11 @@ function findTailwindNode(root: string): string | null {
   }
 }
 
-async function loadCompiler(root: string): Promise<Compiler | null> {
+async function loadCompiler(root: string, css: string): Promise<Compiler | null> {
   const entry = findTailwindNode(root);
   if (!entry) return null;
   const tw = (await import(pathToFileURL(entry).href)) as TailwindNode;
-  return tw.compile(ENTRY_CSS, { base: root, onDependency: () => {} });
+  return tw.compile(css, { base: root, onDependency: () => {} });
 }
 
 /**
@@ -51,8 +53,14 @@ async function loadCompiler(root: string): Promise<Compiler | null> {
  * v4 install. Unknown classes are simply left out of the output.
  */
 export async function compileUtilities(classes: string[], root: string): Promise<string | null> {
-  if (!compilers.has(root)) compilers.set(root, loadCompiler(root).catch(() => null));
-  const compiler = await compilers.get(root)!;
+  const { entry } = readAppTheme(root);
+  let cached = compilers.get(root);
+  if (cached?.entry !== entry) {
+    // A theme that doesn't compile (being edited, say) falls back to the defaults.
+    const compiler = loadCompiler(root, entry).catch(() => loadCompiler(root, DEFAULT_CSS).catch(() => null));
+    compilers.set(root, (cached = { entry, compiler }));
+  }
+  const compiler = await cached.compiler;
   if (!compiler) return null;
   return compiler.build(classes.filter((c) => /^[^\s"'<>`\\]{1,80}$/.test(c)));
 }
