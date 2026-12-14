@@ -200,6 +200,7 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
     // Drag it on: its position is rewritten, not added to.
     await full.getByRole("button", { name: "Elements" }).click();
     const placed = (await full.locator("[data-marker=element]").filter({ hasText: "Button" }).nth(2).boundingBox())!;
+    await full.getByRole("button", { name: "Move", exact: true }).click();
     await drop(placed.x + 10, placed.y + 10, box.x + box.width * 0.75, box.y + box.height * 0.85);
     const code = fs.readFileSync(file, "utf8");
     expect(code.match(/absolute/g)).toHaveLength(1);

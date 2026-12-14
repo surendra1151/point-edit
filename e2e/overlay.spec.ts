@@ -761,9 +761,24 @@ test.describe("Canvas", () => {
     const buttons = full.locator("[data-marker=element]").filter({ hasText: "Button" });
     const first = (await buttons.nth(0).boundingBox())!;
     const docs = (await buttons.nth(1).boundingBox())!;
-    await page.mouse.move(docs.x + docs.width / 2, docs.y + docs.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(first.x + 6, first.y + first.height / 2, { steps: 10 });
+    const drag = async () => {
+      await page.mouse.move(docs.x + docs.width / 2, docs.y + docs.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(first.x + 6, first.y + first.height / 2, { steps: 10 });
+    };
+    // Until Move is on, a drag only selects.
+    const move = full.getByRole("button", { name: "Move", exact: true });
+    await expect(move).toHaveAttribute("aria-pressed", "false");
+    await drag();
+    await expect(full.locator("[data-insertion]")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.getByRole("status").filter({ hasText: "turn on Move" })).toBeVisible();
+    await expect(dock(page)).toContainText("Read the docs");
+    expect(asked.filter((a) => a.action === "move")).toHaveLength(0);
+
+    await move.click();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/move-on.png` });
+    await drag();
     await expect(full.locator('[data-insertion="before"]')).toBeVisible();
     await page.mouse.up();
     await expect.poll(() => asked.at(-1)?.action).toBe("move");
@@ -854,6 +869,7 @@ test.describe("Canvas", () => {
     await dragTo(page, tile("App"), box.x + box.width * 0.6, box.y + box.height * 0.7);
     await expect(page.getByText("App can't go inside itself.")).toBeVisible();
 
+    await full.getByRole("button", { name: "Move", exact: true }).click();
     await full.getByRole("button", { name: "Elements" }).click();
     const docs = full.locator("[data-marker=element]").filter({ hasText: "Button" }).nth(1);
     const from = (await docs.boundingBox())!;
