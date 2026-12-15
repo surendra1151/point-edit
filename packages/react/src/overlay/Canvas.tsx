@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
 import { atPosition, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
+import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
 import FocusView, { type DropResolver } from "./FocusView";
@@ -285,12 +286,8 @@ export default function Canvas({
   // Components: the component tree. Elements: every UI element as its own card, grouped by type.
   // Design: the components and styles the whole project uses, whatever is on this page.
   const [mode, setModeState] = useState<Mode>(() => {
-    try {
-      const saved = localStorage.getItem(MODE_KEY);
-      return saved === "elements" || (saved === "design" && designOn) ? saved : "components";
-    } catch {
-      return "components";
-    }
+    const saved = readSaved(MODE_KEY);
+    return saved === "elements" || (saved === "design" && designOn) ? saved : "components";
   });
   const setMode = (next: Mode) => {
     setModeState(next);
@@ -299,11 +296,7 @@ export default function Canvas({
       setPalette(false);
       setComposer(null);
     }
-    try {
-      localStorage.setItem(MODE_KEY, next);
-    } catch {
-      // Storage can be blocked; the choice just won't persist.
-    }
+    save(MODE_KEY, next);
   };
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });

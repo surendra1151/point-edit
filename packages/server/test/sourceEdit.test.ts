@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SourceEdit, SourceOp } from "@point-edit/core";
-import { createApplyService, editSource, unifiedDiff } from "../src/index";
+import { createApplyService, editSource, resolveProjectFile, unifiedDiff } from "../src/index";
 
 /** Finds the element whose opening tag starts with `marker` and builds an edit for it, as data-pe-id would. */
 function at(code: string, marker: string, ops: SourceOp[], id = "c1"): SourceEdit {
@@ -165,5 +165,27 @@ describe("createApplyService", () => {
       expect(plan.outcomes[0]).toMatchObject({ ok: false });
       expect(plan.files).toEqual([]);
     }
+  });
+
+  it("doesn't follow symlinks out of the project, but does within it", () => {
+    const { root, service, edit } = setup();
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pe-outside-")));
+    const secret = path.join(outside, "Card.tsx");
+    fs.copyFileSync(path.join(root, "src/Card.tsx"), secret);
+    fs.symlinkSync(secret, path.join(root, "src/File.tsx"));
+    fs.symlinkSync(outside, path.join(root, "src/folder"));
+    fs.symlinkSync(path.join(outside, "None.tsx"), path.join(root, "src/Nowhere.tsx"));
+    for (const file of ["src/File.tsx", "src/folder/Card.tsx", "src/folder/New.tsx", "src/Nowhere.tsx"]) {
+      expect(resolveProjectFile(root, file)).toBeNull();
+      expect(service.plan([{ ...edit, file }]).files).toEqual([]);
+      expect(service.planDesign([{ file, before: "", after: "x" }])).toHaveProperty("error");
+    }
+
+    fs.symlinkSync(path.join(root, "src/Card.tsx"), path.join(root, "src/Same.tsx"));
+    for (const file of ["src/Same.tsx", "src/new/New.tsx"]) expect(resolveProjectFile(root, file)).toBe(path.join(root, file));
+    // A project that's opened through a link itself.
+    const link = path.join(outside, "project");
+    fs.symlinkSync(root, link);
+    expect(resolveProjectFile(link, "src/Card.tsx")).toBe(path.join(link, "src/Card.tsx"));
   });
 });

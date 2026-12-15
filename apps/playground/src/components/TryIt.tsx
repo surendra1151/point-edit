@@ -39,8 +39,24 @@ const STEPS: { done: PointEditEventType[]; title: string; how: string }[] = [
 const KEY = "acme:try-it";
 const DEMO_PROMPTS = ["make it stand out", "make it a pill", "make the text bigger", "use a dark style"];
 
+/** Browsers can block storage; progress then lasts until a reload. */
+function saved(): Set<PointEditEventType> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(KEY) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
+function save(done: Set<PointEditEventType>) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify([...done]));
+  } catch {
+    // Blocked or full.
+  }
+}
+
 export default function TryIt() {
-  const [done, setDone] = useState<Set<PointEditEventType>>(() => new Set(JSON.parse(localStorage.getItem(KEY) ?? "[]")));
+  const [done, setDone] = useState<Set<PointEditEventType>>(saved);
 
   useEffect(() => {
     const onEvent = (e: Event) => {
@@ -48,7 +64,7 @@ export default function TryIt() {
       setDone((prev) => {
         if (prev.has(type)) return prev;
         const next = new Set(prev).add(type);
-        localStorage.setItem(KEY, JSON.stringify([...next]));
+        save(next);
         return next;
       });
     };
@@ -129,7 +145,7 @@ export default function TryIt() {
           <button
             type="button"
             onClick={() => {
-              localStorage.removeItem(KEY);
+              save(new Set());
               setDone(new Set());
             }}
             className="mt-3 text-xs font-medium text-indigo-700 underline underline-offset-2"
