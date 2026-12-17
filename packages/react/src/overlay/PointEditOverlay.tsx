@@ -51,6 +51,7 @@ import CommandBar, { type BarCommand } from "./CommandBar";
 import PreviewCard from "./PreviewCard";
 import type { CodeJob, CodeOffer } from "./CodeChangeCard";
 import { editorWidth, unsavedEdit, type EditTarget } from "./editing";
+import { usePageRoom } from "./pageRoom";
 
 type Props = { onExit: () => void };
 
@@ -337,6 +338,8 @@ export default function PointEditOverlay({ onExit }: Props) {
     emit("apply");
   }, []);
   const sideWidth = editing ? editorWidth() : DOCK_WIDTH;
+  // On the live page the code editor sits beside the page, which narrows to make room.
+  usePageRoom(() => editorWidth() + 32, !!editing && !onCanvas);
 
   // Short messages in the toolbar (also read out by screen readers).
   const notify = useCallback((message: string, spoken = false, action: { label: string; run: () => void } | null = null) => {

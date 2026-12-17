@@ -47,7 +47,8 @@ export function rememberOpen(open: boolean) {
 }
 
 /** How much of the window the editor takes, from the right. */
-export const editorWidth = () => Math.round(Math.min(640, Math.max(360, window.innerWidth * 0.46)));
+// About a third of the window: the live page narrows to make room, and still has space for its own layout.
+export const editorWidth = () => Math.round(Math.min(640, Math.max(360, window.innerWidth * 0.36)));
 
 /** One request to the dev server's edit endpoint. */
 export async function ask(request: EditRequest): Promise<EditResponse> {

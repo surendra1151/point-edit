@@ -247,3 +247,24 @@ test("Back returns from the code editor to the inspector, asking first about uns
   await expect(editor(page)).toContainText(/unsaved|Discard/i);
   expect(onDisk()).toBe(original);
 });
+
+test("on the live page, the page narrows beside the code editor and comes back when it closes", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await editHeading(page);
+  const margin = () => page.evaluate(() => getComputedStyle(document.documentElement).marginRight);
+  const editorLeft = (await editor(page).boundingBox())!.x;
+  await expect.poll(margin).not.toBe("0px");
+  // The margin eases in, so wait for the page to settle beside the editor.
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector("main")!.getBoundingClientRect().right))
+    .toBeLessThanOrEqual(editorLeft);
+
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  await expect.poll(margin).toBe("0px");
+
+  // Too narrow a window to share: the editor sits on top, as before.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.getByRole("figure", { name: /^Code of/ }).getByRole("button", { name: "Edit" }).click();
+  await expect(text(page)).toContainText("Overview");
+  expect(await margin()).toBe("0px");
+});
