@@ -4,6 +4,7 @@ import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
   componentChain,
   componentProps,
+  draftIdOf,
   fileName,
   nearestSource,
   previewValue,
@@ -374,7 +375,13 @@ function ElementDock({
               This element has no JSX of its own (likely rendered by a library). Showing the nearest component that renders it.
             </p>
           )}
-          {info.source ? (
+          {draftIdOf(info.source?.file) ? (
+            // A draft isn't in the project's code yet: edit it below, and placing it adds it to the code.
+            <p className="text-xs text-white/60">
+              This is a draft. It isn't in your code yet, so there's nothing to open in your editor. Edit it below, and
+              place it on the page to add it to your code.
+            </p>
+          ) : info.source ? (
             <SourceActions source={info.source} />
           ) : (
             <p className="text-xs text-white/60">No source information for this element.</p>

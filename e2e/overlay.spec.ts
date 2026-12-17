@@ -971,6 +971,33 @@ test.describe("Canvas", () => {
     await expect.poll(() => asked.at(-1)?.action).toBe("replace");
   });
 
+  test("a card's menu moves a component that's on the page next to it, with a layout warning", async ({ page }) => {
+    const asked = await planned(page);
+    const menu = page.getByRole("dialog", { name: "Actions for Topbar" });
+    await page.getByRole("button", { name: "Actions for Topbar", exact: true }).click();
+    // Adding an existing component makes a second one, and says so.
+    await menu.getByLabel("Component").selectOption({ label: "Welcome" });
+    await expect(menu.getByRole("note")).toContainText("This adds a second Welcome");
+
+    await menu.getByRole("button", { name: "Move here…" }).click();
+    await expect(menu.getByRole("note")).toContainText("This changes the page's layout and can break it.");
+    await expect(menu.getByRole("note")).not.toContainText("second");
+    // Not itself.
+    await expect(menu.getByLabel("Component").locator("option", { hasText: /^Topbar$/ })).toHaveCount(0);
+    await menu.getByLabel("Component").selectOption({ label: "Welcome" });
+    await menu.getByLabel("Where").selectOption("before");
+    await menu.getByRole("button", { name: "Move", exact: true }).click();
+    await expect.poll(() => asked.at(-1)?.action).toBe("move");
+    const move = asked.at(-1)!;
+    expect(move.copy).toBeFalsy();
+    expect(move).toMatchObject({
+      position: "before",
+      label: "Welcome",
+      source: { file: "src/components/Welcome.tsx", component: "Welcome" },
+      target: { file: "src/components/Topbar.tsx", component: "Topbar" },
+    });
+  });
+
   test("an element's card copies it into a component you pick", async ({ page }) => {
     const asked = await planned(page);
     await page.getByRole("tab", { name: "Elements" }).click();

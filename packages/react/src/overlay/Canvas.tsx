@@ -681,14 +681,18 @@ export default function Canvas({
   };
 
   /** Moves or copies an existing element: the JSX goes where the line showed, with spacing that fits there. */
-  const moveElement = async (el: Element, drop: Drop, options: { copy?: boolean; request?: string } = {}) => {
+  const moveElement = async (
+    el: Element,
+    drop: Drop,
+    options: { copy?: boolean; request?: string; label?: string } = {},
+  ) => {
     const { copy, request } = options;
     const source = endOf(el);
     const target = endOf(drop.anchor);
     if (!source || !target) return setNote("That part has no source tag, so its code can't be moved.");
     const { free } = drop;
     const spacing = free ? undefined : spacingAt(drop.anchor, drop.position, el);
-    const label = nameOf(el).replace(/^the /, "");
+    const label = options.label ?? nameOf(el).replace(/^the /, "");
     const run = () =>
       compose({
         action: "move",
@@ -811,6 +815,14 @@ export default function Canvas({
     setCardMenu(null);
     if (!menu) return;
     const draftId = choice.key.startsWith("draft:") ? choice.key.slice(6) : null;
+    if (choice.action === "bring") {
+      // Move a component that's on the page to this card: its use in the code moves, so there's still one.
+      const from = components.get(choice.key)?.el;
+      if (!from) return setNote("That component isn't showing right now.");
+      if (from === menu.el || from.contains(menu.el)) return setNote("It can't move next to or into itself.");
+      const name = components.get(choice.key)?.label;
+      return void moveElement(from, { anchor: menu.el, position: choice.position, scope: menu.el }, { label: name });
+    }
     if (choice.action === "copy" || choice.action === "move") {
       const anchor = draftId ? draftRootEl(draftId) : components.get(choice.key)?.el;
       if (!anchor) return setNote("That component isn't showing right now.");
@@ -1244,8 +1256,8 @@ export default function Canvas({
                           node.kind !== "component"
                             ? ["copy", "move"]
                             : menuPlaces(node).length > 2
-                              ? ["add", "replace"]
-                              : ["add"],
+                              ? ["add", "bring", "replace"]
+                              : ["add", "bring"],
                         )
                     : undefined
                 }

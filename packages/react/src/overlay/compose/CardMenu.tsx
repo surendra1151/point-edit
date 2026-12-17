@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Trash2, X } from "lucide-react";
+import { Trash2, TriangleAlert, X } from "lucide-react";
 import type { PlacePosition } from "@point-edit/core";
 
 /**
@@ -8,12 +8,18 @@ import type { PlacePosition } from "@point-edit/core";
  * element into a component you pick. Every choice ends in a reviewed plan.
  */
 
-export type CardAction = "add" | "replace" | "copy" | "move";
+export type CardAction = "add" | "bring" | "replace" | "copy" | "move";
 export type Pick = { key: string; label: string; draft: boolean; places: [PlacePosition, string][] };
 export type CardChoice = { action: CardAction; key: string; position: PlacePosition; request?: string };
 
-const TITLE: Record<CardAction, string> = { add: "Add beside…", replace: "Replace with…", copy: "Copy to…", move: "Move to…" };
-const SUBMIT: Record<CardAction, string> = { add: "Add", replace: "Replace", copy: "Copy", move: "Move" };
+const TITLE: Record<CardAction, string> = {
+  add: "Add beside…",
+  bring: "Move here…",
+  replace: "Replace with…",
+  copy: "Copy to…",
+  move: "Move to…",
+};
+const SUBMIT: Record<CardAction, string> = { add: "Add", bring: "Move", replace: "Replace", copy: "Copy", move: "Move" };
 
 type Props = {
   label: string;
@@ -36,9 +42,17 @@ const field = "mt-0.5 w-full rounded-md border border-white/15 bg-neutral-900 px
 
 export default function CardMenu({ label, at, actions, components, targets, places, onChoose, onNew, onDelete, onClose }: Props) {
   const [action, setAction] = useState(actions[0]);
-  const around = action === "add" || action === "replace";
+  // "bring" moves a component that's already on the page to this card: its use moves, nothing is added.
+  const around = action === "add" || action === "replace" || action === "bring";
   // An element is moved inside the page or copied into a draft; a draft isn't part of the page yet.
-  const options = around ? components : action === "move" ? targets.filter((t) => !t.draft) : targets;
+  const options =
+    action === "bring"
+      ? components.filter((c) => !c.draft && c.label !== label)
+      : around
+        ? components
+        : action === "move"
+          ? targets.filter((t) => !t.draft)
+          : targets;
   const [key, setKey] = useState("");
   const picked = options.find((o) => o.key === key) ?? options[0];
   const spots = around ? places : (picked?.places ?? []);
@@ -131,6 +145,17 @@ export default function CardMenu({ label, at, actions, components, targets, plac
         </>
       ) : (
         <p className="mt-2 text-white/60">There's no other component to pick yet.</p>
+      )}
+      {picked && action !== "copy" && (
+        <p role="note" className="mt-2 flex gap-1.5 rounded-md bg-amber-400/10 px-2 py-1.5 leading-snug text-amber-200">
+          <TriangleAlert size={12} className="mt-0.5 shrink-0" />
+          <span>
+            {action === "add" && !picked.draft
+              ? `This adds a second ${picked.label}; the one already on the page stays. To move it instead, use Move here. `
+              : ""}
+            This changes the page's layout and can break it. You see the diff and a layout check before anything is written.
+          </span>
+        </p>
       )}
       <div className="mt-3 flex items-center justify-between gap-2">
         {around ? (

@@ -567,3 +567,30 @@ test("Cmd+Z works through every write in order, on the canvas and the live page,
   await expect(page.getByRole("status").filter({ hasText: "switch to Canvas" })).toBeVisible();
   expect(welcome()).toBe(original);
 });
+
+test("a draft isn't offered to open in an editor: it isn't in the code yet", async ({ page }) => {
+  const name = `E2eNoEditor${Date.now() % 100000}`;
+  await page.goto("/?pointedit");
+  const post = (body: object) =>
+    page.evaluate(
+      async (body) =>
+        (
+          await fetch("/__point-edit/compose", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        ).json(),
+      body,
+    );
+  const { draft } = (await post({ action: "blank", name })) as { draft: { id: string } };
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: `Open ${name} full size` }).click();
+    const inspector = page.getByRole("dialog", { name: "Point and Edit inspector" });
+    await expect(inspector).toContainText("This is a draft. It isn't in your code yet");
+    await expect(inspector.getByRole("button", { name: "Open in editor" })).toHaveCount(0);
+  } finally {
+    await post({ action: "discard", draftId: draft.id });
+  }
+});
