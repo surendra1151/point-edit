@@ -1,3 +1,4 @@
+import { readSaved, save } from "./storage";
 import { runtimeConfig } from "../config";
 import type { SourceLocation } from "./componentInfo";
 
@@ -32,20 +33,20 @@ const TEMPLATE_KEY = "pe:editor-template";
 export const canOpenLocally = () => runtimeConfig().root !== "";
 
 export function getEditorChoice(): EditorChoice {
-  const saved = localStorage.getItem(EDITOR_KEY) as EditorChoice | null;
+  const saved = readSaved(EDITOR_KEY) as EditorChoice | null;
   return saved && EDITOR_OPTIONS.some((o) => o.value === saved) ? saved : "vite";
 }
 
 export function setEditorChoice(choice: EditorChoice) {
-  localStorage.setItem(EDITOR_KEY, choice);
+  save(EDITOR_KEY, choice);
 }
 
 export function getCustomTemplate(): string {
-  return localStorage.getItem(TEMPLATE_KEY) ?? "";
+  return readSaved(TEMPLATE_KEY) ?? "";
 }
 
 export function setCustomTemplate(template: string) {
-  localStorage.setItem(TEMPLATE_KEY, template);
+  save(TEMPLATE_KEY, template);
 }
 
 /** GitHub link for a location, or null when no repoUrl is configured. */

@@ -75,8 +75,10 @@ function projectComponents(root: string, fromFile: string): string[] {
       if (out.length >= 30) return;
       if (name.startsWith(".") || name === "node_modules" || name === "dist") continue;
       const full = path.join(dir, name);
-      if (fs.statSync(full).isDirectory()) visit(full);
-      else if (/\.[jt]sx$/.test(name)) {
+      // Not through symlinks: they can lead out of the project, or round in circles.
+      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (stat?.isDirectory()) visit(full);
+      else if (stat?.isFile() && /\.[jt]sx$/.test(name)) {
         const code = fs.readFileSync(full, "utf8");
         for (const m of code.matchAll(/export\s+(default\s+)?function\s+([A-Z]\w*)\s*(\([^)]{0,200}\))/g)) {
           const file = path.relative(root, full).split(path.sep).join("/");

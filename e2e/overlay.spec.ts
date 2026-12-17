@@ -56,6 +56,34 @@ async function diagnose(page: Page, target: Locator) {
 }
 
 test.describe("Dev Mode", () => {
+  test("works when the browser blocks storage", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      for (const name of ["localStorage", "sessionStorage"])
+        Object.defineProperty(window, name, {
+          get() {
+            throw new DOMException("Access is denied for this document.", "SecurityError");
+          },
+        });
+    });
+    await page.goto("/?pointedit");
+    await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
+    await expect(dock(page)).toContainText("src/components/Welcome.tsx");
+    await page.getByRole("button", { name: "Read answers aloud" }).click();
+    await expect(page.getByRole("button", { name: "Stop reading answers aloud" })).toBeVisible();
+    await page.getByRole("button", { name: "Live page", exact: true }).click();
+    await expect(canvas(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("/apply with nothing kept says what to do first", async ({ page }) => {
+    await open(page);
+    await page.getByRole("combobox", { name: "Command bar" }).or(page.getByLabel("Command bar")).first().fill("/apply");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "Keep a change first, then apply it to your code." })).toBeVisible();
+  });
+
   test("Shift+D opens the canvas; C shows the live page, where a click selects with its source", async ({ page }) => {
     await page.goto("/");
     await expect(canvas(page)).toHaveCount(0);

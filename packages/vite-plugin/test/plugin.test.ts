@@ -6,7 +6,8 @@ import { transformAsync } from "@babel/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const suggestPatch = vi.fn();
-vi.mock("@point-edit/server", () => ({
+vi.mock("@point-edit/server", async (original) => ({
+  isInProject: (await original<typeof import("@point-edit/server")>()).isInProject,
   suggestPatch: (...args: unknown[]) => suggestPatch(...args),
   compileUtilities: async () => ".x{}",
   createApplyService: () => ({ handle: () => ({ ok: false, error: "mocked" }) }),
@@ -121,6 +122,9 @@ describe("dev AI endpoint", () => {
     startPlugin({ ai: { apiKey: "k" } });
     await call("/__point-edit/ai", { context: { ...context, file: "../pe-secret.txt", line: 1 } });
     await call("/__point-edit/ai", { context: { ...context, file: path.join(path.dirname(tmp), "pe-secret.txt"), line: 1 } });
+    fs.symlinkSync(path.join(path.dirname(tmp), "pe-secret.txt"), path.join(tmp, "src/Link.tsx"));
+    await call("/__point-edit/ai", { context: { ...context, file: "src/Link.tsx", line: 1 } });
+    expect(suggestPatch).toHaveBeenCalledTimes(3);
     for (const [sent] of suggestPatch.mock.calls) expect(sent.sourceSnippet).toBeUndefined();
   });
 
@@ -139,6 +143,16 @@ describe("dev AI endpoint", () => {
     startPlugin({ ai: { apiKey: "k" } });
     expect((await call("/__point-edit/ai", "", {}, "GET")).status).toBe(405);
     expect((await call("/__point-edit/ai", "{oops")).status).toBe(400);
+  });
+
+  it("says when a request is too large, on every endpoint", async () => {
+    startPlugin({ ai: { apiKey: "k" } });
+    expect(routes.size).toBe(10);
+    for (const route of routes.keys()) {
+      const { status, json } = await call(route, "a".repeat(2 * 1024 * 1024 + 1));
+      expect([route, status]).toEqual([route, 413]);
+      expect(JSON.stringify(json)).toContain(route.endsWith("/edit") ? "the limit is 2 MB" : "the limit is 64 KB");
+    }
   });
 });
 

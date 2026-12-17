@@ -115,14 +115,10 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
     if (out.length >= MAX_SCAN) break;
     if (name === "node_modules" || name.startsWith(".") || name === "dist" || name === "build") continue;
     const full = path.join(dir, name);
-    let stat: fs.Stats;
-    try {
-      stat = fs.statSync(full);
-    } catch {
-      continue;
-    }
-    if (stat.isDirectory()) sourceFiles(full, out);
-    else if (/\.[jt]sx$/.test(name)) out.push(full);
+    // Not through symlinks: they can lead out of the project, or round in circles.
+    const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) sourceFiles(full, out);
+    else if (stat?.isFile() && /\.[jt]sx$/.test(name)) out.push(full);
   }
   return out;
 }

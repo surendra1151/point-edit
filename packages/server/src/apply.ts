@@ -38,13 +38,32 @@ const JSX_FILE = /\.[jt]sx$/;
 const MAX_KEPT = 20;
 const PLAN_TTL_MS = 15 * 60 * 1000;
 
+/** Where a path really is, through symlinks, also when it doesn't exist yet. Null for a link to nothing. */
+function realPath(file: string): string | null {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) return null;
+    const parent = path.dirname(file);
+    const real = parent === file ? null : realPath(parent);
+    return real && path.join(real, path.basename(file));
+  }
+}
+
+/** Inside the project and not in node_modules, both as written and where symlinks lead. */
+export function isInProject(root: string, absolute: string): boolean {
+  const within = (top: string, file: string) =>
+    file.startsWith(top + path.sep) && !path.relative(top, file).split(path.sep).includes("node_modules");
+  if (!within(root, absolute)) return false;
+  const top = realPath(root);
+  const real = realPath(absolute);
+  return Boolean(top && real && within(top, real));
+}
+
 /** The project file a data-pe-id names, or null when it's outside the project, in node_modules or not JSX. */
 export function resolveProjectFile(root: string, file: string): string | null {
   const absolute = path.resolve(root, file);
-  if (!absolute.startsWith(root + path.sep)) return null;
-  if (absolute.includes(`${path.sep}node_modules${path.sep}`)) return null;
-  if (!JSX_FILE.test(absolute)) return null;
-  return absolute;
+  return JSX_FILE.test(absolute) && isInProject(root, absolute) ? absolute : null;
 }
 
 function remember<T>(map: Map<string, T>, key: string, value: T) {
@@ -146,7 +165,7 @@ export function createApplyService(root: string) {
       const parts = path.relative(root, absolute).split(path.sep);
       const approval = parts.length === 3 && parts[0] === ".point-edit" && parts[1] === "design" && file.endsWith(".json");
       const code = /\.(?:[cm]?[jt]sx?|css)$/.test(file) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
-      if (!absolute.startsWith(root + path.sep) || (!approval && !code)) return { error: `${file} can't be changed from here.` };
+      if (!isInProject(root, absolute) || (!approval && !code)) return { error: `${file} can't be changed from here.` };
       if (before !== after) changes.push({ absolute, file, before, after });
     }
     if (!changes.length) return { error: "Nothing would change." };

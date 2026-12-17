@@ -15,6 +15,7 @@ import {
 } from "../inspect/componentInfo";
 import { isTyping } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
+import { readSaved, save } from "../inspect/storage";
 import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
 import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
@@ -159,20 +160,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [announcement, setAnnouncement] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   // Dev Mode opens on the canvas; C switches to the live page and back. The choice sticks.
-  const [onCanvas, setOnCanvasState] = useState(() => {
-    try {
-      return localStorage.getItem(VIEW_KEY) !== "page";
-    } catch {
-      return true;
-    }
-  });
+  const [onCanvas, setOnCanvasState] = useState(() => readSaved(VIEW_KEY) !== "page");
   const setOnCanvas = useCallback((next: boolean) => {
     setOnCanvasState(next);
-    try {
-      localStorage.setItem(VIEW_KEY, next ? "canvas" : "page");
-    } catch {
-      // Storage can be blocked; the choice just won't persist.
-    }
+    save(VIEW_KEY, next ? "canvas" : "page");
   }, []);
   const [mapQuery, setMapQuery] = useState("");
   const [focusSignal, setFocusSignal] = useState(0);
@@ -192,7 +183,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [twins, setTwins] = useState<{ change: ChangeRecord; groups: Element[][] } | null>(null);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   // Speak answers and preview summaries aloud. Off by default: no surprise audio.
-  const [voiceOut, setVoiceOut] = useState(() => localStorage.getItem(VOICE_KEY) === "on");
+  const [voiceOut, setVoiceOut] = useState(() => readSaved(VOICE_KEY) === "on");
   const voiceRef = useRef(voiceOut);
   voiceRef.current = voiceOut;
   const inFlight = useRef<AbortController | null>(null);
@@ -349,7 +340,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     const next = !voiceRef.current;
     voiceRef.current = next;
     setVoiceOut(next);
-    localStorage.setItem(VOICE_KEY, next ? "on" : "off");
+    save(VOICE_KEY, next ? "on" : "off");
     if (!next) hush();
     notify(next ? "Voice on: answers and previews are read aloud." : "Voice off.", true);
   }, [notify]);
@@ -711,6 +702,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   /** Step 1: ask the dev server for the diffs. Nothing is written yet. */
   const planChanges = useCallback(async () => {
     const kept = changesRef.current.filter((c) => c.status === "kept");
+    if (kept.length === 0) {
+      notify("Keep a change first, then apply it to your code.");
+      return;
+    }
     const issues = new Map(kept.map((c) => [c.id, c.writeIssue ?? writeIssueOf(c)]));
     patchChanges((c) => (issues.get(c.id) ? { writeIssue: issues.get(c.id)! } : null));
     const writable = kept.filter((c) => !issues.get(c.id));

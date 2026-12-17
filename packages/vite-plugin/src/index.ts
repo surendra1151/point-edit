@@ -28,6 +28,7 @@ import {
   createAgentHub,
   createApplyService,
   createMcpHandler,
+  isInProject,
   readSourceView,
   suggestCodeChange,
   createComposeService,
@@ -261,7 +262,7 @@ const MAX_FILE_BODY = 2 * 1024 * 1024;
 function sourceSnippet(root: string, file: string | undefined, line: number | undefined): string | undefined {
   if (!file || !line) return undefined;
   const absolute = path.resolve(root, file);
-  if (!absolute.startsWith(root + path.sep) || absolute.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
+  if (!isInProject(root, absolute)) return undefined;
   try {
     const lines = fs.readFileSync(absolute, "utf8").split("\n");
     const start = Math.max(0, line - 1 - SNIPPET_RADIUS);
@@ -275,17 +276,26 @@ function sourceSnippet(root: string, file: string | undefined, line: number | un
   }
 }
 
+class TooLarge extends Error {
+  constructor(max: number) {
+    super(`That request is too large (the limit is ${max >= 1024 * 1024 ? `${max / 1024 / 1024} MB` : `${max / 1024} KB`}).`);
+  }
+}
+/** Read past the limit this far, so the answer gets through; hanging up at once would lose it. */
+const MAX_DRAIN = 32 * 1024 * 1024;
+
 function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string> {
   return new Promise((resolve, reject) => {
     // Joined before decoding: a character can be split between two chunks.
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
-      chunks.push(chunk);
       size += chunk.length;
-      if (size > max) {
-        reject(new Error("Request too large"));
-        req.destroy();
+      if (size <= max) chunks.push(chunk);
+      else {
+        chunks.length = 0;
+        reject(new TooLarge(max));
+        if (size > max + MAX_DRAIN) req.destroy();
       }
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -312,6 +322,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
   res.end(JSON.stringify(body));
+}
+
+/** What a request that couldn't be read or handled gets back. */
+function sendError(res: ServerResponse, err: unknown, extra: object = { ok: false }) {
+  sendJson(res, err instanceof TooLarge ? 413 : 400, { ...extra, error: err instanceof Error ? err.message : "Bad request" });
 }
 
 /** Drafts (and their manifest) live in `.point-edit/`. */
@@ -357,7 +372,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const result: AiResponse = await suggestPatch(enriched, provider);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
 
@@ -394,7 +409,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           refreshDrafts();
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
 
@@ -406,7 +421,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const result = await design.handle(JSON.parse(await readBody(req)) as DesignRequest);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
 
@@ -432,7 +447,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const result = await suggestCodeChange(root, body, provider, apply);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
       server.middlewares.use(DEV_APPLY_ENDPOINT, async (req, res) => {
@@ -442,7 +457,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const result = apply.handle(JSON.parse(await readBody(req)) as ApplyRequest);
           sendJson(res, result.ok ? 200 : 409, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
 
@@ -454,7 +469,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const result = readSourceView(root, JSON.parse(await readBody(req)) as SourceViewRequest);
           sendJson(res, result.ok ? 200 : 404, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
 
@@ -468,7 +483,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           refreshDrafts();
           sendJson(res, result.ok ? 200 : result.reason === "conflict" ? 409 : 422, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, reason: "error", error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err, { ok: false, reason: "error" });
         }
       });
 
@@ -481,7 +496,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const result = hub.handle(JSON.parse(await readBody(req)) as AgentRequest);
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {
-          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err);
         }
       });
       const mcp = createMcpHandler(hub);
@@ -493,7 +508,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           await mcp(req, res, raw ? JSON.parse(raw) : undefined);
         } catch (err) {
           if (!res.headersSent)
-            sendJson(res, 400, {
+            sendJson(res, err instanceof TooLarge ? 413 : 400, {
               jsonrpc: "2.0",
               error: { code: -32700, message: err instanceof Error ? err.message : "Bad request" },
               id: null,
@@ -514,7 +529,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const css = Array.isArray(classes) ? await compileUtilities(classes.slice(0, 100), root) : null;
           sendJson(res, 200, { css });
         } catch (err) {
-          sendJson(res, 400, { error: err instanceof Error ? err.message : "Bad request" });
+          sendError(res, err, {});
         }
       });
     },
