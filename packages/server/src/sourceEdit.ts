@@ -1,6 +1,6 @@
 import { parse } from "@babel/parser";
 import type * as t from "@babel/types";
-import type { EditOutcome, SourceEdit, SourceOp } from "@point-edit/core";
+import { CHANGED_IN_CODE, GONE_FROM_CODE, type EditOutcome, type ElementLook, type SourceEdit, type SourceOp } from "@point-edit/core";
 
 /**
  * Writes class and text changes into JSX source, touching only the exact
@@ -39,6 +39,82 @@ function indexElements(ast: t.File): Map<string, Found> {
   visit(ast.program);
   return found;
 }
+
+/** An element's opening tag as written, whitespace collapsed, so reformatting alone isn't a change. */
+export function lookOf(code: string, opening: t.JSXOpeningElement): string {
+  return code
+    .slice(opening.start!, opening.end!)
+    .replace(/\s+/g, " ")
+    .replace(/\s*(\/?>)$/, "$1");
+}
+
+type At = { line: number; column: number; expect?: string };
+type Placed = { status: "same" | "moved" | "changed"; key: string; found: Found } | { status: "gone" };
+
+const lineOf = (key: string) => Number(key.split(":")[0]);
+
+/**
+ * The element an edit is for. Without `expect`, whatever is at that line and
+ * column. With it: that element if it still looks the same; else the nearest
+ * one that does (lines were added or removed above it); else one that is
+ * mostly the same, reported as changed; else it's gone.
+ */
+function place(elements: Map<string, Found>, code: string, at: At): Placed {
+  const key = `${at.line}:${at.column}`;
+  const here = elements.get(key);
+  if (!at.expect) return here ? { status: "same", key, found: here } : { status: "gone" };
+  if (here && lookOf(code, here.opening) === at.expect) return { status: "same", key, found: here };
+  const nearest = (list: [string, Found][]) =>
+    list.sort((a, b) => Math.abs(lineOf(a[0]) - at.line) - Math.abs(lineOf(b[0]) - at.line))[0];
+  const all = [...elements];
+  const alike = all.filter(([, f]) => lookOf(code, f.opening) === at.expect);
+  if (alike.length) {
+    const [k, found] = nearest(alike);
+    return { status: "moved", key: k, found };
+  }
+  // Edited, not gone: the same tag, and at least half of what its attributes say (class names,
+  // values) unchanged. The one at its old place first, then the nearest.
+  const tag = /^<([^\s/>]+)/.exec(at.expect)?.[1];
+  const valuesOf = (look: string) =>
+    look
+      .replace(/^<[^\s/>]+/, "")
+      .replace(/[\w:-]+=/g, " ")
+      .split(/[\s"'{}`<>/()]+/)
+      .filter(Boolean);
+  const words = new Set(valuesOf(at.expect));
+  const like = (f: Found) => {
+    if (code.slice(f.opening.name.start!, f.opening.name.end!) !== tag) return false;
+    const now = valuesOf(lookOf(code, f.opening));
+    const shared = now.filter((w) => words.has(w)).length;
+    return shared > 0 && shared * 2 >= Math.max(now.length, words.size);
+  };
+  if (here && like(here)) return { status: "changed", key, found: here };
+  const edited = all.filter(([, f]) => like(f));
+  if (!edited.length) return { status: "gone" };
+  const [k, found] = nearest(edited);
+  return { status: "changed", key: k, found };
+}
+
+/** How each element looks in the code now, for the overlay to notice edits made elsewhere. */
+export function lookUp(code: string, filename: string, at: (At & { id: string })[]): ElementLook[] {
+  let ast: t.File;
+  try {
+    ast = parse(code, {
+      sourceType: "module",
+      plugins: filename.endsWith(".tsx") || filename.endsWith(".ts") ? ["jsx", "typescript"] : ["jsx"],
+    });
+  } catch {
+    return at.map((a) => ({ id: a.id, status: "unreadable" }));
+  }
+  const elements = indexElements(ast);
+  return at.map((a) => {
+    const placed = place(elements, code, a);
+    if (placed.status === "gone") return { id: a.id, status: "gone" };
+    const [line, column] = placed.key.split(":").map(Number);
+    return { id: a.id, status: placed.status, line, column, look: lookOf(code, placed.found.opening) };
+  });
+}
+
 
 // ── Class names ──────────────────────────────────────────────────────────────
 
@@ -255,12 +331,17 @@ export function editSource(code: string, filename: string, edits: SourceEdit[]):
   const states = new Map<string, State>();
 
   for (const edit of edits) {
-    const key = `${edit.line}:${edit.column}`;
-    const found = elements.get(key);
-    if (!found) {
-      outcomes.push({ id: edit.id, ok: false, reason: `No JSX element at ${filename}:${key}; the file may have changed. Reload the page.` });
+    const placed = place(elements, code, edit);
+    if (placed.status === "gone" || placed.status === "changed") {
+      const reason = !edit.expect
+        ? `No JSX element at ${filename}:${edit.line}:${edit.column}; the file may have changed. Reload the page.`
+        : placed.status === "gone"
+          ? GONE_FROM_CODE
+          : CHANGED_IN_CODE;
+      outcomes.push({ id: edit.id, ok: false, reason });
       continue;
     }
+    const { key, found } = placed;
     let state = states.get(key);
     if (!state) {
       const model = classModel(found.opening, code);

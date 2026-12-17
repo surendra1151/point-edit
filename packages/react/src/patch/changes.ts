@@ -34,6 +34,10 @@ export type ChangeRecord = {
   /** Set by Apply to code: the write it was part of, and whether the reloaded page shows it. */
   applyId?: string;
   verified?: boolean;
+  /** Its element's opening tag in the code when the change was made, to notice edits made elsewhere. */
+  look?: string;
+  /** Its element was edited in the code since (in an editor, by an agent): how it looks now, null when it's gone. */
+  codeChanged?: { now: string | null; line?: number; column?: number };
   /** Why Apply to code can't write it; it goes to Send to editor instead. */
   writeIssue?: string;
   applied: AppliedPatch;

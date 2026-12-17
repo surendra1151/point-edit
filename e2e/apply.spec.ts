@@ -64,6 +64,64 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
   await expect(button).toHaveClass(/p-2 p-6/);
 });
 
+/** Keeps Diagnose's "Remove p-2" on the Save changes button and opens the Changes tab. */
+async function keepRemoveP2(page: Page) {
+  await open(page);
+  await pick(page.getByRole("button", { name: "Save changes", exact: true }));
+  await dock(page)
+    .getByRole("tab", { name: /Diagnose/ })
+    .click();
+  await dock(page).getByRole("button", { name: "Remove p-2" }).click();
+  await expect(page.getByLabel("AI preview")).toBeVisible();
+  await page.keyboard.press("k");
+  await dock(page)
+    .getByRole("tab", { name: /Changes/ })
+    .click();
+}
+
+test("a kept change notices its part was edited in the code, and re-applies on the new code", async ({ page }) => {
+  await keepRemoveP2(page);
+  // Someone edits the same button in their editor.
+  fs.writeFileSync(FILE, original.replace("p-2 p-6 font-semibold", "p-2 p-6 italic font-semibold"));
+  const warning = dock(page).getByRole("status").filter({ hasText: "Changed in your code since you kept this" });
+  await expect(warning).toBeVisible({ timeout: 10_000 });
+  await expect(warning).toContainText(`className="rounded-lg bg-slate-900 p-2 p-6 italic font-semibold text-white"`);
+  await expect(dock(page).getByRole("button", { name: "Apply to code" })).toBeVisible();
+
+  await warning.getByRole("button", { name: "Re-apply on the new code" }).click();
+  await expect(warning).toHaveCount(0);
+  await dock(page).getByRole("button", { name: "Apply to code" }).click();
+  const review = page.getByRole("region", { name: "Review changes before writing" });
+  await expect(review).toContainText(`+        <button type="button" className="rounded-lg bg-slate-900 p-6 italic font-semibold text-white">`);
+  await review.getByRole("button", { name: "Write 1 file" }).click();
+  await expect(page.getByRole("region", { name: "Apply result" })).toBeVisible({ timeout: 10_000 });
+  expect(fs.readFileSync(FILE, "utf8")).toBe(original.replace("p-2 p-6 font-semibold", "p-6 italic font-semibold"));
+});
+
+test("a kept change follows its part when lines are added above it, and is discarded when its part goes", async ({ page }) => {
+  await keepRemoveP2(page);
+  const moved = `// A note added in the editor.\n${original}`;
+  fs.writeFileSync(FILE, moved);
+  await page.waitForTimeout(3000); // two looks at the code
+  await expect(dock(page).getByText("Changed in your code since you kept this")).toHaveCount(0);
+  await dock(page).getByRole("button", { name: "Apply to code" }).click();
+  const review = page.getByRole("region", { name: "Review changes before writing" });
+  await expect(review).toContainText(`+        <button type="button" className="rounded-lg bg-slate-900 p-6 font-semibold text-white">`);
+  await review.getByRole("button", { name: "Cancel" }).click();
+
+  // The button goes, and the inspector with it: /changes still lists the change.
+  fs.writeFileSync(FILE, moved.replace(/\s*<button type="button" className="rounded-lg bg-slate-900 p-2 p-6[^]*?<\/button>/, ""));
+  await expect(page.getByRole("status").filter({ hasText: "is no longer in your code since you kept it. See /changes." })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("combobox", { name: "Command bar" }).fill("/changes");
+  await page.keyboard.press("Enter");
+  const list = page.getByRole("dialog", { name: "Point and Edit changes" });
+  const warning = list.getByRole("status").filter({ hasText: "No longer in your code" });
+  await expect(warning).toBeVisible();
+  await expect(warning.getByRole("button", { name: "Re-apply on the new code" })).toHaveCount(0);
+  await warning.getByRole("button", { name: "Discard" }).click();
+  await expect(list.getByRole("button", { name: "Apply to code" })).toHaveCount(0);
+});
+
 test("a change to one of six cards goes to Send to editor with a precise prompt", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {

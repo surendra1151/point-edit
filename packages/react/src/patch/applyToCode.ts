@@ -1,4 +1,4 @@
-import type { ApplyRequest, ApplyResponse, SourceEdit, SourceOp } from "@point-edit/core";
+import { CHANGED_IN_CODE, GONE_FROM_CODE, type ApplyRequest, type ApplyResponse, type LookAt, type SourceEdit, type SourceOp } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import { locate } from "./locate";
 import { describeOp, type ChangeRecord } from "./changes";
@@ -12,6 +12,7 @@ import { describeOp, type ChangeRecord } from "./changes";
 
 /** Why a change can't be written to source, or null when it can. */
 export function writeIssueOf(change: ChangeRecord): string | null {
+  if (change.codeChanged) return change.codeChanged.now === null ? GONE_FROM_CODE : CHANGED_IN_CODE;
   if (!change.file || !change.line || !change.column || !change.peId) return "There's no source location for this element.";
   if (!change.own) return "The element is rendered by a library, so its markup isn't in your source.";
   if (change.scope === "instance" && change.instances > 1) {
@@ -30,6 +31,7 @@ export function sourceEditOf(change: ChangeRecord): SourceEdit {
     line: change.line!,
     column: change.column!,
     ops: change.patch.ops.filter((op): op is SourceOp => op.op !== "setStyle"),
+    expect: change.look,
   };
 }
 
@@ -51,6 +53,12 @@ async function call(request: ApplyRequest): Promise<ApplyResponse> {
 export const planApply = (edits: SourceEdit[]) => call({ action: "plan", edits });
 export const writeApply = (planId: string) => call({ action: "write", planId });
 export const undoApply = (applyId: string) => call({ action: "undo", applyId });
+/** How elements look in the code now. Reads only. */
+export const lookUp = (at: LookAt[]) => call({ action: "look", at });
+
+/** Where a change's element is now, as a data-pe-id. */
+export const peIdAt = (change: ChangeRecord, line: number, column: number) =>
+  `${change.file}:${line}:${column}:${change.component ?? ""}`;
 
 // ── Verification ─────────────────────────────────────────────────────────────
 
