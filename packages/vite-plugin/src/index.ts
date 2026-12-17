@@ -40,7 +40,7 @@ import {
   writeCodeChange,
 } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
-import { accessToken, hasAccess, unlockByLink } from "./access.js";
+import { accessToken, hasAccess, isLocal, unlockByLink } from "./access.js";
 
 /**
  * @point-edit/vite-plugin
@@ -66,6 +66,13 @@ export type PointEditOptions = {
    * Turn it on for staging or preview builds that only your team can reach.
    */
   tagInProduction?: boolean;
+  /**
+   * Who may use Dev Mode. Default: only this computer (localhost), with no
+   * setup. Set `network: true` to let other computers in too, for a shared dev
+   * box or a remote container: they need the access token, from the unlock
+   * link the dev server prints.
+   */
+  network?: boolean;
   /**
    * AI in dev. By default the dev server reads GROQ_API_KEY (and optionally
    * POINT_EDIT_MODEL, POINT_EDIT_BASE_URL for any OpenAI-compatible provider)
@@ -335,13 +342,14 @@ function sendError(res: ServerResponse, err: unknown, extra: object = { ok: fals
 /** Drafts (and their manifest) live in `.point-edit/`. */
 const isDraftFile = (root: string, file: string) => path.relative(root, file).split(path.sep)[0] === ".point-edit";
 
-const LOCKED = "Point-and-Edit is locked. Open the link your dev server printed, or send Authorization: Bearer <token>.";
+const LOCAL_ONLY = "Point-and-Edit answers only on the computer running the dev server. To use it from others, set network: true in the plugin options.";
+const LOCKED = "From another computer, Point-and-Edit needs the access token: open the link the dev server printed, or send Authorization: Bearer <token>.";
 
 /** Safe to embed in an inline <script>. */
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 export default function pointEdit(options: PointEditOptions = {}): Plugin {
-  const { repoUrl, branch = "main", tagInProduction = false, ai = {}, aiEndpoint } = options;
+  const { repoUrl, branch = "main", tagInProduction = false, network = false, ai = {}, aiEndpoint } = options;
   let config: ResolvedConfig;
 
   return {
@@ -366,18 +374,22 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
               demo: ai.demo,
             };
 
-      // Only someone holding the access token gets in: the endpoints read and write the project.
-      const token = accessToken(root, env.POINT_EDIT_TOKEN ?? process.env.POINT_EDIT_TOKEN);
-      server.middlewares.use((req, res, next) => {
-        if (!unlockByLink(req, res, token)) next();
-      });
+      // The endpoints read and write the project: only this computer gets in, or with `network`,
+      // whoever holds the access token.
+      const token = network ? accessToken(root, env.POINT_EDIT_TOKEN ?? process.env.POINT_EDIT_TOKEN) : null;
+      if (token)
+        server.middlewares.use((req, res, next) => {
+          if (!unlockByLink(req, res, token)) next();
+        });
       const guarded = (route: string, handle: (req: IncomingMessage, res: ServerResponse) => unknown) =>
         server.middlewares.use(route, (req, res) => {
           if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
-          if (!hasAccess(req, token)) return sendJson(res, 401, { ok: false, error: LOCKED });
+          if (!isLocal(req) && !(token && hasAccess(req, token)))
+            return sendJson(res, 403, { ok: false, error: token ? LOCKED : LOCAL_ONLY });
           return handle(req, res);
         });
-      guarded(DEV_SESSION_ENDPOINT, (_req, res) => sendJson(res, 200, { ok: true, token }));
+      // Agents on other computers need the token, so a browser that's in may show it.
+      guarded(DEV_SESSION_ENDPOINT, (_req, res) => sendJson(res, 200, token ? { ok: true, token } : { ok: true }));
 
       guarded(DEV_AI_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
@@ -537,8 +549,10 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         const address = server.httpServer?.address();
         const port = address && typeof address === "object" ? address.port : server.config.server.port;
         const base = `http://localhost:${port}`;
-        server.config.logger.info(`  \u279c  Point-and-Edit: ${base}/?${ACCESS_PARAM}=${token}  (open once to unlock Dev Mode in a browser)`);
-        server.config.logger.info(`  \u279c  Point-and-Edit MCP: ${base}${DEV_MCP_ENDPOINT}  (header Authorization: Bearer ${token})`);
+        if (!token) return server.config.logger.info(`  \u279c  Point-and-Edit MCP: ${base}${DEV_MCP_ENDPOINT}`);
+        // From another computer, use this server's network address in place of localhost.
+        server.config.logger.info(`  \u279c  Point-and-Edit for other computers: ${base}/?${ACCESS_PARAM}=${token}  (open once in each browser)`);
+        server.config.logger.info(`  \u279c  Point-and-Edit MCP: ${base}${DEV_MCP_ENDPOINT}  (from another computer: header Authorization: Bearer ${token})`);
       });
 
       guarded(DEV_CSS_ENDPOINT, async (req, res) => {

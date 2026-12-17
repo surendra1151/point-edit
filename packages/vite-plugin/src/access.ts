@@ -4,15 +4,29 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { ACCESS_PARAM } from "@point-edit/core";
 
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOCAL_NAME = /^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?$/i;
+
 /**
  * Who may use Dev Mode on this dev server. The endpoints read and write the
- * project's files, so each request needs the dev server's access token: in a
- * cookie the unlock link sets (browsers), or as `Authorization: Bearer <token>`
- * (coding agents over MCP, scripts). The token never goes in the page or in Git.
- *
- * It comes from POINT_EDIT_TOKEN (e.g. in .env.local), or is made once and
- * kept in node_modules/.cache/point-edit/token, so the link and agent setups
- * keep working across restarts.
+ * project's files, so by default only this computer may: the request comes
+ * from a loopback address, names a local host, and wasn't forwarded by a proxy
+ * or tunnel (which would make anyone look local). No setup, nothing to share.
+ */
+export function isLocal(req: IncomingMessage): boolean {
+  const from = req.socket?.remoteAddress ?? "";
+  const host = req.headers.host ?? "";
+  const forwarded = req.headers["x-forwarded-for"] ?? req.headers.forwarded ?? req.headers["x-forwarded-host"];
+  return LOOPBACK.has(from) && LOCAL_NAME.test(host) && !forwarded;
+}
+
+/**
+ * With `network: true`, other computers get in with the dev server's access
+ * token: in a cookie the unlock link sets (browsers), or as
+ * `Authorization: Bearer <token>` (agents, scripts). It never goes in the page
+ * or in Git. It comes from POINT_EDIT_TOKEN (e.g. in .env.local), or is made
+ * once and kept in node_modules/.cache/point-edit/token, so links keep working
+ * across restarts.
  */
 export function accessToken(root: string, fromEnv?: string): string {
   if (fromEnv?.trim()) return fromEnv.trim();

@@ -11,8 +11,6 @@ export default defineConfig({
     baseURL: "http://localhost:5180",
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
-    // Unlocks Dev Mode on the test server, as the printed link does for a person.
-    extraHTTPHeaders: { Authorization: "Bearer e2e-access-token-0123456789" },
   },
   projects: [
     {
@@ -52,6 +50,6 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     // No real AI calls in tests: the AI endpoint is mocked per test.
-    env: { GROQ_API_KEY: "", POINT_EDIT_TOKEN: "e2e-access-token-0123456789" },
+    env: { GROQ_API_KEY: "" },
   },
 });

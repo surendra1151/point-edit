@@ -89,8 +89,9 @@ function useShadowMount(enabled: boolean): HTMLElement | null {
 }
 
 /**
- * On the dev server, Dev Mode stays hidden until the browser holds the server's
- * access token: the link `vite` prints sets it. Anywhere else it's open.
+ * On the dev server, Dev Mode shows only when the server lets this browser in:
+ * on the same computer, or (with the plugin's `network` option) holding its
+ * access token. In a build you've turned it on for, it's open.
  */
 function useAccess(enabled: boolean): boolean {
   const [allowed, setAllowed] = useState(false);
@@ -105,7 +106,10 @@ function useAccess(enabled: boolean): boolean {
         if (session?.ok) {
           setAccessToken(session.token);
           setAllowed(true);
-        } else console.info("Point-and-Edit is locked. Open the link your dev server printed in its terminal.");
+        } else
+          console.info(
+            "Point-and-Edit works only on the computer running the dev server. For others, set network: true in its Vite plugin options and open the link it prints.",
+          );
       })
       .catch(() => {});
     return () => {

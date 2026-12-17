@@ -83,8 +83,8 @@ function startPlugin(options: Parameters<typeof pointEdit>[0] = {}) {
   (plugin.configureServer as (s: unknown) => void)(server);
 }
 
-async function call(route: string, body: unknown, headers: Record<string, string> = {}, method = "POST") {
-  const req = Object.assign(new PassThrough(), { method, headers: { host: "localhost:5180", authorization: `Bearer ${TOKEN}`, ...headers } });
+async function call(route: string, body: unknown, headers: Record<string, string> = {}, method = "POST", from = "127.0.0.1") {
+  const req = Object.assign(new PassThrough(), { method, headers: { host: "localhost:5180", ...headers }, socket: { remoteAddress: from } });
   const res: FakeResponse = { statusCode: 0, body: "", setHeader() {}, end(b) { this.body = b; } };
   const done = routes.get(route)!(req, res);
   req.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -198,18 +198,29 @@ describe("runtime config", () => {
 });
 
 describe("access", () => {
-  it("refuses every endpoint without the token, by header or cookie", async () => {
+  const LAN = "192.168.1.20";
+  it("lets in only this computer by default, with no token", async () => {
     startPlugin();
+    expect(await call("/__point-edit/session", {}, {}, "GET")).toEqual({ status: 200, json: { ok: true } });
     for (const route of ["/__point-edit/session", "/__point-edit/edit", "/__point-edit/apply", "/__point-edit/mcp"]) {
-      expect((await call(route, {}, { authorization: "" })).status).toBe(401);
-      expect((await call(route, {}, { authorization: "Bearer wrong" })).status).toBe(401);
+      // Another computer, even with a token, a host name that isn't local, or a proxy or tunnel in between.
+      expect((await call(route, {}, { authorization: `Bearer ${TOKEN}` }, "POST", LAN)).status).toBe(403);
+      expect((await call(route, {}, { host: "my-app.ngrok.app" })).status).toBe(403);
+      expect((await call(route, {}, { "x-forwarded-for": "203.0.113.9" })).status).toBe(403);
     }
-    expect(await call("/__point-edit/session", {}, { authorization: "" , cookie: `x=1; pe_access_5180=${TOKEN}` }, "GET")).toEqual({
-      status: 200,
-      json: { ok: true, token: TOKEN },
-    });
+    expect((await call("/__point-edit/session", {}, { host: "[::1]:5180" }, "GET", "::1")).status).toBe(200);
+    expect((await call("/__point-edit/session", {}, {}, "GET", LAN)).json.error).toContain("network: true");
+  });
+
+  it("with network on, other computers need the token, by header or cookie", async () => {
+    startPlugin({ network: true });
+    expect(await call("/__point-edit/session", {}, {}, "GET")).toEqual({ status: 200, json: { ok: true, token: TOKEN } });
+    expect((await call("/__point-edit/edit", {}, {}, "POST", LAN)).status).toBe(403);
+    expect((await call("/__point-edit/edit", {}, { authorization: "Bearer wrong" }, "POST", LAN)).status).toBe(403);
+    expect((await call("/__point-edit/session", {}, { authorization: `Bearer ${TOKEN}` }, "GET", LAN)).status).toBe(200);
+    expect((await call("/__point-edit/session", {}, { cookie: `x=1; pe_access_5180=${TOKEN}` }, "GET", LAN)).status).toBe(200);
     // A cookie for another dev server's port doesn't count.
-    expect((await call("/__point-edit/session", {}, { authorization: "", cookie: `pe_access_3000=${TOKEN}` }, "GET")).status).toBe(401);
+    expect((await call("/__point-edit/session", {}, { cookie: `pe_access_3000=${TOKEN}` }, "GET", LAN)).status).toBe(403);
   });
 
   it("the unlock link sets the cookie and drops the token from the address", async () => {

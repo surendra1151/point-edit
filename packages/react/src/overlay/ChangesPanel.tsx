@@ -158,7 +158,7 @@ function AgentLine({ change }: { change: ChangeRecord }) {
 /** How to point an agent at this dev server's MCP endpoint. */
 function ConnectAgent() {
   const url = `${window.location.origin}${DEV_MCP_ENDPOINT}`;
-  // The dev server needs its access token from agents too.
+  // With the plugin's `network` option, agents on other computers need the access token.
   const token = accessTokenOf();
   const header = token ? `Authorization: Bearer ${token}` : "";
   const command = `claude mcp add --transport http point-edit ${url}${header ? ` --header "${header}"` : ""}`;
@@ -185,7 +185,8 @@ function ConnectAgent() {
             {" "}and header <code className="break-all font-mono text-sky-200">{header}</code>
           </>
         )}
-        . Then ask: “apply the Point-and-Edit changes”. The token is private to your dev server: don't commit it.
+        . Then ask: “apply the Point-and-Edit changes”.
+        {header && " The header is only needed from another computer. Keep the token out of Git."}
       </p>
     </details>
   );

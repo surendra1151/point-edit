@@ -40,11 +40,11 @@ declare global {
 
 let overrides: Partial<RuntimeConfig> = {};
 
-/** On the dev server: Dev Mode works only with its access token (see @point-edit/vite-plugin). */
+/** On the dev server, which decides who may use Dev Mode (see @point-edit/vite-plugin). */
 export const onDevServer = () => Boolean(runtimeConfig().editEndpoint);
 
 let token: string | undefined;
-/** The dev server's access token, once this browser is unlocked; agents need it to connect. */
+/** The dev server's access token, with its `network` option on; agents on other computers need it. */
 export const accessTokenOf = () => token;
 export const setAccessToken = (next: string | undefined) => {
   token = next;

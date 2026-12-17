@@ -40,22 +40,15 @@ import { PointEdit } from "@point-edit/react";
 </>
 ```
 
-When `vite` starts it prints an unlock link:
-
-```
-  ➜  Point-and-Edit: http://localhost:5173/?pointedit=<token>  (open once to unlock Dev Mode in a browser)
-```
-
-Open it once in your browser. After that, press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
+Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
 
 ### Access
 
-Dev Mode reads and writes your project's files, so it's locked to whoever has the dev server's **access token**:
+Dev Mode reads and writes your project's files, so it's limited to the developer running the dev server, with nothing to set up:
 
-- **Hidden until unlocked.** Without the token, Shift+D, `?pointedit` and the pill do nothing, and every `/__point-edit/*` endpoint answers 401. This holds even when the dev server is reachable on your network (`vite --host`).
-- **The link sets it.** Opening `?pointedit=<token>` stores the token in an HttpOnly cookie for that dev server and removes it from the address bar. Agents send it as `Authorization: Bearer <token>`.
-- **Nothing to commit.** The token is made once per machine and kept in `node_modules/.cache/point-edit/token`, so the link and agent setups survive restarts. To choose it yourself, for example to share one with a teammate on the same machine or in CI, set `POINT_EDIT_TOKEN` in `.env.local`, which Git ignores. Everyone who clones the repo gets their own token when they run `vite`.
+- **This computer only.** The dev server answers Point-and-Edit only for requests from the same computer: a loopback address, a local host name, and not forwarded by a proxy or tunnel. From anywhere else, even on the same Wi-Fi with `vite --host`, Dev Mode doesn't show and every `/__point-edit/*` endpoint answers 403.
 - **Off in production.** A production build doesn't show Dev Mode. To ship it on purpose, for a staging site say, pass `<PointEdit enabled />`. There it can inspect and preview but can't write files, and anyone who can load the page can open it, so keep such builds private.
+- **Other computers, by choice.** For a shared dev box or a remote container, set `pointEdit({ network: true })`. The dev server then prints an unlock link with an access token. Opening it once in a browser stores the token in an HttpOnly cookie and removes it from the address bar. Agents on other computers send it as `Authorization: Bearer <token>`. The token is made once per machine in `node_modules/.cache/point-edit/token`, or set with `POINT_EDIT_TOKEN` in `.env.local`. Neither is committed.
 
 Pick a card on the **canvas** or click a part of the live page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
 
@@ -169,15 +162,15 @@ Selecting a `<canvas>` says what it is (a three.js or React Three Fiber scene, a
 
 ### Send to agent (MCP)
 
-The Vite dev server also serves an MCP endpoint, printed at startup with its token. Connect your agent once (**Connect your agent** in the Changes panel has the command with your token filled in):
+The Vite dev server also serves an MCP endpoint, printed at startup. Connect your agent once:
 
 ```bash
-claude mcp add --transport http point-edit http://localhost:5173/__point-edit/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http point-edit http://localhost:5173/__point-edit/mcp
 ```
 
-Cursor and Codex take the same URL and header as a streamable HTTP server. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected; **Take back** withdraws it.
+Cursor and Codex take the same URL as a streamable HTTP server. An agent on another computer (with `network: true`) also sends `Authorization: Bearer <token>`. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected; **Take back** withdraws it.
 
-The agent gets two tools: `list_changes` (each change with its file, line, component chain, exact ops, scope and a source snippet) and `complete_change`. When the agent calls `complete_change`, the open page waits for the hot reload and checks the result: the agent is told "Verified", or exactly what is missing or what changed on other instances, so it can fix it. Endpoints refuse cross-origin requests and requests without the token.
+The agent gets two tools: `list_changes` (each change with its file, line, component chain, exact ops, scope and a source snippet) and `complete_change`. When the agent calls `complete_change`, the open page waits for the hot reload and checks the result: the agent is told "Verified", or exactly what is missing or what changed on other instances, so it can fix it. Endpoints refuse cross-origin requests and requests from other computers.
 
 ### Open in editor
 
