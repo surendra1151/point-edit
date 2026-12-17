@@ -53,7 +53,7 @@ async function typeAfter(page: Page, after: string, insert: string) {
 test("typing in the code panel and saving updates the file and the page, and undoes", async ({ page }) => {
   await editHeading(page);
   await typeAfter(page, "Overview", " today");
-  await expect(editor(page)).toContainText("Unsaved");
+  await expect(editor(page).getByRole("img", { name: "Unsaved" })).toBeVisible();
   expect(onDisk()).toBe(original);
 
   await page.keyboard.press("ControlOrMeta+s");
@@ -115,7 +115,7 @@ test("unsaved edits survive a reload, and a file changed elsewhere isn't overwri
   await typeAfter(page, "Overview", " mine");
   await page.reload();
   await expect(text(page)).toContainText("Overview mine");
-  await expect(editor(page)).toContainText("Unsaved");
+  await expect(editor(page).getByRole("img", { name: "Unsaved" })).toBeVisible();
 
   const theirs = original.replace("All systems normal", "All good");
   fs.writeFileSync(FILE, theirs);
