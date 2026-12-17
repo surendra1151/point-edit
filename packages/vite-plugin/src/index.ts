@@ -17,6 +17,8 @@ import {
   type DesignRequest,
   DEV_MCP_ENDPOINT,
   DEV_SESSION_ENDPOINT,
+  DEV_REVIEW_ENDPOINT,
+  type ReviewRequest,
   ACCESS_PARAM,
   type AgentRequest,
   type AiResponse,
@@ -30,6 +32,7 @@ import {
   compileUtilities,
   createAgentHub,
   createApplyService,
+  createReviewService,
   createMcpHandler,
   isInProject,
   readSourceView,
@@ -139,6 +142,8 @@ export type PointEditRuntimeConfig = {
   composeEndpoint?: string;
   /** Dev only: the components and styles the code uses, and which are approved. Works with AI off too. */
   designEndpoint?: string;
+  /** Dev only: Send for review (a pull request with what Point-and-Edit changed). */
+  reviewEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -459,7 +464,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       });
 
       // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
-      const apply = createApplyService(root);
+      // Send for review: what Point-and-Edit wrote, as a pull request.
+      const review = createReviewService(root, () => team.name);
+      const apply = createApplyService(root, review.noteWrites);
 
       /** Compiles a written file through Vite's own pipeline; a failure undoes the write. */
       const compile = async (file: string) => {
@@ -578,6 +585,18 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
+      guarded(DEV_REVIEW_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        try {
+          const body = await bodyFor<ReviewRequest>(DEV_REVIEW_ENDPOINT, req, res);
+          if (!body) return;
+          const result = await review.handle(body);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendError(res, err);
+        }
+      });
+
       // Coding agents: the overlay shares what the user sends; agents connect over MCP.
       const hub = createAgentHub(root);
       guarded(DEV_AGENT_ENDPOINT, async (req, res) => {
@@ -675,6 +694,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         codeEndpoint: config.command === "serve" && ai !== false ? DEV_CODE_ENDPOINT : undefined,
         composeEndpoint: config.command === "serve" && ai !== false ? DEV_COMPOSE_ENDPOINT : undefined,
         designEndpoint: config.command === "serve" ? DEV_DESIGN_ENDPOINT : undefined,
+        reviewEndpoint: config.command === "serve" ? DEV_REVIEW_ENDPOINT : undefined,
       };
       return [
         {

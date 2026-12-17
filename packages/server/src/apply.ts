@@ -71,7 +71,8 @@ function remember<T>(map: Map<string, T>, key: string, value: T) {
   while (map.size > MAX_KEPT) map.delete(map.keys().next().value as string);
 }
 
-export function createApplyService(root: string) {
+/** `onWrite` hears of every file written or put back, e.g. to offer it for review. */
+export function createApplyService(root: string, onWrite?: (files: string[]) => void) {
   const plans = new Map<string, { at: number; changes: FileChange[] }>();
   const applied = new Map<string, FileChange[]>();
 
@@ -184,6 +185,7 @@ export function createApplyService(root: string) {
       }
     }
     for (const change of inOrder(planned.changes, "before", "after")) put(change.absolute, change.after);
+    onWrite?.(planned.changes.map((c) => c.absolute));
     plans.delete(planId);
     const applyId = randomUUID();
     remember(applied, applyId, planned.changes);
@@ -199,6 +201,7 @@ export function createApplyService(root: string) {
       if (current !== change.after) return { error: `${change.file} was edited after applying, so undo it in your editor.` };
     }
     for (const change of inOrder(changes, "after", "before")) put(change.absolute, change.before);
+    onWrite?.(changes.map((c) => c.absolute));
     applied.delete(applyId);
     return { files: changes.map((c) => c.file) };
   }

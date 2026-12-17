@@ -11,6 +11,7 @@ import {
   DEV_EDIT_ENDPOINT,
   DEV_MCP_ENDPOINT,
   DEV_SOURCE_ENDPOINT,
+  DEV_REVIEW_ENDPOINT,
   type Ability,
 } from "@point-edit/core";
 
@@ -48,6 +49,8 @@ export function needed(route: string, body: Body): Ability | null {
     case DEV_AGENT_ENDPOINT:
     case DEV_MCP_ENDPOINT:
       return "agent";
+    case DEV_REVIEW_ENDPOINT:
+      return "review";
     case DEV_CODE_ENDPOINT:
       return action === "write" || action === "undo" ? null : "code";
     case DEV_DESIGN_ENDPOINT:
@@ -91,6 +94,8 @@ export function refusal(team: Team, route: string, body: Body): string | null {
   if ("off" in team) return team.off;
   const need = needed(route, body);
   if (!need || team.abilities.includes(need)) return null;
-  const tail = " Keep the change and share it with a developer.";
+  const tail = team.abilities.includes("review")
+    ? " Keep the change and send it for review: a developer makes it."
+    : " Keep the change and share it with a developer.";
   return `The ${teamLabel(team.name)} team can't ${WHAT[need]}.${tail}`;
 }

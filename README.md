@@ -75,7 +75,29 @@ The Dev Mode bar shows the team, the overlay leaves out the other tools, and the
 pointEdit({ teams: { marketing: ["preview", "text"], product: false } })
 ```
 
-Teams keep people to the tools they need; they aren't a lock. Anyone with the code can change their own `.env.local`. What reaches your main branch is still decided by pull request review: turn on branch protection and use CODEOWNERS for that.
+Teams keep people to the tools they need; they aren't a lock. Anyone with the code can change their own `.env.local`. What reaches your main branch is decided by pull request review (below).
+
+### Send for review
+
+**Send for review** (in the Changes panel, or `/review`) turns what you changed with Point-and-Edit into a pull request, so nobody needs to know Git:
+
+1. It lists the files Point-and-Edit changed (and design-system approvals), each with its diff. Your own edits in other files aren't included.
+2. Kept changes nobody wrote to the code, for example a style change the Product team can't write, go in as a checklist of requests for a developer.
+3. With a title and an optional note, it puts just those changes on a new branch from the latest default branch (`point-edit/<team>/<title>`) and opens the pull request with `gh`, or gives you the link to open it. Only requests, with no files: it opens a GitHub issue instead.
+
+Your own branch, other edits and working folder are left as they are, and nothing is ever force-pushed. If the default branch changed the same lines since your copy, it says so: pull, check the page, and send again. A file that looks like it holds a key or password isn't sent.
+
+**Make review the gate** (once, as a repository admin):
+
+- Protect the default branch: *Settings → Branches → Add rule*, with "Require a pull request before merging" and "Require review from Code Owners".
+- Add `.github/CODEOWNERS`, so the right team approves each part:
+
+```
+# Developers own the code; designers also approve the design system.
+*                      @acme/developers
+.point-edit/design/    @acme/design @acme/developers
+src/theme.css          @acme/design @acme/developers
+```
 
 Pick a card on the **canvas** or click a part of the live page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
 

@@ -12,19 +12,20 @@ import type { Draft, ShareInfo } from "@point-edit/core";
  * never forced.
  */
 
-type Opts = { input?: string; env?: Record<string, string>; timeout?: number };
+/** `raw`: the output as it is; otherwise trimmed. */
+export type Opts = { input?: string; env?: Record<string, string>; timeout?: number; raw?: boolean };
 
 /** A remote's address can hold a token. */
 const redact = (text: string) => text.replace(/(\w+:\/\/)[^/\s@]+@/g, "$1");
 
-function run(cwd: string, command: string, args: string[], { input, env, timeout = 60_000 }: Opts = {}): Promise<string> {
+export function run(cwd: string, command: string, args: string[], { input, env, timeout = 60_000, raw = false }: Opts = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       command,
       args,
       { cwd, timeout, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", ...env } },
       (err, stdout, stderr) => {
-        if (!err) return resolve(stdout.trim());
+        if (!err) return resolve(raw ? String(stdout) : stdout.trim());
         const said = redact(String(stderr)).split("\n").filter((l) => l.trim() && !l.startsWith("hint:"));
         const line = said.find((l) => /^(?:fatal|error|remote: error)/i.test(l)) ?? said[said.length - 1];
         reject(new Error(err.killed ? `${command} took too long.` : (line ?? `${command} ${args[0]} failed.`)));
@@ -35,7 +36,7 @@ function run(cwd: string, command: string, args: string[], { input, env, timeout
   });
 }
 
-const attempt = (p: Promise<string>) => p.catch(() => "");
+export const attempt = (p: Promise<string>) => p.catch(() => "");
 
 /** Who the user is in Git; only the name, as it's written into shared files. */
 export const gitName = (root: string) => attempt(run(root, "git", ["config", "user.name"], { timeout: 5000 }));
@@ -59,7 +60,7 @@ export function newRequestUrl(web: { host: string; repo: string }, base: string,
   if (/bitbucket/.test(web.host)) return `${at}/pull-requests/new?source=${encodeURIComponent(branch)}`;
 }
 
-const SECRET =
+export const SECRET =
   /AIza[\w-]{30}|\bgsk_\w{20}|\bsk-[\w-]{20}|\bgh[pousr]_\w{30}|\bgithub_pat_\w{20}|\bAKIA[0-9A-Z]{16}|\bxox[abprs]-[\w-]{10}|-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 /** `files` are absolute; the first two are the draft's own. */

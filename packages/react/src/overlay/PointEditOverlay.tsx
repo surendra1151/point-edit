@@ -23,7 +23,7 @@ import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
 import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
-import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
+import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import { forgetWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import {
@@ -63,6 +63,7 @@ const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
 const TwinCard = lazy(() => import("./TwinCard"));
 // The code editor (CodeMirror) loads the first time you press Edit.
 const CodeEditor = lazy(() => import("./CodeEditor"));
+const ReviewDialog = lazy(() => import("./review/ReviewDialog"));
 const VIEW_KEY = "pe:view";
 
 type Selection = {
@@ -179,6 +180,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [thinking, setThinking] = useState<Element[] | null>(null);
   const [diagHover, setDiagHover] = useState<Element | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const canReview = Boolean(runtimeConfig().reviewEndpoint);
   const [codeOffer, setCodeOffer] = useState<CodeOffer | null>(null);
   // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
   const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
@@ -1113,6 +1116,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       },
       { name: "freeze", hint: frozen ? "Resume animations" : "Pause animations", run: toggleFreeze },
       { name: "changes", hint: "Show kept changes", run: openChanges },
+      ...(canReview ? [{ name: "review", hint: "Send what you changed for review, as a pull request", run: () => setReviewing(true) }] : []),
       {
         name: "apply",
         hint: "Write kept changes to source (shows the diff first)",
@@ -1253,6 +1257,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             onUndoApply: (id) => void undoApplied(id),
             onSend: () => void sendChanges(),
             onSendAgent: agentAvailable() ? () => void sendToAgent() : undefined,
+            onReview: canReview ? () => setReviewing(true) : undefined,
             onWithdraw: (c) => void withdrawChange(c),
             onOpen: (c) => void openChange(c),
             onRebase: rebaseChange,
@@ -1343,6 +1348,23 @@ export default function PointEditOverlay({ onExit }: Props) {
         onCanvas={onCanvas}
         onView={setOnCanvas}
       />
+
+      {reviewing && (
+        <Suspense fallback={null}>
+          <ReviewDialog
+            requests={changes
+              .filter((c) => c.status === "kept")
+              .map((c) => ({
+                summary: c.patch.summary || c.request,
+                target: c.target,
+                file: c.file,
+                line: c.line,
+                details: c.patch.ops.flatMap(describeOp).join(" ") || undefined,
+              }))}
+            onClose={() => setReviewing(false)}
+          />
+        </Suspense>
+      )}
 
       <p className="sr-only" aria-live="polite">
         {announcement}
