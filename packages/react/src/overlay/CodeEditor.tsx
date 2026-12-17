@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { setDiagnostics } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import { Text, type ChangeSet } from "@codemirror/state";
-import { Loader2, Maximize2, Minimize2, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Loader2, Maximize2, Minimize2, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { EditOpened, LineRange } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { fileName, queryTagged } from "../inspect/componentInfo";
@@ -397,6 +397,16 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
       }}
     >
       <header className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
+        {/* Back to the inspector this was opened from, with the same selection. Unsaved edits ask first. */}
+        <button
+          type="button"
+          onClick={() => (dirty ? setClosing(true) : onClose())}
+          aria-label="Back to inspector"
+          title="Back to the inspector panel"
+          className="inline-flex shrink-0 items-center gap-1 rounded border border-white/15 px-2 py-1 text-[11px] font-semibold text-white/80 hover:bg-white/10 hover:text-white"
+        >
+          <ArrowLeft size={13} /> Back
+        </button>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">
             {file?.draft?.name ?? fileName(label).replace(/\.[jt]sx$/, "")}
@@ -434,8 +444,8 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
         <button
           type="button"
           aria-pressed={full}
-          aria-label={full ? "Back to panel" : "Full screen"}
-          title={full ? "Back to the side panel (Esc)" : "Use the whole screen"}
+          aria-label={full ? "Exit full screen" : "Full screen"}
+          title={full ? "Back to the side panel size (Esc)" : "Use the whole screen"}
           onClick={() => setFull(!full)}
           className={`inline-flex items-center gap-1 rounded text-[11px] ${
             full ? "bg-amber-400 px-2 py-1 font-semibold text-black hover:bg-amber-300" : "p-1 text-white/60 hover:bg-white/10 hover:text-white"
@@ -443,7 +453,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
         >
           {full ? (
             <>
-              <Minimize2 size={13} /> Back to panel
+              <Minimize2 size={13} /> Exit full screen
             </>
           ) : (
             <Maximize2 size={14} />
@@ -536,7 +546,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
                 {status.is === "idle" && (dirty
                     ? "Checks run when you save."
                     : full
-                      ? "Type to edit. Esc twice: back to the side panel."
+                      ? "Type to edit. Esc twice exits full screen."
                       : "Type to edit. Esc, then Tab leaves the editor.")}
               </span>
               {status.is === "saved" && status.applyId && !dirty && (

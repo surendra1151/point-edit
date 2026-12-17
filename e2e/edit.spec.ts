@@ -201,18 +201,18 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
   }
 });
 
-test("the code editor goes full screen, and Back to panel or Esc returns to the side panel", async ({ page }) => {
+test("the code editor goes full screen, and Exit full screen or Esc returns to the side panel", async ({ page }) => {
   await editHeading(page);
   const box = async () => (await editor(page).boundingBox())!;
   const side = await box();
   const viewport = page.viewportSize()!;
   const fullScreen = () => editor(page).getByRole("button", { name: "Full screen" }).click();
-  const back = editor(page).getByRole("button", { name: "Back to panel" });
+  const back = editor(page).getByRole("button", { name: "Exit full screen" });
 
   await fullScreen();
   await expect.poll(async () => (await box()).width).toBe(viewport.width);
   expect((await box()).height).toBe(viewport.height);
-  await expect(editor(page)).toContainText("Esc twice: back to the side panel.");
+  await expect(editor(page)).toContainText("Esc twice exits full screen.");
   await back.click();
   await expect.poll(async () => (await box()).width).toBe(side.width);
 
@@ -231,4 +231,19 @@ test("the code editor goes full screen, and Back to panel or Esc returns to the 
   await page.getByRole("figure", { name: /^Code of/ }).getByRole("button", { name: "Edit" }).click();
   await expect(text(page)).toContainText("Overview");
   await expect.poll(async () => (await box()).width).toBe(side.width);
+});
+
+test("Back returns from the code editor to the inspector, asking first about unsaved edits", async ({ page }) => {
+  await editHeading(page);
+  const inspector = page.getByRole("figure", { name: /^Code of/ });
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(inspector).toBeVisible();
+
+  // With an unsaved edit, Back asks before leaving; the file is unchanged.
+  await inspector.getByRole("button", { name: "Edit" }).click();
+  await typeAfter(page, "Overview", "!");
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  await expect(editor(page)).toContainText(/unsaved|Discard/i);
+  expect(onDisk()).toBe(original);
 });
