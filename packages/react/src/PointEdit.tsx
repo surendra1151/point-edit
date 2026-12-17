@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { MousePointerClick } from "lucide-react";
 import css from "./styles.css?inline";
 import { DEV_SESSION_ENDPOINT } from "@point-edit/core";
-import { POINT_EDIT, configure, onDevServer, setAccessToken } from "./config";
+import { POINT_EDIT, configure, onDevServer, runtimeConfig, setAccessToken } from "./config";
 import { reopensForEdit, rememberOpen } from "./overlay/editing";
 import { isTyping } from "./inspect/events";
 
@@ -129,7 +129,8 @@ function useAccess(enabled: boolean): boolean {
  * Pair with `@point-edit/vite-plugin` so elements carry their source location.
  */
 export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, enabled: wanted }: PointEditProps) {
-  const enabled = useAccess(wanted ?? onDevServer());
+  // The Vite plugin says whether Dev Mode is on here (dev server, `production`, the team).
+  const enabled = useAccess(wanted ?? runtimeConfig().enabled ?? onDevServer());
   const [active, setActive] = useState(() => openedByUrl() || reopensForEdit());
   useEffect(() => rememberOpen(active), [active]);
   const mount = useShadowMount(enabled);

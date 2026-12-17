@@ -1,6 +1,6 @@
 import { BadgeCheck, Check } from "lucide-react";
 import type { DesignAnswer, DesignComponent, DesignKind, DesignRequest, DesignStyle, StyleKind } from "@point-edit/core";
-import { runtimeConfig } from "../../config";
+import { can, runtimeConfig } from "../../config";
 
 /** What the Design system tab and its popups share. */
 
@@ -46,6 +46,7 @@ export const size = (s: DesignStyle) => (s.name === "full" ? "fully round" : s.p
 
 export function ApproveButton({ item: { approved }, name, onApprove }: { item: Item; name: string; onApprove: () => void }) {
   const current = approved && !approved.changed;
+  if (!can("design")) return null;
   return (
     <button
       type="button"

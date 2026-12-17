@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { POINT_EDIT, runtimeConfig } from "../config";
+import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
   childTarget,
   draftIdOf,
@@ -91,7 +91,7 @@ const QUESTION =
 /** A code change for the selected element, when the dev server can make one and the element has a source. */
 function codeOfferFor(el: Element, request: string, note = ""): CodeOffer | null {
   const { source } = nearestSource(el);
-  if (!source || !runtimeConfig().codeEndpoint) return null;
+  if (!source || !runtimeConfig().codeEndpoint || !can("code")) return null;
   return {
     request,
     note,

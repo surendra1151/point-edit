@@ -1,3 +1,5 @@
+import type { Ability } from "@point-edit/core";
+
 /** Constants shared by the overlay. */
 export const POINT_EDIT = {
   /** Attribute stamped on HTML elements by @point-edit/vite-plugin. */
@@ -9,6 +11,10 @@ export const POINT_EDIT = {
 } as const;
 
 export type RuntimeConfig = {
+  /** From the Vite plugin: whether Dev Mode is on here, for which team, and what it may do. */
+  enabled?: boolean;
+  team: string;
+  abilities?: readonly Ability[];
   /** Absolute project root in dev (from the Vite plugin); "" in production. */
   root: string;
   repoUrl?: string;
@@ -40,6 +46,12 @@ declare global {
 
 let overrides: Partial<RuntimeConfig> = {};
 
+/** Whether this team may do it. Inspecting, keeping changes and undoing are always open. */
+export const can = (ability: Ability) => {
+  const list = runtimeConfig().abilities;
+  return !list || list.includes(ability);
+};
+
 /** On the dev server, which decides who may use Dev Mode (see @point-edit/vite-plugin). */
 export const onDevServer = () => Boolean(runtimeConfig().editEndpoint);
 
@@ -55,20 +67,30 @@ export function configure(next: Partial<RuntimeConfig>) {
   overrides = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
 }
 
+/** A tool the team may not use gets no endpoint, so the overlay leaves it out, as it does when it's turned off. */
+const allows = (injected: Partial<RuntimeConfig>, ability: Ability) => {
+  const list = overrides.abilities ?? injected.abilities;
+  return !list || list.includes(ability);
+};
+
 export function runtimeConfig(): RuntimeConfig {
   const injected = typeof window !== "undefined" ? (window.__POINT_EDIT__ ?? {}) : {};
   return {
+    enabled: overrides.enabled ?? injected.enabled,
+    team: overrides.team ?? injected.team ?? "developer",
+    // Without the plugin's list (an older plugin, or none), every tool shows; the dev server still decides.
+    abilities: overrides.abilities ?? injected.abilities,
     root: overrides.root ?? injected.root ?? "",
     repoUrl: overrides.repoUrl ?? injected.repoUrl,
     branch: overrides.branch ?? injected.branch ?? "main",
-    aiEndpoint: overrides.aiEndpoint ?? injected.aiEndpoint,
+    aiEndpoint: allows(injected, "preview") ? (overrides.aiEndpoint ?? injected.aiEndpoint) : undefined,
     cssEndpoint: overrides.cssEndpoint ?? injected.cssEndpoint,
     applyEndpoint: overrides.applyEndpoint ?? injected.applyEndpoint,
-    agentEndpoint: overrides.agentEndpoint ?? injected.agentEndpoint,
-    sourceEndpoint: overrides.sourceEndpoint ?? injected.sourceEndpoint,
+    agentEndpoint: allows(injected, "agent") ? (overrides.agentEndpoint ?? injected.agentEndpoint) : undefined,
+    sourceEndpoint: allows(injected, "code:read") ? (overrides.sourceEndpoint ?? injected.sourceEndpoint) : undefined,
     editEndpoint: overrides.editEndpoint ?? injected.editEndpoint,
     codeEndpoint: overrides.codeEndpoint ?? injected.codeEndpoint,
-    composeEndpoint: overrides.composeEndpoint ?? injected.composeEndpoint,
+    composeEndpoint: allows(injected, "canvas") ? (overrides.composeEndpoint ?? injected.composeEndpoint) : undefined,
     designEndpoint: overrides.designEndpoint ?? injected.designEndpoint,
   };
 }

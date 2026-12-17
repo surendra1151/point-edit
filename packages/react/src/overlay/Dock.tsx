@@ -1,6 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
-import { POINT_EDIT, runtimeConfig } from "../config";
+import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
   componentChain,
   componentProps,
@@ -386,7 +386,7 @@ function ElementDock({
             <Suspense fallback={<p className="text-xs text-white/50">Loading code…</p>}>
               <CodeView
                 source={info.source}
-                onEdit={runtimeConfig().editEndpoint ? () => onEditCode(info.source!) : undefined}
+                onEdit={runtimeConfig().editEndpoint && can("code") ? () => onEditCode(info.source!) : undefined}
               />
             </Suspense>
           </Section>

@@ -24,6 +24,7 @@ import {
   type ElementContext,
   type SourceViewRequest,
   type CodeEndpointRequest,
+  type Ability,
 } from "@point-edit/core";
 import {
   compileUtilities,
@@ -41,6 +42,7 @@ import {
 } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 import { accessToken, hasAccess, isLocal, unlockByLink } from "./access.js";
+import { refusal, resolveTeam, type Team, type TeamsOption } from "./teams.js";
 
 /**
  * @point-edit/vite-plugin
@@ -74,6 +76,28 @@ export type PointEditOptions = {
    */
   network?: boolean;
   /**
+   * Turn Point-and-Edit off everywhere, dev server included. Default: true.
+   */
+  enabled?: boolean;
+  /**
+   * Ship Dev Mode in production builds too, for a staging or review build.
+   * Default: false. A build can't write files: it inspects and previews, and
+   * anyone who can load the page can open it, so keep such builds private.
+   */
+  production?: boolean;
+  /**
+   * Which team this dev server (or build) is for. Default: POINT_EDIT_TEAM from
+   * the environment or .env.local, else "developer". Each team sees only the
+   * tools it may use, and the dev server refuses the rest.
+   */
+  team?: string;
+  /**
+   * Change the built-in teams (developer, design, product) or add your own, as
+   * lists of abilities; `false` turns Dev Mode off for that team.
+   * e.g. `{ marketing: ["preview", "text", "review"], product: false }`
+   */
+  teams?: TeamsOption;
+  /**
    * AI in dev. By default the dev server reads GROQ_API_KEY (and optionally
    * POINT_EDIT_MODEL, POINT_EDIT_BASE_URL for any OpenAI-compatible provider)
    * from your .env files and serves the AI endpoint. The key never reaches the
@@ -89,6 +113,11 @@ export type PointEditOptions = {
 
 /** Shape of `window.__POINT_EDIT__`, read by @point-edit/react. */
 export type PointEditRuntimeConfig = {
+  /** Whether Dev Mode is on here: the plugin's `enabled`, `production` and team decide. */
+  enabled: boolean;
+  /** The team it's for, and what that team may do (the dev server checks too). */
+  team: string;
+  abilities: Ability[];
   /** Absolute project root in dev (for editor URL schemes); "" in production. */
   root: string;
   repoUrl?: string;
@@ -350,6 +379,13 @@ const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\
 
 export default function pointEdit(options: PointEditOptions = {}): Plugin {
   const { repoUrl, branch = "main", tagInProduction = false, network = false, ai = {}, aiEndpoint } = options;
+  const { enabled = true, production = false, teams } = options;
+  let team: Team = resolveTeam("developer");
+  const teamNow = (mode: string, envDir: string) => {
+    const env = loadEnv(mode, envDir, "");
+    team = resolveTeam(options.team ?? env.POINT_EDIT_TEAM ?? process.env.POINT_EDIT_TEAM, teams);
+    return team;
+  };
   let config: ResolvedConfig;
 
   return {
@@ -358,11 +394,15 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
     configResolved(resolved) {
       config = resolved;
+      teamNow(resolved.mode, resolved.envDir || resolved.root);
+      if ("off" in team && enabled) resolved.logger?.warn(`  Point-and-Edit: ${team.off}`);
     },
 
     // Dev-only endpoints. They exist only on the local dev server, never in a build.
     configureServer(server) {
+      if (!enabled) return;
       const root = server.config.root;
+      teamNow(server.config.mode, server.config.envDir || root);
       const env = loadEnv(server.config.mode, server.config.envDir || root, "");
       const provider =
         ai === false
@@ -381,15 +421,27 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         server.middlewares.use((req, res, next) => {
           if (!unlockByLink(req, res, token)) next();
         });
+      // What a team may do is decided here too, not only by which tools the overlay shows.
+      const whole = [DEV_AI_ENDPOINT, DEV_SOURCE_ENDPOINT, DEV_AGENT_ENDPOINT, DEV_MCP_ENDPOINT];
       const guarded = (route: string, handle: (req: IncomingMessage, res: ServerResponse) => unknown) =>
         server.middlewares.use(route, (req, res) => {
           if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
           if (!isLocal(req) && !(token && hasAccess(req, token)))
             return sendJson(res, 403, { ok: false, error: token ? LOCKED : LOCAL_ONLY });
+          const no = route === DEV_SESSION_ENDPOINT ? null : "off" in team || whole.includes(route) ? refusal(team, route, {}) : null;
+          if (no) return sendJson(res, 403, { ok: false, error: no });
           return handle(req, res);
         });
+      /** The request's body, or null when the team may not make it (the refusal is sent). */
+      const bodyFor = async <T>(route: string, req: IncomingMessage, res: ServerResponse, limit?: number): Promise<T | null> => {
+        const body = JSON.parse(await readBody(req, limit)) as T;
+        const no = refusal(team, route, body as Record<string, unknown>);
+        if (!no) return body;
+        sendJson(res, 403, { ok: false, error: no });
+        return null;
+      };
       // Agents on other computers need the token, so a browser that's in may show it.
-      guarded(DEV_SESSION_ENDPOINT, (_req, res) => sendJson(res, 200, token ? { ok: true, token } : { ok: true }));
+      guarded(DEV_SESSION_ENDPOINT, (_req, res) => sendJson(res, 200, { ok: true, team: team.name, ...(token ? { token } : {}) }));
 
       guarded(DEV_AI_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
@@ -435,7 +487,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!compose) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
-          const result = await compose.handle(JSON.parse(await readBody(req)) as ComposeRequest);
+          const body = await bodyFor<ComposeRequest>(DEV_COMPOSE_ENDPOINT, req, res);
+          if (!body) return;
+          const result = await compose.handle(body);
           refreshDrafts();
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
@@ -448,7 +502,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
-          const result = await design.handle(JSON.parse(await readBody(req)) as DesignRequest);
+          const body = await bodyFor<DesignRequest>(DEV_DESIGN_ENDPOINT, req, res);
+          if (!body) return;
+          const result = await design.handle(body);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
           sendError(res, err);
@@ -461,7 +517,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
-          const body = JSON.parse(await readBody(req)) as CodeEndpointRequest;
+          const body = await bodyFor<CodeEndpointRequest>(DEV_CODE_ENDPOINT, req, res);
+          if (!body) return;
           if (body.action === "write") {
             const result = await writeCodeChange(apply, String(body.planId), compile);
             return sendJson(res, result.ok ? 200 : 409, result);
@@ -484,7 +541,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
-          const result = apply.handle(JSON.parse(await readBody(req)) as ApplyRequest);
+          const body = await bodyFor<ApplyRequest>(DEV_APPLY_ENDPOINT, req, res);
+          if (!body) return;
+          const result = apply.handle(body);
           sendJson(res, result.ok ? 200 : 409, result);
         } catch (err) {
           sendError(res, err);
@@ -509,7 +568,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
-          const result = await editor.handle(JSON.parse(await readBody(req, MAX_FILE_BODY)) as EditRequest);
+          const body = await bodyFor<EditRequest>(DEV_EDIT_ENDPOINT, req, res, MAX_FILE_BODY);
+          if (!body) return;
+          const result = await editor.handle(body);
           refreshDrafts();
           sendJson(res, result.ok ? 200 : result.reason === "conflict" ? 409 : 422, result);
         } catch (err) {
@@ -596,7 +657,11 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     },
 
     transformIndexHtml() {
+      const on = enabled && !("off" in team) && (config.command === "serve" || production);
       const runtime: PointEditRuntimeConfig = {
+        enabled: on,
+        team: team.name,
+        abilities: "off" in team ? [] : team.abilities,
         // Never ship a local path in a production build.
         root: config.command === "serve" ? config.root : "",
         repoUrl,

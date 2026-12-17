@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { Plus, TriangleAlert } from "lucide-react";
 import type { DesignChange, DesignComponent, DesignRequest, DesignStyle, DesignSystem, StyleKind } from "@point-edit/core";
-import { runtimeConfig } from "../../config";
+import { can, runtimeConfig } from "../../config";
 import { CARD_W, THUMB_H } from "../../inspect/board";
 import type { CodeJob } from "../CodeChangeCard";
 import DraftPreview from "../compose/DraftPreview";
@@ -145,7 +145,7 @@ export default function DesignView({ query, onPage, version, background, top, ri
       )}
 
       {components.length > 0 && (
-        <Section title="Components" count={components.length} add="New component" onAdd={onNewComponent}>
+        <Section title="Components" count={components.length} add="New component" onAdd={can("canvas") ? onNewComponent : undefined}>
           <div className="flex flex-wrap gap-4">
             {components.map((c) => (
               <Card key={keyOf(c)} item={c} name={c.name} onOpen={() => setOpen(keyOf(c))} onApprove={() => approve(c)} width={CARD_W}
@@ -162,7 +162,7 @@ export default function DesignView({ query, onPage, version, background, top, ri
         // Even an empty group can get its first value.
         if (!list.length && (!system || q || show !== "all")) return null;
         return (
-          <Section key={kind} title={title} count={list.length} add={`New ${NEW[kind]}`} onAdd={() => setAdding(kind)}>
+          <Section key={kind} title={title} count={list.length} add={`New ${NEW[kind]}`} onAdd={can("design") ? () => setAdding(kind) : undefined}>
             <div className="flex flex-wrap gap-3">
               {list.map((s) => (
                 <Card key={keyOf(s)} item={s} name={label(s)} onOpen={() => setOpen(keyOf(s))} onApprove={() => approve(s)} width={kind === "font" ? 260 : 168}

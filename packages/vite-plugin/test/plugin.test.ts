@@ -168,7 +168,14 @@ describe("runtime config", () => {
   };
 
   it("never ships the local path or dev endpoints in a build", () => {
-    expect(html("build")).toEqual({ root: "", repoUrl: "https://github.com/me/app", branch: "main" });
+    expect(html("build")).toEqual({
+      enabled: false,
+      team: "developer",
+      abilities: ["preview", "text", "style", "canvas", "design", "code:read", "code", "agent", "review"],
+      root: "",
+      repoUrl: "https://github.com/me/app",
+      branch: "main",
+    });
     expect(html("build", { aiEndpoint: "/api/point-edit" }).aiEndpoint).toBe("/api/point-edit");
     expect(html("serve")).toMatchObject({
       root: "/secret/path",
@@ -180,6 +187,24 @@ describe("runtime config", () => {
       codeEndpoint: "/__point-edit/code", composeEndpoint: "/__point-edit/compose",
       designEndpoint: "/__point-edit/design",
     });
+  });
+
+  it("is off in production builds unless `production` is set, and off everywhere with enabled: false", () => {
+    expect(html("serve").enabled).toBe(true);
+    expect(html("build", { production: true })).toMatchObject({ enabled: true, root: "" });
+    expect(html("serve", { enabled: false }).enabled).toBe(false);
+    expect(html("build", { production: true, enabled: false }).enabled).toBe(false);
+  });
+
+  it("says which team it's for and what that team may do; a team turned off or unknown is off", () => {
+    expect(html("serve", { team: "Design" })).toMatchObject({
+      enabled: true,
+      team: "design",
+      abilities: ["preview", "text", "style", "canvas", "design", "code:read", "review"],
+    });
+    expect(html("serve", { team: "marketing", teams: { marketing: ["preview", "text"] } })).toMatchObject({ enabled: true, abilities: ["preview", "text"] });
+    expect(html("serve", { team: "product", teams: { product: false } })).toMatchObject({ enabled: false, abilities: [] });
+    expect(html("serve", { team: "sales" }).enabled).toBe(false);
   });
 
   it("escapes < so the inline script can't be broken out of", () => {
@@ -201,7 +226,7 @@ describe("access", () => {
   const LAN = "192.168.1.20";
   it("lets in only this computer by default, with no token", async () => {
     startPlugin();
-    expect(await call("/__point-edit/session", {}, {}, "GET")).toEqual({ status: 200, json: { ok: true } });
+    expect(await call("/__point-edit/session", {}, {}, "GET")).toEqual({ status: 200, json: { ok: true, team: "developer" } });
     for (const route of ["/__point-edit/session", "/__point-edit/edit", "/__point-edit/apply", "/__point-edit/mcp"]) {
       // Another computer, even with a token, a host name that isn't local, or a proxy or tunnel in between.
       expect((await call(route, {}, { authorization: `Bearer ${TOKEN}` }, "POST", LAN)).status).toBe(403);
@@ -214,7 +239,7 @@ describe("access", () => {
 
   it("with network on, other computers need the token, by header or cookie", async () => {
     startPlugin({ network: true });
-    expect(await call("/__point-edit/session", {}, {}, "GET")).toEqual({ status: 200, json: { ok: true, token: TOKEN } });
+    expect(await call("/__point-edit/session", {}, {}, "GET")).toEqual({ status: 200, json: { ok: true, team: "developer", token: TOKEN } });
     expect((await call("/__point-edit/edit", {}, {}, "POST", LAN)).status).toBe(403);
     expect((await call("/__point-edit/edit", {}, { authorization: "Bearer wrong" }, "POST", LAN)).status).toBe(403);
     expect((await call("/__point-edit/session", {}, { authorization: `Bearer ${TOKEN}` }, "GET", LAN)).status).toBe(200);
@@ -244,5 +269,57 @@ describe("access", () => {
     expect(fs.statSync(path.join(dir, "node_modules/.cache/point-edit/token")).mode & 0o077).toBe(0);
     expect(accessToken(dir, " mine ")).toBe("mine");
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("teams", () => {
+  it("the dev server refuses what the team may not do, and allows the rest", async () => {
+    startPlugin({ team: "product", ai: { apiKey: "k" } });
+    const refused = async (route: string, body: unknown) => (await call(route, body)).json.error as string | undefined;
+    // Past the team check, the mocked services answer (or fail on the fake server): either way, not refused.
+    const ALLOWED = expect.not.stringContaining("team can't");
+    // Product: AI previews and text, nothing else.
+    expect(await refused("/__point-edit/apply", { action: "plan", edits: [{ ops: [{ op: "addClass", classes: ["p-2"] }] }] })).toBe(
+      "The Product team can't change styles in the code. Keep the change and share it with a developer.",
+    );
+    expect(await refused("/__point-edit/apply", { action: "plan", edits: [{ ops: [{ op: "setText", text: "Hi" }] }] })).toEqual(ALLOWED);
+    expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "text", from: "a", to: "b" } })).toEqual(ALLOWED);
+    expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toContain("can't edit parts on the canvas");
+    expect(await refused("/__point-edit/edit", { action: "open", file: "src/Card.tsx" })).toContain("can't see the code");
+    expect(await refused("/__point-edit/source", { file: "src/Card.tsx", line: 1, column: 1 })).toContain("can't see the code");
+    expect(await refused("/__point-edit/code", { request: "x" })).toContain("can't edit code");
+    expect(await refused("/__point-edit/design", { action: "plan", change: {} })).toContain("can't change the design system");
+    expect(await refused("/__point-edit/design", { action: "read" })).toEqual(ALLOWED);
+    expect(await refused("/__point-edit/agent", { action: "poll" })).toContain("can't send changes to a coding agent");
+    expect((await call("/__point-edit/ai", { context: { request: "x", tag: "div", classes: [] } })).status).toBe(200);
+    // Undoing your own writes is always allowed.
+    expect(await refused("/__point-edit/edit", { action: "undo", applyId: "x" })).toEqual(ALLOWED);
+
+    startPlugin({ team: "design", ai: { apiKey: "k" } });
+    expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toEqual(ALLOWED);
+    expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "delete", component: { file: "a", name: "A" } } })).toContain("can't edit code");
+    expect(await refused("/__point-edit/edit", { action: "save", file: "src/Card.tsx", revision: "r", code: "" })).toContain("can't edit code");
+    expect(await refused("/__point-edit/source", { file: "src/Card.tsx", line: 1, column: 1 })).toEqual(ALLOWED);
+  });
+
+  it("reads the team from POINT_EDIT_TEAM in .env.local", async () => {
+    const env = path.join(tmp, ".env.local");
+    const before = fs.readFileSync(env, "utf8");
+    fs.writeFileSync(env, `${before}POINT_EDIT_TEAM=product\n`);
+    try {
+      startPlugin();
+      expect((await call("/__point-edit/session", {}, {}, "GET")).json.team).toBe("product");
+    } finally {
+      fs.writeFileSync(env, before);
+    }
+  });
+
+  it("a team that's off, or unknown, gets nothing", async () => {
+    startPlugin({ team: "product", teams: { product: false } });
+    expect((await call("/__point-edit/design", { action: "read" })).json.error).toBe("Dev Mode is off for the product team in this project.");
+    startPlugin({ team: "sales" });
+    expect((await call("/__point-edit/apply", { action: "look", at: [] })).json.error).toContain('There\'s no team called "sales"');
+    // The session still answers, so the page can say why.
+    expect((await call("/__point-edit/session", {}, {}, "GET")).status).toBe(200);
   });
 });

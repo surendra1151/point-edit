@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pencil, Replace, Tag, Trash2 } from "lucide-react";
 import type { DesignStyle, DesignUse } from "@point-edit/core";
+import { can } from "../../config";
 import { openInEditor } from "../../inspect/openSource";
 import { Dialog, dialogButton } from "../compose/Dialog";
 import { ApproveButton, isStyle, label, likeLabel, times, type Item } from "./items";
@@ -38,10 +39,10 @@ export function Details({ item, styles, el, onApprove, onChange, onShow, onClose
         <span className="flex">
           <ApproveButton item={item} name={name} onApprove={onApprove} />
         </span>
-        {isStyle(item) && item.editable && <Action icon={Pencil} text="Edit" onClick={() => setDoing("edit")} />}
-        {isStyle(item) && item.from === "code" && <Action icon={Tag} text="Add to theme" onClick={() => setDoing("name")} />}
-        {isStyle(item) && item.count > 0 && <Action icon={Replace} text="Replace" onClick={() => setDoing("replace")} />}
-        {canDelete && <Action icon={Trash2} text={isStyle(item) && item.overrides ? "Reset" : "Delete"} onClick={() => setDoing("delete")} />}
+        {can("design") && isStyle(item) && item.editable && <Action icon={Pencil} text="Edit" onClick={() => setDoing("edit")} />}
+        {can("design") && isStyle(item) && item.from === "code" && <Action icon={Tag} text="Add to theme" onClick={() => setDoing("name")} />}
+        {can("design") && isStyle(item) && item.count > 0 && <Action icon={Replace} text="Replace" onClick={() => setDoing("replace")} />}
+        {can("design") && canDelete && <Action icon={Trash2} text={isStyle(item) && item.overrides ? "Reset" : "Delete"} onClick={() => setDoing("delete")} />}
         <span className="flex-1" />
         {el && (
           <button type="button" onClick={() => onShow(el)} className={`${dialogButton} bg-white/10 hover:bg-white/15`}>

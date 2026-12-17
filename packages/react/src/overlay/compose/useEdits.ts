@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { ComposeEnd, Draft, PartEdit } from "@point-edit/core";
-import { POINT_EDIT, runtimeConfig } from "../../config";
+import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { lastWrite, rememberWrite, undoLastWrite } from "../undoStack";
 import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
 import { ask, pageBroke } from "../editing";
@@ -148,6 +148,11 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
           `delete ${name}`,
           () => `${withFile ? `Deleted ${name} and ${fileName}.` : `Removed ${name} from the page.`}${after}`,
         );
+      // Teams that can't edit code take it off the page and leave its file.
+      if (!can("code")) {
+        const stays = `${fileName} stays in your project.`;
+        return onConfirm({ name, text: `This takes it off the page. ${stays}`, onDelete: () => go(false, ` ${stays}`) });
+      }
       if (r.action === "look" && r.keep) {
         const stays = `${fileName} stays: ${r.keep}.`;
         return onConfirm({ name, text: `This takes it off the page. ${stays}`, onDelete: () => go(false, ` ${stays}`) });
