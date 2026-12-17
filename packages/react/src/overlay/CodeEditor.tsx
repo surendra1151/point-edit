@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { setDiagnostics } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import { Text, type ChangeSet } from "@codemirror/state";
-import { Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { Loader2, Maximize2, Minimize2, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { EditOpened, LineRange } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { fileName, queryTagged } from "../inspect/componentInfo";
@@ -19,6 +19,7 @@ import {
   showOnly,
   type Problem,
 } from "./codeMirror";
+import { readSaved, save as saveSetting } from "../inspect/storage";
 import { ask, editorWidth, keepUnsaved, pageBroke, unsavedEdit, type EditTarget } from "./editing";
 import { forgetWrite, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 
@@ -52,6 +53,8 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const quiet = "rounded px-2 py-1 text-[11px] font-semibold hover:bg-white/10";
 const solid = "rounded bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-amber-300 disabled:opacity-40";
 
+const FULL_KEY = "pe:editor-full";
+
 export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const holder = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
@@ -59,6 +62,12 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const opened = useRef<Opened | null>(null);
   const [file, setFile] = useState<Opened | null>(null);
   const [whole, setWhole] = useState(false);
+  // The size you last used: the side panel, or the whole screen.
+  const [full, setFullNow] = useState(() => readSaved(FULL_KEY) === "on");
+  const setFull = (on: boolean) => {
+    setFullNow(on);
+    saveSetting(FULL_KEY, on ? "on" : "off");
+  };
   const wholeRef = useRef(whole);
   wholeRef.current = whole;
   const [dirty, setDirty] = useState(false);
@@ -377,8 +386,11 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       role="dialog"
       aria-label="Code editor"
-      className="fixed right-4 top-4 bottom-32 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-neutral-950 text-white shadow-2xl"
-      style={{ zIndex: POINT_EDIT.zIndex + 1, width: editorWidth() }}
+      className={`fixed flex flex-col overflow-hidden border border-amber-400/30 bg-neutral-950 text-white shadow-2xl ${
+        full ? "inset-0" : "right-4 top-4 bottom-32 max-w-[calc(100vw-2rem)] rounded-xl"
+      }`}
+      // Full screen sits above the rest of Dev Mode, command bar included.
+      style={{ zIndex: POINT_EDIT.zIndex + (full ? 3 : 1), width: full ? undefined : editorWidth() }}
     >
       <header className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
         <div className="min-w-0 flex-1">
@@ -415,6 +427,16 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          aria-pressed={full}
+          aria-label={full ? "Exit full screen" : "Full screen"}
+          title={full ? "Back to the side panel" : "Use the whole screen"}
+          onClick={() => setFull(!full)}
+          className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+        >
+          {full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </button>
         <button
           type="button"
           onClick={() => (dirty ? setClosing(true) : onClose())}

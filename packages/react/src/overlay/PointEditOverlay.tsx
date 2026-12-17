@@ -522,12 +522,12 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       if (result.patch.ops.length === 0) {
-        // Styling can't do it (new elements, state or behaviour): warn, and offer to change the code.
+        // Styling can't do it (new elements, state or behaviour): change the code; the diff is shown before writing.
         const offer = result.patch.note ? codeOfferFor(sel.el, request, result.patch.note) : null;
         if (reviseDraft(sel.el, request)) return;
         if (offer) {
           setCodeOffer(offer);
-          if (voiceRef.current) say("That needs a code change. Want me to make it?");
+          if (voiceRef.current) say("That needs a code change. Writing it now; you'll see the diff first.");
         } else notify(result.patch.note || "The AI suggested no change for that.", true);
         return;
       }

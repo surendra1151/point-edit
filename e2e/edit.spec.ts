@@ -200,3 +200,23 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
     );
   }
 });
+
+test("the code editor goes full screen and back, and remembers it", async ({ page }) => {
+  await editHeading(page);
+  const box = async () => (await editor(page).boundingBox())!;
+  const side = await box();
+  await editor(page).getByRole("button", { name: "Full screen" }).click();
+  const viewport = page.viewportSize()!;
+  await expect.poll(async () => (await box()).width).toBe(viewport.width);
+  expect((await box()).height).toBe(viewport.height);
+  // Above the command bar too.
+  await expect(editor(page).getByRole("button", { name: "Exit full screen" })).toHaveAttribute("aria-pressed", "true");
+  // Closed and opened again, it comes back full screen.
+  await editor(page).getByRole("button", { name: /^Close/ }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await page.getByRole("figure", { name: /^Code of/ }).getByRole("button", { name: "Edit" }).click();
+  await expect(text(page)).toContainText("Overview");
+  expect((await box()).width).toBe(viewport.width);
+  await editor(page).getByRole("button", { name: "Exit full screen" }).click();
+  await expect.poll(async () => (await box()).width).toBe(side.width);
+});
