@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Command as CommandIcon, Mic, MousePointerClick, Snowflake, Volume2, VolumeX, X } from "lucide-react";
-import { POINT_EDIT } from "../config";
+import { POINT_EDIT, runtimeConfig } from "../config";
+import { teamLabel } from "@point-edit/core";
 import { isTyping } from "../inspect/events";
 import { useSpeech } from "./useSpeech";
 
@@ -191,6 +192,7 @@ export default function CommandBar({
     }
   };
 
+  const team = runtimeConfig().team;
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
   const placeholder = target ? `Describe a change, or type / for commands` : "Select something, or type / for commands";
 
@@ -232,7 +234,9 @@ export default function CommandBar({
         <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <MousePointerClick size={12} className="shrink-0 text-amber-300" />
-            <span className="shrink-0 font-semibold text-amber-300">Dev Mode</span>
+            <span className="shrink-0 font-semibold text-amber-300">
+              Dev Mode{team !== "developer" && <span className="font-normal text-amber-200/80"> · {teamLabel(team)} team</span>}
+            </span>
             <span role="group" aria-label="View" className="inline-flex shrink-0 rounded-md bg-white/10 p-0.5">
               {(
                 [

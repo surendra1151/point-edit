@@ -36,11 +36,46 @@ import { PointEdit } from "@point-edit/react";
 
 <>
   <App />
-  <PointEdit enabled={import.meta.env.DEV} />
+  <PointEdit />
 </>
 ```
 
 Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or call `PointEdit.open()`.
+
+### Access
+
+Dev Mode reads and writes your project's files, so it's limited to the developer running the dev server, with nothing to set up:
+
+- **This computer only.** The dev server answers Point-and-Edit only for requests from the same computer: a loopback address, a local host name, and not forwarded by a proxy or tunnel. From anywhere else, even on the same Wi-Fi with `vite --host`, Dev Mode doesn't show and every `/__point-edit/*` endpoint answers 403.
+- **Off in production.** A production build doesn't show Dev Mode. To ship it on purpose, for a staging or review build, set `pointEdit({ production: true })`. There it can inspect and preview but can't write files, and anyone who can load the page can open it, so keep such builds private. `pointEdit({ enabled: false })` turns it off everywhere, dev server included.
+- **Other computers, by choice.** For a shared dev box or a remote container, set `pointEdit({ network: true })`. The dev server then prints an unlock link with an access token. Opening it once in a browser stores the token in an HttpOnly cookie and removes it from the address bar. Agents on other computers send it as `Authorization: Bearer <token>`. The token is made once per machine in `node_modules/.cache/point-edit/token`, or set with `POINT_EDIT_TOKEN` in `.env.local`. Neither is committed.
+
+### Teams
+
+Developers, designers and product people each see only the tools their team needs. Each person sets their team in their own `.env.local`, which Git ignores:
+
+```bash
+POINT_EDIT_TEAM=design   # or product; without it, developer
+```
+
+| | Developer | Design | Product |
+| --- | --- | --- | --- |
+| Inspect the page, preview AI changes, keep changes | ✓ | ✓ | ✓ |
+| Change text, written to the code | ✓ | ✓ | ✓ |
+| Change styles and sizes, written to the code | ✓ | ✓ | – |
+| Canvas: move, duplicate and delete parts, new components | ✓ | ✓ | – |
+| Design system: add, edit, approve | ✓ | ✓ | – |
+| See the code | ✓ | ✓ | – |
+| Code editor, AI code changes, deleting components with their files | ✓ | – | – |
+| Send to agent | ✓ | – | – |
+
+The Dev Mode bar shows the team, the overlay leaves out the other tools, and the dev server refuses them too. To change a team or add one, list its abilities (`preview`, `text`, `style`, `canvas`, `design`, `code:read`, `code`, `agent`, `review`). `false` turns Dev Mode off for that team:
+
+```ts
+pointEdit({ teams: { marketing: ["preview", "text"], product: false } })
+```
+
+Teams keep people to the tools they need; they aren't a lock. Anyone with the code can change their own `.env.local`. What reaches your main branch is still decided by pull request review: turn on branch protection and use CODEOWNERS for that.
 
 Pick a card on the **canvas** or click a part of the live page, then describe a change in the **command bar**. The AI's change previews live; keep it, compare before/after, or discard it.
 
@@ -160,9 +195,9 @@ The Vite dev server also serves an MCP endpoint, printed at startup. Connect you
 claude mcp add --transport http point-edit http://localhost:5173/__point-edit/mcp
 ```
 
-Cursor and Codex take the same URL as a streamable HTTP server. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected; **Take back** withdraws it.
+Cursor and Codex take the same URL as a streamable HTTP server. An agent on another computer (with `network: true`) also sends `Authorization: Bearer <token>`. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected; **Take back** withdraws it.
 
-The agent gets two tools: `list_changes` (each change with its file, line, component chain, exact ops, scope and a source snippet) and `complete_change`. When the agent calls `complete_change`, the open page waits for the hot reload and checks the result: the agent is told "Verified", or exactly what is missing or what changed on other instances, so it can fix it. Endpoints refuse cross-origin requests.
+The agent gets two tools: `list_changes` (each change with its file, line, component chain, exact ops, scope and a source snippet) and `complete_change`. When the agent calls `complete_change`, the open page waits for the hot reload and checks the result: the agent is told "Verified", or exactly what is missing or what changed on other instances, so it can fix it. Endpoints refuse cross-origin requests and requests from other computers.
 
 ### Open in editor
 

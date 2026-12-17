@@ -70,3 +70,33 @@ export type AgentPollResponse = { ok: true; tasks: AgentTask[] } | { ok: false; 
 
 export const DEV_AGENT_ENDPOINT = "/__point-edit/agent";
 export const DEV_MCP_ENDPOINT = "/__point-edit/mcp";
+/** Dev only: answers 200 to a browser or tool that holds the dev server's access token. */
+export const DEV_SESSION_ENDPOINT = "/__point-edit/session";
+/** The URL parameter that opens Dev Mode; with a value, it's the access token that unlocks it. */
+export const ACCESS_PARAM = "pointedit";
+
+/**
+ * What a team may do in Dev Mode. Inspecting the page, keeping changes and
+ * undoing your own writes are always allowed.
+ * - preview: ask the AI for a change and preview it on the page
+ * - text: change text, written to the code
+ * - style: change classes and sizes, written to the code
+ * - canvas: move, duplicate and delete parts, place parts, draft new components
+ * - design: change the design system
+ * - code:read: see the code behind the selection
+ * - code: the code editor, AI code changes, deleting components with their files
+ * - agent: send changes to a coding agent (MCP)
+ * - review: send work for review as a pull request
+ */
+export const ABILITIES = ["preview", "text", "style", "canvas", "design", "code:read", "code", "agent", "review"] as const;
+export type Ability = (typeof ABILITIES)[number];
+
+/** The built-in teams. Projects can change these and add their own in the Vite plugin's `teams` option. */
+export const TEAMS: Record<string, readonly Ability[]> = {
+  developer: ABILITIES,
+  design: ["preview", "text", "style", "canvas", "design", "code:read", "review"],
+  product: ["preview", "text", "review"],
+};
+
+/** A team's name for people: "design" → "Design". */
+export const teamLabel = (team: string) => team.charAt(0).toUpperCase() + team.slice(1);
