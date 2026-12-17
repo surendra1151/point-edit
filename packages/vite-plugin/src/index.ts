@@ -16,6 +16,8 @@ import {
   DEV_DESIGN_ENDPOINT,
   type DesignRequest,
   DEV_MCP_ENDPOINT,
+  DEV_SESSION_ENDPOINT,
+  ACCESS_PARAM,
   type AgentRequest,
   type AiResponse,
   type ApplyRequest,
@@ -38,6 +40,7 @@ import {
   writeCodeChange,
 } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
+import { accessToken, hasAccess, unlockByLink } from "./access.js";
 
 /**
  * @point-edit/vite-plugin
@@ -332,6 +335,8 @@ function sendError(res: ServerResponse, err: unknown, extra: object = { ok: fals
 /** Drafts (and their manifest) live in `.point-edit/`. */
 const isDraftFile = (root: string, file: string) => path.relative(root, file).split(path.sep)[0] === ".point-edit";
 
+const LOCKED = "Point-and-Edit is locked. Open the link your dev server printed, or send Authorization: Bearer <token>.";
+
 /** Safe to embed in an inline <script>. */
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
@@ -361,7 +366,20 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
               demo: ai.demo,
             };
 
-      server.middlewares.use(DEV_AI_ENDPOINT, async (req, res) => {
+      // Only someone holding the access token gets in: the endpoints read and write the project.
+      const token = accessToken(root, env.POINT_EDIT_TOKEN ?? process.env.POINT_EDIT_TOKEN);
+      server.middlewares.use((req, res, next) => {
+        if (!unlockByLink(req, res, token)) next();
+      });
+      const guarded = (route: string, handle: (req: IncomingMessage, res: ServerResponse) => unknown) =>
+        server.middlewares.use(route, (req, res) => {
+          if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+          if (!hasAccess(req, token)) return sendJson(res, 401, { ok: false, error: LOCKED });
+          return handle(req, res);
+        });
+      guarded(DEV_SESSION_ENDPOINT, (_req, res) => sendJson(res, 200, { ok: true, token }));
+
+      guarded(DEV_AI_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
@@ -400,7 +418,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           for (const mod of modules) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
         }
       };
-      server.middlewares.use(DEV_COMPOSE_ENDPOINT, async (req, res) => {
+      guarded(DEV_COMPOSE_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!compose) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
@@ -414,7 +432,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       });
 
       const design = createDesignService(root, apply, compile);
-      server.middlewares.use(DEV_DESIGN_ENDPOINT, async (req, res) => {
+      guarded(DEV_DESIGN_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
@@ -426,7 +444,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       });
 
       // Code changes styling can't make: the AI rewrites the file into a plan; writing goes through `apply`.
-      server.middlewares.use(DEV_CODE_ENDPOINT, async (req, res) => {
+      guarded(DEV_CODE_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
@@ -450,7 +468,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           sendError(res, err);
         }
       });
-      server.middlewares.use(DEV_APPLY_ENDPOINT, async (req, res) => {
+      guarded(DEV_APPLY_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
@@ -462,7 +480,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       });
 
       // The code behind the selection, read-only.
-      server.middlewares.use(DEV_SOURCE_ENDPOINT, async (req, res) => {
+      guarded(DEV_SOURCE_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
@@ -475,7 +493,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       // Editing that code by hand: checked, compiled, undoable. Works with AI off too.
       const editor = createEditor({ root, apply, compose, compile });
-      server.middlewares.use(DEV_EDIT_ENDPOINT, async (req, res) => {
+      guarded(DEV_EDIT_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
@@ -489,7 +507,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       // Coding agents: the overlay shares what the user sends; agents connect over MCP.
       const hub = createAgentHub(root);
-      server.middlewares.use(DEV_AGENT_ENDPOINT, async (req, res) => {
+      guarded(DEV_AGENT_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
@@ -500,7 +518,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
       const mcp = createMcpHandler(hub);
-      server.middlewares.use(DEV_MCP_ENDPOINT, async (req, res) => {
+      guarded(DEV_MCP_ENDPOINT, async (req, res) => {
         // Agents send no Origin; a web page would. Vite's allowedHosts already guards against DNS rebinding.
         if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
         try {
@@ -518,10 +536,12 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       server.httpServer?.once("listening", () => {
         const address = server.httpServer?.address();
         const port = address && typeof address === "object" ? address.port : server.config.server.port;
-        server.config.logger.info(`  \u279c  Point-and-Edit MCP: http://localhost:${port}${DEV_MCP_ENDPOINT}`);
+        const base = `http://localhost:${port}`;
+        server.config.logger.info(`  \u279c  Point-and-Edit: ${base}/?${ACCESS_PARAM}=${token}  (open once to unlock Dev Mode in a browser)`);
+        server.config.logger.info(`  \u279c  Point-and-Edit MCP: ${base}${DEV_MCP_ENDPOINT}  (header Authorization: Bearer ${token})`);
       });
 
-      server.middlewares.use(DEV_CSS_ENDPOINT, async (req, res) => {
+      guarded(DEV_CSS_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
         try {

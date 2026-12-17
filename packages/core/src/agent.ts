@@ -70,3 +70,7 @@ export type AgentPollResponse = { ok: true; tasks: AgentTask[] } | { ok: false; 
 
 export const DEV_AGENT_ENDPOINT = "/__point-edit/agent";
 export const DEV_MCP_ENDPOINT = "/__point-edit/mcp";
+/** Dev only: answers 200 to a browser or tool that holds the dev server's access token. */
+export const DEV_SESSION_ENDPOINT = "/__point-edit/session";
+/** The URL parameter that opens Dev Mode; with a value, it's the access token that unlocks it. */
+export const ACCESS_PARAM = "pointedit";

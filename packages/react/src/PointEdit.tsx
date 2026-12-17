@@ -2,7 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { MousePointerClick } from "lucide-react";
 import css from "./styles.css?inline";
-import { POINT_EDIT, configure } from "./config";
+import { DEV_SESSION_ENDPOINT } from "@point-edit/core";
+import { POINT_EDIT, configure, onDevServer, setAccessToken } from "./config";
 import { reopensForEdit, rememberOpen } from "./overlay/editing";
 import { isTyping } from "./inspect/events";
 
@@ -21,7 +22,11 @@ export type PointEditProps = {
   aiEndpoint?: string;
   /** Render the floating "Dev Mode" pill. Shift+D works either way. Default: true. */
   showLauncher?: boolean;
-  /** Turn the whole thing off, e.g. `enabled={import.meta.env.DEV}`. Default: true. */
+  /**
+   * Default: on with the Vite dev server, off in a production build. Pass `true`
+   * to ship it in a build on purpose (a staging site, say): there it inspects and
+   * previews, and anyone who loads the page can open it.
+   */
   enabled?: boolean;
 };
 
@@ -84,15 +89,43 @@ function useShadowMount(enabled: boolean): HTMLElement | null {
 }
 
 /**
+ * On the dev server, Dev Mode stays hidden until the browser holds the server's
+ * access token: the link `vite` prints sets it. Anywhere else it's open.
+ */
+function useAccess(enabled: boolean): boolean {
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    if (!onDevServer()) return setAllowed(true);
+    let live = true;
+    fetch(DEV_SESSION_ENDPOINT, { credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ ok: boolean; token: string }>) : null))
+      .then((session) => {
+        if (!live) return;
+        if (session?.ok) {
+          setAccessToken(session.token);
+          setAllowed(true);
+        } else console.info("Point-and-Edit is locked. Open the link your dev server printed in its terminal.");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [enabled]);
+  return enabled && allowed;
+}
+
+/**
  * Point-and-Edit Dev Mode. Add once near the root of your app:
  *
  * ```tsx
- * <PointEdit enabled={import.meta.env.DEV} />
+ * <PointEdit />
  * ```
  *
  * Pair with `@point-edit/vite-plugin` so elements carry their source location.
  */
-export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, enabled = true }: PointEditProps) {
+export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, enabled: wanted }: PointEditProps) {
+  const enabled = useAccess(wanted ?? onDevServer());
   const [active, setActive] = useState(() => openedByUrl() || reopensForEdit());
   useEffect(() => rememberOpen(active), [active]);
   const mount = useShadowMount(enabled);

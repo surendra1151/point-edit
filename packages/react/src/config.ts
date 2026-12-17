@@ -40,6 +40,16 @@ declare global {
 
 let overrides: Partial<RuntimeConfig> = {};
 
+/** On the dev server: Dev Mode works only with its access token (see @point-edit/vite-plugin). */
+export const onDevServer = () => Boolean(runtimeConfig().editEndpoint);
+
+let token: string | undefined;
+/** The dev server's access token, once this browser is unlocked; agents need it to connect. */
+export const accessTokenOf = () => token;
+export const setAccessToken = (next: string | undefined) => {
+  token = next;
+};
+
 /** Props passed to <PointEdit> win over what the Vite plugin injected. */
 export function configure(next: Partial<RuntimeConfig>) {
   overrides = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));

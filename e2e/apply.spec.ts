@@ -189,7 +189,9 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   await expect(dock(page)).toContainText("Waiting for your agent");
 
   const agent = new Client({ name: "e2e-agent", version: "1.0.0" });
-  await agent.connect(new StreamableHTTPClientTransport(new URL("/__point-edit/mcp", baseURL)));
+  await agent.connect(new StreamableHTTPClientTransport(new URL("/__point-edit/mcp", baseURL), {
+      requestInit: { headers: { Authorization: "Bearer e2e-access-token-0123456789" } },
+    }));
   const text = (r: Awaited<ReturnType<typeof agent.callTool>>) => (r.content as { text: string }[])[0].text;
 
   const listed = text(await agent.callTool({ name: "list_changes", arguments: {} }));

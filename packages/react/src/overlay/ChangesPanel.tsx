@@ -4,6 +4,7 @@ import { DEV_MCP_ENDPOINT } from "@point-edit/core";
 import type { ApplyPlan } from "@point-edit/core";
 import { describeOp, type ChangeRecord } from "../patch/changes";
 import { writeIssueOf } from "../patch/applyToCode";
+import { accessTokenOf } from "../config";
 
 export type ApplyStage =
   | { stage: "idle" }
@@ -157,7 +158,10 @@ function AgentLine({ change }: { change: ChangeRecord }) {
 /** How to point an agent at this dev server's MCP endpoint. */
 function ConnectAgent() {
   const url = `${window.location.origin}${DEV_MCP_ENDPOINT}`;
-  const command = `claude mcp add --transport http point-edit ${url}`;
+  // The dev server needs its access token from agents too.
+  const token = accessTokenOf();
+  const header = token ? `Authorization: Bearer ${token}` : "";
+  const command = `claude mcp add --transport http point-edit ${url}${header ? ` --header "${header}"` : ""}`;
   const [copied, setCopied] = useState(false);
   return (
     <details className="px-4 pb-3 text-[11px] text-white/55">
@@ -175,8 +179,13 @@ function ConnectAgent() {
         </button>
       </div>
       <p className="mt-1.5">
-        Cursor, Codex and others: add an HTTP MCP server with URL <code className="font-mono text-sky-200">{url}</code>. Then ask: “apply the
-        Point-and-Edit changes”.
+        Cursor, Codex and others: add an HTTP MCP server with URL <code className="font-mono text-sky-200">{url}</code>
+        {header && (
+          <>
+            {" "}and header <code className="break-all font-mono text-sky-200">{header}</code>
+          </>
+        )}
+        . Then ask: “apply the Point-and-Edit changes”. The token is private to your dev server: don't commit it.
       </p>
     </details>
   );

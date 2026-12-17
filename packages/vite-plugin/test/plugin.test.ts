@@ -69,6 +69,7 @@ type Middleware = (req: PassThrough & Record<string, unknown>, res: FakeResponse
 type FakeResponse = { statusCode: number; body: string; setHeader: () => void; end: (b: string) => void };
 
 let tmp: string;
+const TOKEN = "test-token-0123456789abcdef";
 const routes = new Map<string, Middleware>();
 
 function startPlugin(options: Parameters<typeof pointEdit>[0] = {}) {
@@ -76,13 +77,14 @@ function startPlugin(options: Parameters<typeof pointEdit>[0] = {}) {
   const plugin = pointEdit(options);
   const server = {
     config: { root: tmp, mode: "development", envDir: tmp },
-    middlewares: { use: (route: string, fn: Middleware) => routes.set(route, fn) },
+    // Route-less middleware (the unlock link) isn't an endpoint.
+    middlewares: { use: (route: string, fn: Middleware) => typeof route === "string" && routes.set(route, fn) },
   };
   (plugin.configureServer as (s: unknown) => void)(server);
 }
 
 async function call(route: string, body: unknown, headers: Record<string, string> = {}, method = "POST") {
-  const req = Object.assign(new PassThrough(), { method, headers: { host: "localhost:5180", ...headers } });
+  const req = Object.assign(new PassThrough(), { method, headers: { host: "localhost:5180", authorization: `Bearer ${TOKEN}`, ...headers } });
   const res: FakeResponse = { statusCode: 0, body: "", setHeader() {}, end(b) { this.body = b; } };
   const done = routes.get(route)!(req, res);
   req.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -93,6 +95,7 @@ async function call(route: string, body: unknown, headers: Record<string, string
 beforeAll(() => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pe-plugin-")));
   fs.mkdirSync(path.join(tmp, "src"));
+  fs.writeFileSync(path.join(tmp, ".env.local"), `POINT_EDIT_TOKEN=${TOKEN}\n`);
   fs.writeFileSync(path.join(tmp, "src/Card.tsx"), Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n"));
   fs.writeFileSync(path.join(path.dirname(tmp), "pe-secret.txt"), "secret");
 });
@@ -147,8 +150,8 @@ describe("dev AI endpoint", () => {
 
   it("says when a request is too large, on every endpoint", async () => {
     startPlugin({ ai: { apiKey: "k" } });
-    expect(routes.size).toBe(10);
-    for (const route of routes.keys()) {
+    expect(routes.size).toBe(11);
+    for (const route of [...routes.keys()].filter((r) => !r.endsWith("/session"))) {
       const { status, json } = await call(route, "a".repeat(2 * 1024 * 1024 + 1));
       expect([route, status]).toEqual([route, 413]);
       expect(JSON.stringify(json)).toContain(route.endsWith("/edit") ? "the limit is 2 MB" : "the limit is 64 KB");
@@ -191,5 +194,44 @@ describe("runtime config", () => {
     (plugin.configResolved as (c: unknown) => void)({ command: "build", root: ROOT });
     const transform = plugin.transform as (code: string, id: string) => Promise<unknown>;
     expect(await transform("const A = () => <div />;", `${ROOT}/src/A.tsx`)).toBeNull();
+  });
+});
+
+describe("access", () => {
+  it("refuses every endpoint without the token, by header or cookie", async () => {
+    startPlugin();
+    for (const route of ["/__point-edit/session", "/__point-edit/edit", "/__point-edit/apply", "/__point-edit/mcp"]) {
+      expect((await call(route, {}, { authorization: "" })).status).toBe(401);
+      expect((await call(route, {}, { authorization: "Bearer wrong" })).status).toBe(401);
+    }
+    expect(await call("/__point-edit/session", {}, { authorization: "" , cookie: `x=1; pe_access_5180=${TOKEN}` }, "GET")).toEqual({
+      status: 200,
+      json: { ok: true, token: TOKEN },
+    });
+    // A cookie for another dev server's port doesn't count.
+    expect((await call("/__point-edit/session", {}, { authorization: "", cookie: `pe_access_3000=${TOKEN}` }, "GET")).status).toBe(401);
+  });
+
+  it("the unlock link sets the cookie and drops the token from the address", async () => {
+    const { unlockByLink } = await import("../src/access");
+    const res = { statusCode: 0, headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, end() {} };
+    const req = (url: string) => ({ method: "GET", url, headers: { host: "localhost:5180" } }) as never;
+    expect(unlockByLink(req(`/settings?tab=2&pointedit=${TOKEN}#top`), res as never, TOKEN)).toBe(true);
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.Location).toBe("/settings?pointedit&tab=2#top");
+    expect(res.headers["Set-Cookie"]).toMatch(new RegExp(`^pe_access_5180=${TOKEN}; Path=/; HttpOnly; SameSite=Strict`));
+    expect(unlockByLink(req("/?pointedit=wrong"), res as never, TOKEN)).toBe(false);
+    expect(unlockByLink(req("/?pointedit"), res as never, TOKEN)).toBe(false);
+  });
+
+  it("makes a token once and keeps it, unless POINT_EDIT_TOKEN is set", async () => {
+    const { accessToken } = await import("../src/access");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pe-token-"));
+    const made = accessToken(dir);
+    expect(made.length).toBeGreaterThanOrEqual(32);
+    expect(accessToken(dir)).toBe(made);
+    expect(fs.statSync(path.join(dir, "node_modules/.cache/point-edit/token")).mode & 0o077).toBe(0);
+    expect(accessToken(dir, " mine ")).toBe("mine");
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
