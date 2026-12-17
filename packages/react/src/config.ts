@@ -36,6 +36,8 @@ export type RuntimeConfig = {
   composeEndpoint?: string;
   /** Dev only: the design system, read from the code. */
   designEndpoint?: string;
+  /** Dev only: Send for review. */
+  reviewEndpoint?: string;
 };
 
 declare global {
@@ -92,5 +94,6 @@ export function runtimeConfig(): RuntimeConfig {
     codeEndpoint: overrides.codeEndpoint ?? injected.codeEndpoint,
     composeEndpoint: allows(injected, "canvas") ? (overrides.composeEndpoint ?? injected.composeEndpoint) : undefined,
     designEndpoint: overrides.designEndpoint ?? injected.designEndpoint,
+    reviewEndpoint: allows(injected, "review") ? (overrides.reviewEndpoint ?? injected.reviewEndpoint) : undefined,
   };
 }

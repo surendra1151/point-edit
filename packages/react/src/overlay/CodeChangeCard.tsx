@@ -122,7 +122,8 @@ export const planPrompt = (plan: Pick<Plan, "summary" | "files">) =>
 const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold";
 
 export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndone }: Props) {
-  const [state, setState] = useState<Stage>({ stage: job ? "working" : "offer" });
+  // A code change starts at once: the diff review before anything is written is the check.
+  const [state, setState] = useState<Stage>({ stage: job || offer ? "working" : "offer" });
   const [anyway, setAnyway] = useState(false);
   const layout = job?.layout;
   const blocked = layout?.status === "fail" && !anyway;
@@ -151,11 +152,11 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
   };
   const started = useRef(false);
   useEffect(() => {
-    if (job && !started.current) {
+    if ((job || offer) && !started.current) {
       started.current = true;
       void start();
     }
-    // Once, for a job.
+    // Once, when the card opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

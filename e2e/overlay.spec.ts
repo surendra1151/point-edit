@@ -298,10 +298,9 @@ test.describe("AI preview", () => {
     await bar.fill("make it a dropdown");
     await bar.press("Enter");
 
+    // No question first: the code change starts at once, and nothing is written before the diff is reviewed.
     const card = page.getByRole("region", { name: "Code change" });
-    await expect(card).toContainText("This needs a code change");
-    await expect(card).toContainText("A dropdown needs new elements");
-    await card.getByRole("button", { name: "Change the code" }).click();
+    await expect(card.getByRole("button", { name: "Change the code" })).toHaveCount(0);
     await expect(card).toContainText("New project is now a dropdown");
     await expect(card).toContainText('+import { useState } from "react";');
     await expect(card.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();

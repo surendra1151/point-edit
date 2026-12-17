@@ -11,6 +11,7 @@ vi.mock("@point-edit/server", async (original) => ({
   suggestPatch: (...args: unknown[]) => suggestPatch(...args),
   compileUtilities: async () => ".x{}",
   createApplyService: () => ({ handle: () => ({ ok: false, error: "mocked" }) }),
+  createReviewService: () => ({ handle: async () => ({ ok: false, error: "mocked" }), noteWrites() {} }),
   createAgentHub: () => ({ handle: () => ({ ok: true, tasks: [] }) }),
   createMcpHandler: () => async () => {},
   readSourceView: () => ({ ok: false, error: "mocked" }),
@@ -150,7 +151,7 @@ describe("dev AI endpoint", () => {
 
   it("says when a request is too large, on every endpoint", async () => {
     startPlugin({ ai: { apiKey: "k" } });
-    expect(routes.size).toBe(11);
+    expect(routes.size).toBe(12);
     for (const route of [...routes.keys()].filter((r) => !r.endsWith("/session"))) {
       const { status, json } = await call(route, "a".repeat(2 * 1024 * 1024 + 1));
       expect([route, status]).toEqual([route, 413]);
@@ -280,7 +281,7 @@ describe("teams", () => {
     const ALLOWED = expect.not.stringContaining("team can't");
     // Product: AI previews and text, nothing else.
     expect(await refused("/__point-edit/apply", { action: "plan", edits: [{ ops: [{ op: "addClass", classes: ["p-2"] }] }] })).toBe(
-      "The Product team can't change styles in the code. Keep the change and share it with a developer.",
+      "The Product team can't change styles in the code. Keep the change and send it for review: a developer makes it.",
     );
     expect(await refused("/__point-edit/apply", { action: "plan", edits: [{ ops: [{ op: "setText", text: "Hi" }] }] })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "text", from: "a", to: "b" } })).toEqual(ALLOWED);
@@ -291,6 +292,7 @@ describe("teams", () => {
     expect(await refused("/__point-edit/design", { action: "plan", change: {} })).toContain("can't change the design system");
     expect(await refused("/__point-edit/design", { action: "read" })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/agent", { action: "poll" })).toContain("can't send changes to a coding agent");
+    expect(await refused("/__point-edit/review", { action: "look" })).toEqual(ALLOWED);
     expect((await call("/__point-edit/ai", { context: { request: "x", tag: "div", classes: [] } })).status).toBe(200);
     // Undoing your own writes is always allowed.
     expect(await refused("/__point-edit/edit", { action: "undo", applyId: "x" })).toEqual(ALLOWED);

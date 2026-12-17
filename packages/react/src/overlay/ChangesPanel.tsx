@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Copy, ExternalLink, FileCode2, Loader2, Send, Undo2 } from "lucide-react";
+import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Copy, ExternalLink, FileCode2, GitPullRequest, Loader2, Send, Undo2 } from "lucide-react";
 import { DEV_MCP_ENDPOINT } from "@point-edit/core";
 import type { ApplyPlan } from "@point-edit/core";
 import { describeOp, type ChangeRecord } from "../patch/changes";
@@ -23,6 +23,8 @@ export type ApplyActions = {
   onSend: () => void;
   /** Absent when no dev server agent endpoint exists (e.g. a production build). */
   onSendAgent?: () => void;
+  /** Send for review; absent when the team can't, or there's no dev server. */
+  onReview?: () => void;
   onWithdraw: (change: ChangeRecord) => void;
   onOpen: (change: ChangeRecord) => void;
   /** Re-apply a change whose element was edited elsewhere, on the code as it is now. */
@@ -289,11 +291,22 @@ export default function ChangesPanel({
   const sent = changes.filter((c) => c.status === "sent");
   const { state } = apply;
 
+  const review = apply.onReview && (
+    <button
+      type="button"
+      onClick={apply.onReview}
+      title="Put what you changed on a branch and open a pull request for review"
+      className="inline-flex items-center gap-1.5 rounded border border-emerald-300/40 px-2.5 py-1 text-xs text-emerald-100 hover:bg-emerald-400/10"
+    >
+      <GitPullRequest size={12} /> Send for review
+    </button>
+  );
   if (kept.length === 0 && applied.length === 0 && sent.length === 0 && state.stage === "idle") {
     return (
       <div className="px-4 py-6 text-xs text-white/60">
         <p className="mb-1 text-sm font-semibold text-white/85">No changes yet</p>
         Changes you keep from AI previews and Diagnose fixes collect here, ready for Apply to code or Send to editor.
+        {review && <div className="mt-3">{review}</div>}
       </div>
     );
   }
@@ -394,8 +407,10 @@ export default function ChangesPanel({
           >
             <Send size={12} /> Send to editor
           </button>
+          {review}
         </div>
       )}
+      {kept.length === 0 && review && state.stage !== "review" && <div className="border-t border-white/10 px-4 py-3">{review}</div>}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { setDiagnostics } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
 import { Text, type ChangeSet } from "@codemirror/state";
-import { Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, Braces, FileCode2, Loader2, Maximize2, Minimize2, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { EditOpened, LineRange } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { fileName, queryTagged } from "../inspect/componentInfo";
@@ -52,6 +52,10 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const quiet = "rounded px-2 py-1 text-[11px] font-semibold hover:bg-white/10";
 const solid = "rounded bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-amber-300 disabled:opacity-40";
 
+/** A quiet square icon button for the header. */
+const icon =
+  "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/55 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60";
+
 export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const holder = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
@@ -59,6 +63,9 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const opened = useRef<Opened | null>(null);
   const [file, setFile] = useState<Opened | null>(null);
   const [whole, setWhole] = useState(false);
+  // The whole screen, for a while: it always opens in the side panel.
+  const [full, setFull] = useState(false);
+  const lastEsc = useRef(0);
   const wholeRef = useRef(whole);
   wholeRef.current = whole;
   const [dirty, setDirty] = useState(false);
@@ -377,49 +384,96 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       role="dialog"
       aria-label="Code editor"
-      className="fixed right-4 top-4 bottom-32 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-neutral-950 text-white shadow-2xl"
-      style={{ zIndex: POINT_EDIT.zIndex + 1, width: editorWidth() }}
+      className={`fixed flex flex-col overflow-hidden bg-neutral-950/95 text-white backdrop-blur-xl ${
+        full
+          ? "inset-0"
+          : "right-4 top-4 bottom-32 max-w-[calc(100vw-2rem)] rounded-2xl shadow-[0_24px_64px_-16px_rgba(0,0,0,0.7)] ring-1 ring-white/10"
+      }`}
+      // Full screen sits above the rest of Dev Mode, command bar included.
+      style={{ zIndex: POINT_EDIT.zIndex + (full ? 3 : 1), width: full ? undefined : editorWidth() }}
+      // Esc back to the side panel. In the code, Esc first lets Tab leave the text (as always), so it takes two.
+      onKeyDown={(e) => {
+        if (!full || e.key !== "Escape") return;
+        const now = Date.now();
+        const twice = now - lastEsc.current < 1500;
+        lastEsc.current = now;
+        if (view.current?.hasFocus && !twice) return;
+        e.stopPropagation();
+        setFull(false);
+      }}
     >
-      <header className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">
-            {file?.draft?.name ?? fileName(label).replace(/\.[jt]sx$/, "")}
+      <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-white/[0.06] px-2">
+        {/* Back to the inspector this was opened from, with the same selection. Unsaved edits ask first. */}
+        <button
+          type="button"
+          onClick={() => (dirty ? setClosing(true) : onClose())}
+          aria-label="Back to inspector"
+          title="Back to the inspector"
+          className={icon}
+        >
+          <ArrowLeft size={16} />
+        </button>
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="flex items-center gap-1.5 truncate text-[13px] font-semibold tracking-tight">
+            <span className="truncate">{file?.draft?.name ?? fileName(label).replace(/\.[jt]sx$/, "")}</span>
             {file?.draft && (
-              <span className="ml-1.5 rounded bg-amber-400/20 px-1 text-[10px] font-semibold text-amber-200">DRAFT</span>
-            )}
-            {dirty && (
-              <span className="ml-1.5 text-xs font-normal text-amber-300" title="Unsaved changes">
-                ● Unsaved
+              <span className="shrink-0 rounded-full bg-amber-400/15 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-amber-200">
+                Draft
               </span>
             )}
+            {dirty && (
+              <span role="img" aria-label="Unsaved" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+            )}
           </p>
-          <p className="truncate font-mono text-[11px] text-white/50">{label}</p>
+          <p className="truncate font-mono text-[10.5px] text-white/40" title={label}>
+            {label}
+          </p>
         </div>
-        <div role="radiogroup" aria-label="How much to show" className="flex shrink-0 rounded-md bg-white/5 p-0.5 text-[11px]">
+        <div
+          role="radiogroup"
+          aria-label="How much to show"
+          className="flex shrink-0 items-center rounded-lg bg-white/[0.06] p-0.5 ring-1 ring-inset ring-white/[0.06]"
+        >
           {(
             [
-              [false, "Component"],
-              [true, "Whole file"],
+              [false, "Component", Braces],
+              [true, "Whole file", FileCode2],
             ] as const
-          ).map(([value, name]) => (
+          ).map(([value, name, Icon]) => (
             <button
               key={name}
               type="button"
               role="radio"
+              aria-label={name}
+              title={value ? "Show the whole file" : "Show only this component"}
               aria-checked={whole === value}
               disabled={!value && !file?.component}
               onClick={() => show(value)}
-              className={`rounded px-2 py-1 disabled:opacity-40 ${whole === value ? "bg-white/15 font-semibold" : "text-white/60 hover:text-white"}`}
+              className={`grid h-6 w-7 place-items-center rounded-md transition-colors disabled:opacity-30 ${
+                whole === value ? "bg-white/15 text-white shadow-sm" : "text-white/50 hover:text-white"
+              }`}
             >
-              {name}
+              <Icon size={14} />
             </button>
           ))}
         </div>
+        <span aria-hidden className="mx-0.5 h-5 w-px bg-white/10" />
+        <button
+          type="button"
+          aria-pressed={full}
+          aria-label={full ? "Exit full screen" : "Full screen"}
+          title={full ? "Exit full screen (Esc)" : "Full screen"}
+          onClick={() => setFull(!full)}
+          className={full ? `${icon} bg-amber-400/15 text-amber-300 hover:bg-amber-400/25 hover:text-amber-200` : icon}
+        >
+          {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
         <button
           type="button"
           onClick={() => (dirty ? setClosing(true) : onClose())}
           aria-label="Close editor"
-          className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+          title="Close"
+          className={icon}
         >
           <X size={16} />
         </button>
@@ -438,7 +492,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
 
       <div ref={holder} className="min-h-0 flex-1 overflow-hidden" />
 
-      <footer className="border-t border-white/10 px-3 py-2 text-xs" aria-live="polite">
+      <footer className="border-t border-white/[0.06] px-3 py-2 text-xs" aria-live="polite">
         {closing ? (
           <div className="flex items-center gap-2">
             <span className="flex-1">Close without saving?</span>
@@ -499,7 +553,11 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
                 {status.is === "problems" && (
                   <span className={status.canForce ? "text-amber-200" : "text-red-300"}>{status.message}</span>
                 )}
-                {status.is === "idle" && (dirty ? "Checks run when you save." : "Type to edit. Esc, then Tab leaves the editor.")}
+                {status.is === "idle" && (dirty
+                    ? "Checks run when you save."
+                    : full
+                      ? "Type to edit. Esc twice exits full screen."
+                      : "Type to edit. Esc, then Tab leaves the editor.")}
               </span>
               {status.is === "saved" && status.applyId && !dirty && (
                 <button

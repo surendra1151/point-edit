@@ -53,7 +53,7 @@ async function typeAfter(page: Page, after: string, insert: string) {
 test("typing in the code panel and saving updates the file and the page, and undoes", async ({ page }) => {
   await editHeading(page);
   await typeAfter(page, "Overview", " today");
-  await expect(editor(page)).toContainText("Unsaved");
+  await expect(editor(page).getByRole("img", { name: "Unsaved" })).toBeVisible();
   expect(onDisk()).toBe(original);
 
   await page.keyboard.press("ControlOrMeta+s");
@@ -115,7 +115,7 @@ test("unsaved edits survive a reload, and a file changed elsewhere isn't overwri
   await typeAfter(page, "Overview", " mine");
   await page.reload();
   await expect(text(page)).toContainText("Overview mine");
-  await expect(editor(page)).toContainText("Unsaved");
+  await expect(editor(page).getByRole("img", { name: "Unsaved" })).toBeVisible();
 
   const theirs = original.replace("All systems normal", "All good");
   fs.writeFileSync(FILE, theirs);
@@ -199,4 +199,72 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
       made.draft.id,
     );
   }
+});
+
+test("the code editor goes full screen, and Exit full screen or Esc returns to the side panel", async ({ page }) => {
+  await editHeading(page);
+  const box = async () => (await editor(page).boundingBox())!;
+  const side = await box();
+  const viewport = page.viewportSize()!;
+  const fullScreen = () => editor(page).getByRole("button", { name: "Full screen" }).click();
+  const back = editor(page).getByRole("button", { name: "Exit full screen" });
+
+  await fullScreen();
+  await expect.poll(async () => (await box()).width).toBe(viewport.width);
+  expect((await box()).height).toBe(viewport.height);
+  await expect(editor(page)).toContainText("Esc twice exits full screen.");
+  await back.click();
+  await expect.poll(async () => (await box()).width).toBe(side.width);
+
+  // From the code: Esc twice comes back, and the editor stays open.
+  await fullScreen();
+  await text(page).click();
+  await page.keyboard.press("Escape");
+  expect((await box()).width).toBe(viewport.width);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await box()).width).toBe(side.width);
+  await expect(text(page)).toContainText("Overview");
+
+  // It opens in the side panel again next time.
+  await fullScreen();
+  await editor(page).getByRole("button", { name: /^Close/ }).click();
+  await page.getByRole("figure", { name: /^Code of/ }).getByRole("button", { name: "Edit" }).click();
+  await expect(text(page)).toContainText("Overview");
+  await expect.poll(async () => (await box()).width).toBe(side.width);
+});
+
+test("Back returns from the code editor to the inspector, asking first about unsaved edits", async ({ page }) => {
+  await editHeading(page);
+  const inspector = page.getByRole("figure", { name: /^Code of/ });
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(inspector).toBeVisible();
+
+  // With an unsaved edit, Back asks before leaving; the file is unchanged.
+  await inspector.getByRole("button", { name: "Edit" }).click();
+  await typeAfter(page, "Overview", "!");
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  await expect(editor(page)).toContainText(/unsaved|Discard/i);
+  expect(onDisk()).toBe(original);
+});
+
+test("on the live page, the page narrows beside the code editor and comes back when it closes", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await editHeading(page);
+  const margin = () => page.evaluate(() => getComputedStyle(document.documentElement).marginRight);
+  const editorLeft = (await editor(page).boundingBox())!.x;
+  await expect.poll(margin).not.toBe("0px");
+  // The margin eases in, so wait for the page to settle beside the editor.
+  await expect
+    .poll(() => page.evaluate(() => document.querySelector("main")!.getBoundingClientRect().right))
+    .toBeLessThanOrEqual(editorLeft);
+
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  await expect.poll(margin).toBe("0px");
+
+  // Too narrow a window to share: the editor sits on top, as before.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.getByRole("figure", { name: /^Code of/ }).getByRole("button", { name: "Edit" }).click();
+  await expect(text(page)).toContainText("Overview");
+  expect(await margin()).toBe("0px");
 });
