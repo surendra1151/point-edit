@@ -2,6 +2,7 @@ export { suggestPatch, createPointEditHandler, DEFAULT_MODEL, GROQ_BASE_URL, typ
 export { compileUtilities } from "./tailwind.js";
 export { SYSTEM_PROMPT } from "./prompt.js";
 export { createApplyService, isInProject, resolveProjectFile } from "./apply.js";
+export { createReviewService } from "./review.js";
 export { editSource } from "./sourceEdit.js";
 export { unifiedDiff } from "./diff.js";
 export { createAgentHub, type AgentHub } from "./agent.js";
