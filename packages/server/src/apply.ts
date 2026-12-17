@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ApplyPlan, ApplyRequest, ApplyResponse, EditOutcome, PlannedFile, SourceEdit } from "@point-edit/core";
+import type { ApplyPlan, ApplyRequest, ApplyResponse, EditOutcome, ElementLook, LookAt, PlannedFile, SourceEdit } from "@point-edit/core";
 import { unifiedDiff } from "./diff.js";
-import { editSource } from "./sourceEdit.js";
+import { editSource, lookUp } from "./sourceEdit.js";
 
 /**
  * Apply to code in three steps: plan (compute the new files and their diffs,
@@ -203,6 +203,21 @@ export function createApplyService(root: string) {
     return { files: changes.map((c) => c.file) };
   }
 
+  /** How kept changes' elements look in the code now. Reads only. */
+  function look(at: LookAt[]): ElementLook[] {
+    const byFile = new Map<string, LookAt[]>();
+    for (const a of at) byFile.set(a.file, [...(byFile.get(a.file) ?? []), a]);
+    const looks: ElementLook[] = [];
+    for (const [file, list] of byFile) {
+      const absolute = resolveProjectFile(root, file);
+      const code = absolute && readOrNull(absolute);
+      if (code === null && absolute) looks.push(...list.map((a) => ({ id: a.id, status: "gone" as const })));
+      else if (!code) looks.push(...list.map((a) => ({ id: a.id, status: "unreadable" as const })));
+      else looks.push(...lookUp(code, file, list));
+    }
+    return looks;
+  }
+
   /** One entry point for the dev endpoint. */
   function handle(request: ApplyRequest): ApplyResponse {
     try {
@@ -218,11 +233,18 @@ export function createApplyService(root: string) {
         const result = undo(String(request.applyId));
         return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result };
       }
+      if (request.action === "look") {
+        if (!Array.isArray(request.at)) return { ok: false, error: "Nothing to look up." };
+        const at = request.at
+          .slice(0, 200)
+          .filter((a) => typeof a?.id === "string" && typeof a.file === "string" && Number.isInteger(a.line) && Number.isInteger(a.column));
+        return { ok: true, action: "look", looks: look(at) };
+      }
       return { ok: false, error: "Unknown action." };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
-  return { plan, planRewrite, planFiles, planDesign, write, undo, handle };
+  return { plan, planRewrite, planFiles, planDesign, write, undo, look, handle };
 }

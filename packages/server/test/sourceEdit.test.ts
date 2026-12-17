@@ -2,8 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { SourceEdit, SourceOp } from "@point-edit/core";
+import { CHANGED_IN_CODE, GONE_FROM_CODE, type SourceEdit, type SourceOp } from "@point-edit/core";
 import { createApplyService, editSource, resolveProjectFile, unifiedDiff } from "../src/index";
+import { lookUp } from "../src/sourceEdit";
 
 /** Finds the element whose opening tag starts with `marker` and builds an edit for it, as data-pe-id would. */
 function at(code: string, marker: string, ops: SourceOp[], id = "c1"): SourceEdit {
@@ -92,6 +93,60 @@ describe("editSource: classes", () => {
   });
 });
 
+describe("editSource: the element a change was kept for", () => {
+  const kept = `const A = () => (
+  <div>
+    <button className="a">One</button>
+    <button className="b">Two</button>
+  </div>
+);
+`;
+  // Kept on the first button; its position is from when the page was rendered.
+  const keptEdit = (): SourceEdit => ({ ...at(kept, `<button className="a"`, [add("ring")]), expect: `<button className="a">` });
+
+  it("finds it at its new line when the code moved, instead of editing what's there now", () => {
+    const swapped = kept.replace(`    <button className="a">One</button>\n    <button className="b">Two</button>`, `    <button className="b">Two</button>\n    <button className="a">One</button>`);
+    const result = editSource(swapped, "src/Card.tsx", [keptEdit()]);
+    expect(result.outcomes[0]).toEqual({ id: "c1", ok: true });
+    expect(result.code).toContain(`<button className="a ring">One`);
+    expect(result.code).toContain(`<button className="b">Two`);
+    // Without the look, the old way edits whatever is at that line now.
+    const blind = editSource(swapped, "src/Card.tsx", [{ ...keptEdit(), expect: undefined }]);
+    expect(blind.code).toContain(`<button className="b ring">Two`);
+  });
+
+  it("refuses when the element itself was edited, or is gone", () => {
+    const edited = kept.replace(`className="a"`, `className="a bold"`);
+    let result = editSource(edited, "src/Card.tsx", [keptEdit()]);
+    expect(result.outcomes[0]).toEqual({ id: "c1", ok: false, reason: CHANGED_IN_CODE });
+    expect(result.code).toBe(edited);
+    const gone = `const A = () => <p className="a">One</p>;\n`;
+    result = editSource(gone, "src/Card.tsx", [keptEdit()]);
+    expect(result.outcomes[0]).toEqual({ id: "c1", ok: false, reason: GONE_FROM_CODE });
+  });
+
+  it("doesn't count reformatting as a change", () => {
+    const reformatted = kept.replace(`<button className="a">`, `<button\n      className="a"\n    >`);
+    const result = editSource(reformatted, "src/Card.tsx", [keptEdit()]);
+    expect(result.outcomes[0]).toEqual({ id: "c1", ok: true });
+    expect(result.code).toContain(`className="a ring"`);
+  });
+
+  it("says how each element looks now", () => {
+    const { line, column } = keptEdit();
+    const look = (code: string) => lookUp(code, "src/Card.tsx", [{ id: "c1", line, column, expect: `<button className="a">` }])[0];
+    expect(look(kept)).toEqual({ id: "c1", status: "same", line, column, look: `<button className="a">` });
+    expect(look(`\n${kept}`)).toMatchObject({ status: "moved", line: line + 1, look: `<button className="a">` });
+    expect(look(kept.replace(`className="a"`, `className="a bold"`))).toMatchObject({ status: "changed", line, look: `<button className="a bold">` });
+    expect(look(`const A = () => <p />;`)).toEqual({ id: "c1", status: "gone" });
+    // Another button nearby isn't this one edited.
+    expect(look(kept.replace(`    <button className="a">One</button>\n`, ""))).toEqual({ id: "c1", status: "gone" });
+    expect(look(`const A = () => <div`)).toEqual({ id: "c1", status: "unreadable" });
+    // Without a look to compare, it says how the element there looks, for the overlay to remember.
+    expect(lookUp(kept, "src/Card.tsx", [{ id: "x", line, column }])[0]).toMatchObject({ status: "same", look: `<button className="a">` });
+  });
+});
+
 describe("editSource: text", () => {
   it("replaces the element's own text and keeps the surrounding whitespace", () => {
     const code = `const A = () => (\n  <h2 className="x">\n    Projects\n    <span>3</span>\n  </h2>\n);`;
@@ -156,6 +211,13 @@ describe("createApplyService", () => {
     const written = service.write(fresh.planId) as { applyId: string };
     fs.appendFileSync(file, "// more\n");
     expect(service.undo(written.applyId)).toMatchObject({ error: expect.stringContaining("edited after applying") });
+  });
+
+  it("looks up elements without writing, and says when a file is gone", () => {
+    const { root, service, code, edit } = setup();
+    const res = service.handle({ action: "look", at: [{ ...edit, id: "a" }, { id: "b", file: "src/Gone.tsx", line: 1, column: 1 }, { id: "c", file: "../x.tsx", line: 1, column: 1 }] });
+    expect(res).toMatchObject({ ok: true, action: "look", looks: [{ id: "a", status: "same", look: `<div className="p-2">` }, { id: "b", status: "gone" }, { id: "c", status: "unreadable" }] });
+    expect(fs.readFileSync(path.join(root, "src/Card.tsx"), "utf8")).toBe(code);
   });
 
   it("refuses files outside the project, in node_modules or not JSX", () => {

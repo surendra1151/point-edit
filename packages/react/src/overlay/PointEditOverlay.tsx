@@ -24,8 +24,11 @@ import { hush, say } from "./useSpeech";
 import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
+import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import {
   handoffPrompt,
+  lookUp,
+  peIdAt,
   planApply,
   sourceEditOf,
   undoApply,
@@ -422,6 +425,12 @@ export default function PointEditOverlay({ onExit }: Props) {
     const { source, own } = nearestSource(sel.el);
     const missingCss = await ensureCss(addedClasses(patch));
     const applied = applyPatch(patch, targets);
+    // How the element looks in the code now, so an edit made elsewhere before Apply is noticed.
+    const looked =
+      source && own
+        ? await lookUp([{ id: "look", file: source.file, line: source.line, column: source.column }])
+        : null;
+    const look = looked?.ok && looked.action === "look" && looked.looks[0]?.status === "same" ? looked.looks[0].look : undefined;
     return {
       id: newChangeId(),
       request,
@@ -431,6 +440,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       line: source?.line,
       column: source?.column,
       peId: source?.id,
+      look,
       own,
       instances: sel.group.length,
       instanceIndex: Math.max(0, sel.group.indexOf(sel.el)),
@@ -697,6 +707,81 @@ export default function PointEditOverlay({ onExit }: Props) {
     );
   }, []);
 
+  // While changes are kept, notice when their elements are edited in the code from elsewhere:
+  // an editor, a coding agent, git. Lines added above one only move it; that's followed quietly.
+  const watchedKey = changes
+    .filter((c) => c.status === "kept" && c.look)
+    .map((c) => c.id)
+    .join();
+  useEffect(() => {
+    if (!watchedKey) return;
+    let stopped = false;
+    let busy = false;
+    const tick = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const watched = changesRef.current.filter((c) => c.status === "kept" && c.look && c.file && c.line && c.column);
+        if (!watched.length) return;
+        const result = await lookUp(
+          watched.map((c) => ({ id: c.id, file: c.file!, line: c.line!, column: c.column!, expect: c.look })),
+        );
+        if (stopped || !result.ok || result.action !== "look") return;
+        const updates = new Map<string, Partial<ChangeRecord>>();
+        const newly: ChangeRecord[] = [];
+        const stale = (c: ChangeRecord) => (c.writeIssue === CHANGED_IN_CODE || c.writeIssue === GONE_FROM_CODE ? { writeIssue: undefined } : {});
+        for (const l of result.looks) {
+          const c = watched.find((w) => w.id === l.id);
+          if (!c || l.status === "unreadable") continue;
+          if (l.status === "same") {
+            if (c.codeChanged) updates.set(c.id, { codeChanged: undefined, ...stale(c) });
+          } else if (l.status === "moved") {
+            updates.set(c.id, { line: l.line, column: l.column, peId: peIdAt(c, l.line!, l.column!), codeChanged: undefined, ...stale(c) });
+          } else {
+            const now = l.look ?? null;
+            if (c.codeChanged?.now === now) continue;
+            if (!c.codeChanged) newly.push(c);
+            updates.set(c.id, { codeChanged: { now, line: l.line, column: l.column } });
+          }
+        }
+        if (updates.size) patchChanges((c) => updates.get(c.id) ?? null);
+        if (newly.length) {
+          const gone = updates.get(newly[0].id)?.codeChanged?.now === null;
+          notify(
+            newly.length === 1
+              ? `"${newly[0].patch.summary}": that part ${gone ? "is no longer in" : "changed in"} your code since you kept it. See /changes.`
+              : `${newly.length} kept changes: their parts changed in your code. See /changes.`,
+          );
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 2000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [watchedKey, patchChanges, notify]);
+
+  /** Takes the code as it is now as the change's starting point. The diff at Apply shows the result. */
+  const rebaseChange = useCallback(
+    (change: ChangeRecord) => {
+      const moved = change.codeChanged;
+      if (!moved?.now) return;
+      const line = moved.line ?? change.line!;
+      const column = moved.column ?? change.column!;
+      patchChanges((c) =>
+        c.id === change.id
+          ? { look: moved.now!, line, column, peId: peIdAt(c, line, column), codeChanged: undefined, writeIssue: undefined }
+          : null,
+      );
+      notify(`"${change.patch.summary}" will go on top of the new code. Apply to code shows the diff first.`);
+    },
+    [patchChanges, notify],
+  );
+
   const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
 
   /** Step 1: ask the dev server for the diffs. Nothing is written yet. */
@@ -763,13 +848,13 @@ export default function PointEditOverlay({ onExit }: Props) {
     async (applyId: string) => {
       setApplyState({ stage: "busy", label: "Restoring the files…" });
       const result = await undoApply(applyId);
-      if (!result.ok) {
+      if (!result.ok || result.action !== "undo") {
         setApplyState({ stage: "idle" });
-        notify(result.error);
+        notify(result.ok ? "Unexpected answer from the dev server." : result.error);
         return;
       }
       patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
-      if (result.files.some((f) => draftIdOf(typeof f === "string" ? f : f.file))) setDraftsVersion((v) => v + 1);
+      if (result.files.some((f) => draftIdOf(f))) setDraftsVersion((v) => v + 1);
       setApplyState({ stage: "idle" });
       notify(`Restored ${result.files.join(", ")}.`);
     },
@@ -1119,6 +1204,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             onSendAgent: agentAvailable() ? () => void sendToAgent() : undefined,
             onWithdraw: (c) => void withdrawChange(c),
             onOpen: (c) => void openChange(c),
+            onRebase: rebaseChange,
           }}
         />
       )}

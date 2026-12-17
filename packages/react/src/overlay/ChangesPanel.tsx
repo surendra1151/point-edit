@@ -24,6 +24,8 @@ export type ApplyActions = {
   onSendAgent?: () => void;
   onWithdraw: (change: ChangeRecord) => void;
   onOpen: (change: ChangeRecord) => void;
+  /** Re-apply a change whose element was edited elsewhere, on the code as it is now. */
+  onRebase?: (change: ChangeRecord) => void;
 };
 
 const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
@@ -35,7 +37,18 @@ const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
   undone: "bg-white/10 text-white/50",
 };
 
-export function ChangeItem({ change, onUndo, onOpen }: { change: ChangeRecord; onUndo?: () => void; onOpen?: () => void }) {
+export function ChangeItem({
+  change,
+  onUndo,
+  onOpen,
+  onRebase,
+}: {
+  change: ChangeRecord;
+  onUndo?: () => void;
+  onOpen?: () => void;
+  onRebase?: () => void;
+}) {
+  const changed = change.status === "kept" ? change.codeChanged : undefined;
   return (
     <li className="border-t border-white/10 px-4 py-3 first:border-t-0">
       <div className="flex items-start justify-between gap-2">
@@ -69,7 +82,35 @@ export function ChangeItem({ change, onUndo, onOpen }: { change: ChangeRecord; o
           </code>
         ))}
       </div>
-      {change.status === "kept" && (change.writeIssue ?? writeIssueOf(change)) && (
+      {changed && (
+        <div role="status" className="mt-2 rounded border border-amber-400/40 bg-amber-400/10 p-2 text-[11px] text-amber-100">
+          <p className="flex items-center gap-1.5 font-semibold">
+            <CircleAlert size={12} className="shrink-0" />
+            {changed.now ? "Changed in your code since you kept this" : "No longer in your code"}
+          </p>
+          <p className="mt-1 text-amber-100/70">Was</p>
+          <code className="block break-all font-mono text-[10px] text-white/70">{change.look}</code>
+          {changed.now && (
+            <>
+              <p className="mt-1 text-amber-100/70">Now</p>
+              <code className="block break-all font-mono text-[10px] text-white/90">{changed.now}</code>
+            </>
+          )}
+          <div className="mt-2 flex gap-2">
+            {changed.now && onRebase && (
+              <button type="button" onClick={onRebase} className="rounded bg-amber-400 px-2 py-0.5 font-semibold text-black hover:bg-amber-300">
+                Re-apply on the new code
+              </button>
+            )}
+            {onUndo && (
+              <button type="button" onClick={onUndo} className="rounded border border-white/20 px-2 py-0.5 hover:bg-white/10">
+                Discard
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {change.status === "kept" && !changed && (change.writeIssue ?? writeIssueOf(change)) && (
         <p className="mt-1.5 flex gap-1.5 text-[11px] text-amber-200/80">
           <Send size={12} className="mt-px shrink-0" />
           <span>For your editor: {change.writeIssue ?? writeIssueOf(change)}</span>
@@ -79,7 +120,7 @@ export function ChangeItem({ change, onUndo, onOpen }: { change: ChangeRecord; o
         <p className="mt-1.5 text-[11px] text-amber-200/80">Written, but the reloaded page doesn't show it yet. Check the diff in your editor.</p>
       )}
       {change.agent && <AgentLine change={change} />}
-      {onUndo && (
+      {onUndo && !changed && (
         <button type="button" onClick={onUndo} className="mt-2 rounded border border-white/20 px-2 py-0.5 text-[11px] hover:bg-white/10">
           {change.status === "sent" ? "Take back" : "Undo"}
         </button>
@@ -299,7 +340,13 @@ export default function ChangesPanel({
 
       <ul aria-label="Kept changes">
         {kept.map((c) => (
-          <ChangeItem key={c.id} change={c} onUndo={() => onUndo(c.id)} onOpen={c.file ? () => apply.onOpen(c) : undefined} />
+          <ChangeItem
+            key={c.id}
+            change={c}
+            onUndo={() => onUndo(c.id)}
+            onOpen={c.file ? () => apply.onOpen(c) : undefined}
+            onRebase={apply.onRebase ? () => apply.onRebase!(c) : undefined}
+          />
         ))}
         {applied.map((c) => (
           <ChangeItem key={c.id} change={c} onOpen={c.file ? () => apply.onOpen(c) : undefined} />
