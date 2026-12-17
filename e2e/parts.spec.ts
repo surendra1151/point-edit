@@ -536,3 +536,34 @@ test("the Design system adds, edits, replaces and deletes values through a revie
     }
   }
 });
+
+test("Cmd+Z works through every write in order, on the canvas and the live page, and says when there's nothing left", async ({ page }) => {
+  await openFull(page, "Welcome");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(status(page)).toContainText("Nothing to undo.");
+
+  const docs = await spot(page, SECTION, "button", "Read the docs");
+  await page.mouse.click(docs.x + 20, docs.y + 10);
+  await page.keyboard.press("Delete");
+  await confirmDelete(page);
+  await expect(status(page)).toContainText("Deleted the button", { timeout: 15_000 });
+  expect(welcome()).not.toContain("Read the docs");
+
+  // The same list on the live page.
+  await page.getByRole("button", { name: "Live page", exact: true }).click();
+  const bar = page.getByRole("combobox", { name: "Command bar" });
+  await bar.blur();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByRole("status").filter({ hasText: "Undone: delete" })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(welcome).toBe(original);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByRole("status").filter({ hasText: "Nothing to undo." })).toBeVisible();
+
+  // Delete and Cmd+D on the live page say where they work.
+  const button = page.getByRole("button", { name: "New project", exact: true });
+  await button.scrollIntoViewIfNeeded();
+  await button.dispatchEvent("click");
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("status").filter({ hasText: "switch to Canvas" })).toBeVisible();
+  expect(welcome()).toBe(original);
+});

@@ -1,0 +1,56 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetWrite, lastWrite, rememberWrite, reloadWrites, undoLastWrite, UNDONE_EVENT } from "../src/overlay/undoStack";
+import { nameIssue } from "../src/overlay/compose/Compose";
+
+beforeEach(() => {
+  sessionStorage.clear();
+  reloadWrites();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("one undo list for every write", () => {
+  it("undoes the newest write first, at the endpoint that made it, and then says there's nothing left", async () => {
+    rememberWrite({ applyId: "a", what: "delete the draft PricingCard", endpoint: "/edit" });
+    rememberWrite({ applyId: "b", what: "Add a button", endpoint: "/code" });
+    rememberWrite({ applyId: "c", what: "apply 1 change to Settings.tsx", endpoint: "/apply" });
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true, action: "undo", files: [] })));
+    vi.stubGlobal("fetch", fetch);
+    const undone: string[] = [];
+    window.addEventListener(UNDONE_EVENT, (e) => undone.push((e as CustomEvent).detail.applyId));
+
+    for (const [id, endpoint] of [["c", "/apply"], ["b", "/code"], ["a", "/edit"]]) {
+      const r = await undoLastWrite();
+      expect(r).toMatchObject({ ok: true, entry: { applyId: id } });
+      expect(fetch).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ body: JSON.stringify({ action: "undo", applyId: id }) }));
+    }
+    expect(undone).toEqual(["c", "b", "a"]);
+    expect(await undoLastWrite()).toBeNull();
+  });
+
+  it("drops a write undone by its own button, and keeps the list for the tab", () => {
+    rememberWrite({ applyId: "a", what: "one", endpoint: "/edit" });
+    rememberWrite({ applyId: "b", what: "two", endpoint: "/code" });
+    forgetWrite("b");
+    reloadWrites();
+    expect(lastWrite()).toEqual({ applyId: "a", what: "one", endpoint: "/edit" });
+  });
+
+  it("says why an undo failed, and doesn't try it again", async () => {
+    rememberWrite({ applyId: "a", what: "one", endpoint: "/edit" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "src/A.tsx was edited after applying." }))));
+    expect(await undoLastWrite()).toMatchObject({ ok: false, error: "src/A.tsx was edited after applying." });
+    expect(lastWrite()).toBeUndefined();
+  });
+});
+
+describe("component names", () => {
+  it("are checked as they're typed", () => {
+    expect(nameIssue("")).toBeNull();
+    expect(nameIssue("PricingCard", ["Welcome"])).toBeNull();
+    expect(nameIssue("pricing card")).toBe("Use letters and numbers only, no spaces, like PricingCard.");
+    expect(nameIssue("pricingCard")).toBe("Start with a capital letter: PricingCard.");
+    expect(nameIssue("Welcome", ["Welcome"])).toBe("Welcome already exists. Pick another name.");
+    expect(nameIssue("P")).toBe("Use 2 to 41 characters.");
+  });
+});

@@ -114,6 +114,15 @@ function usePageTree(): { nodes: MapNode[]; tagged: boolean } {
   return tree;
 }
 
+/** Every component name in the tree. */
+function componentNamesOf(nodes: MapNode[], out = new Set<string>()): Set<string> {
+  for (const n of nodes) {
+    if (n.kind === "component") out.add(n.label);
+    componentNamesOf(n.children, out);
+  }
+  return out;
+}
+
 /** Bumps when the page's classes, styles or structure change, so visible cards redraw (throttled). */
 function usePageVersion(): number {
   const [version, setVersion] = useState(0);
@@ -1118,8 +1127,12 @@ export default function Canvas({
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      if (mod && !e.shiftKey && key === "z" && edits.canUndo()) edits.undo();
-      else if (mod && !e.shiftKey && key === "d" && openTools) openTools.onDuplicate?.();
+      // Undo always answers: what it undid, or that there's nothing to undo.
+      if (mod && !e.shiftKey && key === "z") edits.undo();
+      else if (mod && !e.shiftKey && key === "d") {
+        if (openTools?.onDuplicate) openTools.onDuplicate();
+        else setNote("Select a part inside the screen to duplicate it.");
+      }
       else if (!mod && (key === "delete" || key === "backspace") && (openTools || selected)) {
         const root = openTools ? focusEl : selected;
         if (openTools?.onDelete) openTools.onDelete();
@@ -1473,6 +1486,7 @@ export default function Canvas({
       {composer && (
         <ComposerPanel
           near={composer.near}
+          taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
           onDrafted={(draft) => {
             upsert(draft);
             setFocus(null);

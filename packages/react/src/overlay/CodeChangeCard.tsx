@@ -4,6 +4,7 @@ import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequ
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { agentAvailable, shareTasks } from "../patch/agent";
 import { DiffView } from "./ChangesPanel";
+import { forgetWrite, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 
 /**
  * A request styling can't do (a dropdown, a modal, a new field). First a
@@ -182,6 +183,7 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
     }
     const moved = job?.afterWrite ? await job.afterWrite().catch(() => []) : [];
     setState({ stage: "written", applyId: result.applyId, summary: plan.summary, layout: moved.length ? moved : undefined });
+    rememberWrite({ applyId: result.applyId, what: plan.summary, endpoint: job?.endpoint ?? runtimeConfig().codeEndpoint ?? "" });
     onWritten(plan.summary);
   };
   /** For a coding agent instead of Write: the same reviewed diff, exactly. */
@@ -211,7 +213,23 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
     ]);
     setHanded(result.ok ? 'Sent. Ask your agent to "apply the Point-and-Edit changes".' : result.error);
   };
+  // Undone with Cmd/Ctrl+Z instead of the button here.
+  useEffect(() => {
+    if (state.stage !== "written") return;
+    const { applyId } = state;
+    const onUndone = (e: Event) => {
+      if ((e as CustomEvent<UndoneDetail>).detail.applyId !== applyId) return;
+      setState({ stage: "undone" });
+      onUndoneRef.current?.();
+    };
+    window.addEventListener(UNDONE_EVENT, onUndone);
+    return () => window.removeEventListener(UNDONE_EVENT, onUndone);
+  }, [state]);
+  const onUndoneRef = useRef(onUndone);
+  onUndoneRef.current = onUndone;
+
   const undo = async (applyId: string) => {
+    forgetWrite(applyId);
     const result = await post<CodeWriteResponse>({ action: "undo", applyId }, job?.endpoint);
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
     if (!result.ok) return;

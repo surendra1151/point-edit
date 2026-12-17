@@ -99,14 +99,27 @@ const button = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px
 type ComposerProps = {
   /** Set for "Add element": the draft is meant to go inside this component. */
   near?: string;
+  /** Component and draft names already in use. */
+  taken?: string[];
   onDrafted: (draft: Draft) => void;
   onClose: () => void;
 };
 
 /** Describe a new component. The draft lands on the canvas when it has passed the checks. */
-export function ComposerPanel({ near, onDrafted, onClose }: ComposerProps) {
+/** What's wrong with a component name, said before anything is asked. The dev server checks again. */
+export function nameIssue(name: string, taken: string[] = []): string | null {
+  if (!name) return null;
+  if (!/^[A-Za-z0-9]+$/.test(name)) return "Use letters and numbers only, no spaces, like PricingCard.";
+  if (!/^[A-Z]/.test(name)) return `Start with a capital letter: ${name[0].toUpperCase()}${name.slice(1)}.`;
+  if (name.length < 2 || name.length > 41) return "Use 2 to 41 characters.";
+  if (taken.includes(name)) return `${name} already exists. Pick another name.`;
+  return null;
+}
+
+export function ComposerPanel({ near, taken, onDrafted, onClose }: ComposerProps) {
   const [description, setDescription] = useState("");
   const [name, setName] = useState("");
+  const issue = nameIssue(name.trim(), taken);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Extract<ComposeResponse, { ok: false }> | null>(null);
 
@@ -166,9 +179,16 @@ export function ComposerPanel({ near, onDrafted, onClose }: ComposerProps) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. PricingCard (needed to start blank)"
-          className="flex-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 font-mono text-xs text-white outline-none placeholder:text-white/30"
+          aria-invalid={issue ? true : undefined}
+          aria-describedby={issue ? "pe-name-issue" : undefined}
+          className={`flex-1 rounded-md border bg-white/5 px-2 py-1 font-mono text-xs text-white outline-none placeholder:text-white/30 ${issue ? "border-red-400/70" : "border-white/15"}`}
         />
       </label>
+      {issue && (
+        <p id="pe-name-issue" className="mt-1 text-red-300">
+          {issue}
+        </p>
+      )}
       {busy && (
         <p className="mt-2 flex items-center gap-2 text-white/60">
           <Loader2 size={13} className="animate-spin" /> Drafting and checking (types, React rules, safety, accessibility,
@@ -184,7 +204,7 @@ export function ComposerPanel({ near, onDrafted, onClose }: ComposerProps) {
       <div className="mt-3 flex items-center justify-end gap-2">
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || Boolean(issue)}
           onClick={() => void startBlank()}
           title="An empty component you fill by dragging elements in. No AI."
           className={`${button} mr-auto text-white/70 hover:bg-white/10 disabled:opacity-50`}
@@ -193,7 +213,7 @@ export function ComposerPanel({ near, onDrafted, onClose }: ComposerProps) {
         </button>
         <button
           type="button"
-          disabled={busy || !description.trim()}
+          disabled={busy || !description.trim() || Boolean(issue)}
           onClick={() => void submit()}
           className={`${button} bg-amber-400 text-black hover:bg-amber-300 disabled:opacity-50`}
         >

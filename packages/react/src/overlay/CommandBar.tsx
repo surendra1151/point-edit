@@ -26,6 +26,8 @@ type Props = {
   focusSignal: number;
   frozen: boolean;
   message: string | null;
+  /** A button beside the message, such as Retry. */
+  messageAction?: { label: string; run: () => void } | null;
   /** An AI request is in flight. */
   busy: boolean;
   onExit: () => void;
@@ -60,6 +62,7 @@ export default function CommandBar({
   focusSignal,
   frozen,
   message,
+  messageAction,
   busy,
   onExit,
   onCanvas,
@@ -326,6 +329,15 @@ export default function CommandBar({
           {status ? (
             <p role="status" className={`text-[11px] ${error || speech.error ? "text-red-300" : "text-amber-200"}`}>
               {status}
+              {status === message && messageAction && (
+                <button
+                  type="button"
+                  onClick={messageAction.run}
+                  className="ml-2 rounded bg-amber-400 px-1.5 py-px font-semibold text-black hover:bg-amber-300"
+                >
+                  {messageAction.label}
+                </button>
+              )}
             </p>
           ) : (
             CHIPS.map((chip) => (

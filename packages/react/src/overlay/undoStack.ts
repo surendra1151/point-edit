@@ -1,0 +1,97 @@
+import { runtimeConfig } from "../config";
+
+/**
+ * Every write Dev Mode makes, newest last, so Cmd/Ctrl+Z undoes them in
+ * order: canvas edits, drafts, placed parts, AI code changes, design-system
+ * changes, Apply to code and code-editor saves alike. Each entry names what
+ * it undoes and which dev server endpoint made it. Kept for the tab, since
+ * some writes reload the whole page.
+ */
+
+export type UndoEntry = { applyId: string; what: string; endpoint: string };
+
+const KEY = "pe:undo";
+const MAX = 30;
+/** An entry undone here, so the card that made it can show that. */
+export const UNDONE_EVENT = "pe:undone";
+export type UndoneDetail = { applyId: string; response: Record<string, unknown> };
+
+const listeners = new Set<() => void>();
+let entries: UndoEntry[] = load();
+
+function load(): UndoEntry[] {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(KEY) ?? "[]") as Partial<UndoEntry>[];
+    if (!Array.isArray(v)) return [];
+    // Entries from before endpoints were kept came from canvas edits.
+    const edit = runtimeConfig().editEndpoint ?? "";
+    return v
+      .filter((e) => typeof e?.applyId === "string" && typeof e.what === "string")
+      .map((e) => ({ applyId: e.applyId!, what: e.what!, endpoint: e.endpoint ?? edit }));
+  } catch {
+    return [];
+  }
+}
+
+function changed(next: UndoEntry[]) {
+  entries = next.slice(-MAX);
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(entries));
+  } catch {
+    // Blocked storage: the list lasts until the page reloads.
+  }
+  listeners.forEach((fn) => fn());
+}
+
+/** A write that can be undone. */
+export function rememberWrite(entry: UndoEntry) {
+  if (!entry.applyId || !entry.endpoint) return;
+  changed([...entries.filter((e) => e.applyId !== entry.applyId), entry]);
+}
+
+/** Undone (or gone) some other way, such as its own Undo button. */
+export function forgetWrite(applyId: string) {
+  if (entries.some((e) => e.applyId === applyId)) changed(entries.filter((e) => e.applyId !== applyId));
+}
+
+export const lastWrite = (): UndoEntry | undefined => entries[entries.length - 1];
+
+export function onWritesChange(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/** Re-reads the list, for tests and for another tab's changes. */
+export function reloadWrites() {
+  entries = load();
+  listeners.forEach((fn) => fn());
+}
+
+/**
+ * Undoes the newest write. Null when there's nothing to undo. The entry leaves
+ * the list either way: a write that can't be undone here stays in the code.
+ */
+export async function undoLastWrite(): Promise<
+  { ok: true; entry: UndoEntry; response: Record<string, unknown> } | { ok: false; entry: UndoEntry; error: string } | null
+> {
+  const entry = lastWrite();
+  if (!entry) return null;
+  forgetWrite(entry.applyId);
+  try {
+    const res = await fetch(entry.endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "undo", applyId: entry.applyId }),
+    });
+    const response = ((await res.json().catch(() => null)) as Record<string, unknown> | null) ?? {
+      ok: false,
+      error: `The dev server answered ${res.status}.`,
+    };
+    if (!response.ok) return { ok: false, entry, error: String(response.error ?? "Couldn't undo it.") };
+    window.dispatchEvent(new CustomEvent<UndoneDetail>(UNDONE_EVENT, { detail: { applyId: entry.applyId, response } }));
+    window.dispatchEvent(new Event("pe:written"));
+    return { ok: true, entry, response };
+  } catch {
+    return { ok: false, entry, error: "Couldn't reach the dev server." };
+  }
+}

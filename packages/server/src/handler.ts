@@ -44,13 +44,40 @@ export function resolveProvider(config: ProviderConfig, timeoutMs = 20000): Reso
   };
 }
 
-/** One chat completion. `structured` asks for the patch schema; otherwise any JSON object. */
+type ChatResult = { ok: true; content: string } | { ok: false; status: number; error: string };
+
+/** Answers worth asking again: the provider was down or busy for a moment, or the network dropped. */
+const PASSING = new Set([500, 502, 503, 504, 529]);
+
+/**
+ * One chat completion. `structured` asks for the patch schema; otherwise any JSON object.
+ * A provider that's down or busy for a moment is asked twice more, a little later each time.
+ */
 export async function chat(
   config: ResolvedProvider,
   messages: ChatMessage[],
   structured: boolean,
   maxTokens = 2000,
-): Promise<{ ok: true; content: string } | { ok: false; status: number; error: string }> {
+  waits: number[] = [800, 2000],
+): Promise<ChatResult> {
+  let result = await chatOnce(config, messages, structured, maxTokens);
+  for (const wait of waits) {
+    if (result.ok || !result.retry) break;
+    await new Promise((r) => setTimeout(r, wait));
+    result = await chatOnce(config, messages, structured, maxTokens);
+  }
+  if (result.ok) return result;
+  const { retry, ...failed } = result;
+  if (retry && waits.length) failed.error = `${failed.error} It failed ${waits.length + 1} times in a row, so the provider is probably down. Try again shortly.`;
+  return failed;
+}
+
+async function chatOnce(
+  config: ResolvedProvider,
+  messages: ChatMessage[],
+  structured: boolean,
+  maxTokens = 2000,
+): Promise<{ ok: true; content: string } | { ok: false; status: number; error: string; retry?: boolean }> {
   const body: Record<string, unknown> = {
     model: config.model,
     messages,
@@ -77,6 +104,8 @@ export async function chat(
       const detail = json.error?.message ?? res.statusText;
       if (res.status === 401) return { ok: false, status: 401, error: "The provider rejected the API key." };
       if (res.status === 429) return { ok: false, status: 429, error: "Rate limit reached. Try again in a minute." };
+      if (PASSING.has(res.status))
+        return { ok: false, status: res.status, error: `The AI provider is unavailable (${res.status}: ${detail}).`, retry: true };
       return { ok: false, status: res.status, error: `Provider error (${res.status}): ${detail}` };
     }
     const content = json.choices?.[0]?.message?.content;
@@ -84,7 +113,8 @@ export async function chat(
     return { ok: true, content };
   } catch (err) {
     const aborted = err instanceof Error && err.name === "AbortError";
-    return { ok: false, status: 504, error: aborted ? "The model took too long to answer." : `Network error: ${String(err)}` };
+    if (aborted) return { ok: false, status: 504, error: "The model took too long to answer." };
+    return { ok: false, status: 504, error: `Couldn't reach the AI provider (${String(err)}).`, retry: true };
   } finally {
     clearTimeout(timer);
   }
