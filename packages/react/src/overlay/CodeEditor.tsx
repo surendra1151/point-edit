@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { Text, type ChangeSet } from "@codemirror/state";
 import { Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { EditOpened, LineRange } from "@point-edit/core";
-import { POINT_EDIT } from "../config";
+import { POINT_EDIT, runtimeConfig } from "../config";
 import { fileName, queryTagged } from "../inspect/componentInfo";
 import {
   changeBetween,
@@ -20,6 +20,7 @@ import {
   type Problem,
 } from "./codeMirror";
 import { ask, editorWidth, keepUnsaved, pageBroke, unsavedEdit, type EditTarget } from "./editing";
+import { forgetWrite, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 
 /**
  * Edits the selected component's code (or its whole file) in the page. Save
@@ -253,6 +254,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
       setDirtyNow(typed);
       const problems = problemsOf(result.checks);
       setStatus({ is: "saved", applyId: result.applyId, ignored: problems.length });
+      if (result.applyId) rememberWrite({ applyId: result.applyId, what: `your edit to ${now.file.split("/").pop()}`, endpoint: runtimeConfig().editEndpoint ?? "" });
       onSaved(now.file);
       if (now.draft || !result.applyId) {
         if (typed) stash();
@@ -270,6 +272,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
         else if (unsavedEdit()?.revision === earlier) keepUnsaved(null);
         return;
       }
+      forgetWrite(result.applyId);
       const undone = await ask({ action: "undo", applyId: result.applyId });
       window.dispatchEvent(new Event("pe:written"));
       if (!view.current) return;
@@ -291,11 +294,15 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
     [onSaved, setDirtyNow, stash],
   );
 
-  const undo = async (applyId: string) => {
+  /** `done`: already undone elsewhere (Cmd/Ctrl+Z), so only show the file again. */
+  const undo = async (applyId: string, done = false) => {
     const now = opened.current;
     if (!now) return;
-    const result = await ask({ action: "undo", applyId });
-    if (!result.ok) return setStatus({ is: "error", message: result.error });
+    if (!done) {
+      forgetWrite(applyId);
+      const result = await ask({ action: "undo", applyId });
+      if (!result.ok) return setStatus({ is: "error", message: result.error });
+    }
     onSaved(now.file);
     const again = await ask({ action: "open", file: now.file, line: target.line, column: target.column });
     if (!again.ok || again.action !== "open") return;
@@ -303,6 +310,18 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
     reveal(again, whole || !again.component);
     setStatus({ is: "undone" });
   };
+
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  const savedId = status.is === "saved" ? status.applyId : undefined;
+  useEffect(() => {
+    if (!savedId) return;
+    const onUndone = (e: Event) => {
+      if ((e as CustomEvent<UndoneDetail>).detail.applyId === savedId) void undoRef.current(savedId, true);
+    };
+    window.addEventListener(UNDONE_EVENT, onUndone);
+    return () => window.removeEventListener(UNDONE_EVENT, onUndone);
+  }, [savedId]);
 
   /** Drop the edits and show the file as it is. */
   const discard = async (then?: "close") => {

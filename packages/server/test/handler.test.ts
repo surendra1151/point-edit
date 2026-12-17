@@ -95,11 +95,38 @@ describe("suggestPatch", () => {
   it.each([
     [401, "rejected the API key"],
     [429, "Rate limit"],
-    [500, "Provider error (500)"],
+    [400, "Provider error (400)"],
   ])("turns HTTP %i into a readable error", async (status, text) => {
     mockFetch(reply("boom", status));
     const result = await suggestPatch(context, { apiKey: "k" });
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining(text) });
+  });
+
+  it("asks again when the provider is down for a moment, and says so when it stays down", async () => {
+    vi.useFakeTimers();
+    try {
+      let fetch = mockFetch(reply("Service Unavailable", 503), reply("busy", 502), reply(JSON.stringify(patch)));
+      let pending = suggestPatch(context, { apiKey: "k" });
+      await vi.runAllTimersAsync();
+      expect(await pending).toMatchObject({ ok: true });
+      expect(fetch).toHaveBeenCalledTimes(3);
+
+      fetch = mockFetch(reply("Service Unavailable", 503), reply("Service Unavailable", 503), reply("Service Unavailable", 503));
+      pending = suggestPatch(context, { apiKey: "k" });
+      await vi.runAllTimersAsync();
+      expect(await pending).toMatchObject({
+        ok: false,
+        error: "The AI provider is unavailable (503: Service Unavailable). It failed 3 times in a row, so the provider is probably down. Try again shortly.",
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+
+      // A bad request isn't asked again.
+      fetch = mockFetch(reply("bad", 400));
+      expect(await suggestPatch(context, { apiKey: "k" })).toMatchObject({ ok: false });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("times out slow providers", async () => {

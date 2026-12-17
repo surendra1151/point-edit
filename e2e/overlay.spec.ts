@@ -167,6 +167,29 @@ test.describe("CSS Detective", () => {
 });
 
 test.describe("AI preview", () => {
+  test("when the AI provider fails, Retry asks again with the same request", async ({ page }) => {
+    let calls = 0;
+    await page.route("**/__point-edit/ai", (route) =>
+      route.fulfill(
+        ++calls === 1
+          ? { status: 503, json: { ok: false, error: "The AI provider is unavailable (503: Service Unavailable)." } }
+          : { json: { ok: true, model: "test-model", patch: { summary: "Ring", note: "", ops: [{ op: "addClass", classes: ["ring-2"] }] } } },
+      ),
+    );
+    await open(page);
+    const button = page.getByRole("button", { name: "New project", exact: true });
+    await pick(button);
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    await bar.fill("make it pop");
+    await bar.press("Enter");
+    const failed = page.getByRole("status").filter({ hasText: "The AI provider is unavailable" });
+    await expect(failed).toBeVisible();
+    await failed.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByLabel("AI preview")).toContainText("Ring");
+    expect(calls).toBe(2);
+    await page.keyboard.press("x");
+  });
+
   test("applies a mocked patch, compares before/after and discards", async ({ page }) => {
     await page.route("**/__point-edit/ai", (route) =>
       route.fulfill({
@@ -680,6 +703,23 @@ test.describe("Canvas", () => {
     await expect.poll(async () => (await box()).width).toBeLessThan(start.width);
     await full.getByRole("button", { name: "Fit the preview" }).click();
     await expect.poll(async () => (await box()).width).toBeCloseTo(start.width, 0);
+  });
+
+  test("a new component's name is checked as it's typed", async ({ page }) => {
+    await page.goto("/?pointedit");
+    await page.getByRole("button", { name: "New component" }).click();
+    const composer = page.getByRole("region", { name: "New component" });
+    const name = composer.getByRole("textbox", { name: "Name" });
+    const blank = composer.getByRole("button", { name: "Start blank" });
+    await name.fill("pricing card");
+    await expect(composer).toContainText("Use letters and numbers only");
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(blank).toBeDisabled();
+    await name.fill("Welcome");
+    await expect(composer).toContainText("Welcome already exists.");
+    await name.fill("PricingCard");
+    await expect(name).not.toHaveAttribute("aria-invalid");
+    await expect(blank).toBeEnabled();
   });
 
   test("a blank component is built by dropping elements on its card and into its full-size view, with no AI", async ({

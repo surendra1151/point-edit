@@ -25,6 +25,7 @@ import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
+import { forgetWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import {
   handoffPrompt,
   lookUp,
@@ -162,6 +163,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [tab, setTab] = useState<DockTab>("inspect");
   const [announcement, setAnnouncement] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  /** A button that goes with the notice, such as Retry after the AI failed. */
+  const [noticeAction, setNoticeAction] = useState<{ label: string; run: () => void } | null>(null);
   // Dev Mode opens on the canvas; C switches to the live page and back. The choice sticks.
   const [onCanvas, setOnCanvasState] = useState(() => readSaved(VIEW_KEY) !== "page");
   const setOnCanvas = useCallback((next: boolean) => {
@@ -333,8 +336,9 @@ export default function PointEditOverlay({ onExit }: Props) {
   const sideWidth = editing ? editorWidth() : DOCK_WIDTH;
 
   // Short messages in the toolbar (also read out by screen readers).
-  const notify = useCallback((message: string, spoken = false) => {
+  const notify = useCallback((message: string, spoken = false, action: { label: string; run: () => void } | null = null) => {
     setNotice(message);
+    setNoticeAction(action);
     setAnnouncement(message);
     if (spoken && voiceRef.current) say(message);
   }, []);
@@ -349,9 +353,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   }, [notify]);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 4000);
+    // One with a button stays a while, so there's time to use it.
+    const timer = window.setTimeout(() => setNotice(null), noticeAction ? 30000 : 4000);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, noticeAction]);
 
   const openSelected = useCallback(async () => {
     const source = selected ? nearestSource(selected).source : null;
@@ -509,7 +514,8 @@ export default function PointEditOverlay({ onExit }: Props) {
       inFlight.current = null;
       setThinking(null);
       if (!result.ok) {
-        notify(result.error, true);
+        // The request and selection are kept, so trying again is one click.
+        notify(result.error, true, { label: "Retry", run: () => void askAIRef.current(request, sel) });
         return;
       }
       if (result.patch.ops.length === 0) {
@@ -526,6 +532,8 @@ export default function PointEditOverlay({ onExit }: Props) {
     },
     [selection, discardPreview, notify, startPreview],
   );
+  const askAIRef = useRef(askAI);
+  askAIRef.current = askAI;
 
   /** A CSS Detective fix: a ready patch previews at once; an AI fix asks the AI about its target. */
   const runFix = useCallback(
@@ -782,6 +790,43 @@ export default function PointEditOverlay({ onExit }: Props) {
     [patchChanges, notify],
   );
 
+  // Undone with Cmd/Ctrl+Z: those changes are back to being undone, and the Apply result closes.
+  useEffect(() => {
+    const onUndone = (e: Event) => {
+      const { applyId } = (e as CustomEvent<UndoneDetail>).detail;
+      if (!changesRef.current.some((c) => c.applyId === applyId)) return;
+      patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
+      setApplyState((s) => (s.stage === "done" && s.applyId === applyId ? { stage: "idle" } : s));
+    };
+    window.addEventListener(UNDONE_EVENT, onUndone);
+    return () => window.removeEventListener(UNDONE_EVENT, onUndone);
+  }, [patchChanges]);
+
+  // On the live page: Cmd/Ctrl+Z undoes the newest write, whatever made it; Delete and Cmd/Ctrl+D
+  // say where they work instead of doing nothing. (The canvas has its own keys.)
+  useEffect(() => {
+    if (onCanvas) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e) || e.altKey || e.repeat) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.shiftKey && key === "z") {
+        if (previewRef.current) return; // A preview has its own Discard (X).
+        e.preventDefault();
+        void undoLastWrite().then((r) =>
+          notify(!r ? "Nothing to undo." : r.ok ? `Undone: ${r.entry.what}.` : `Couldn't undo “${r.entry.what}”: ${r.error}`),
+        );
+      } else if (selected && ((mod && !e.shiftKey && key === "d") || (!mod && (key === "delete" || key === "backspace")))) {
+        e.preventDefault();
+        notify(
+          `To ${key === "d" ? "duplicate" : "delete"} a part, switch to Canvas in the Dev Mode bar, select it there and press ${key === "d" ? "Cmd/Ctrl+D" : "Delete"}.`,
+        );
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCanvas, selected, notify]);
+
   const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
 
   /** Step 1: ask the dev server for the diffs. Nothing is written yet. */
@@ -832,6 +877,11 @@ export default function PointEditOverlay({ onExit }: Props) {
       return;
     }
     patchChanges((c) => (ids.includes(c.id) ? { status: "applied", applyId: result.applyId } : null));
+    rememberWrite({
+      applyId: result.applyId,
+      what: `apply ${ids.length} change${ids.length === 1 ? "" : "s"} to ${result.files.map((f) => f.split("/").pop()).join(", ")}`,
+      endpoint: runtimeConfig().applyEndpoint ?? "",
+    });
     emit("apply");
     if (result.files.some((f) => draftIdOf(f))) setDraftsVersion((v) => v + 1);
     const verified = await verifyApplied(targets);
@@ -847,6 +897,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   const undoApplied = useCallback(
     async (applyId: string) => {
       setApplyState({ stage: "busy", label: "Restoring the files…" });
+      forgetWrite(applyId);
       const result = await undoApply(applyId);
       if (!result.ok || result.action !== "undo") {
         setApplyState({ stage: "idle" });
@@ -1287,6 +1338,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         focusSignal={focusSignal}
         frozen={frozen}
         message={notice}
+        messageAction={notice ? noticeAction : null}
         onExit={onExit}
         onCanvas={onCanvas}
         onView={setOnCanvas}

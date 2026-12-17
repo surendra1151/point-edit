@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { ComposeEnd, Draft, PartEdit } from "@point-edit/core";
-import { POINT_EDIT } from "../../config";
+import { POINT_EDIT, runtimeConfig } from "../../config";
+import { lastWrite, rememberWrite, undoLastWrite } from "../undoStack";
 import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
 import { ask, pageBroke } from "../editing";
 import { nameOf, taggedAt } from "./elements";
@@ -14,18 +15,6 @@ import type { Deletion } from "./DeleteDialog";
  * is confirmed first.
  */
 
-const KEY = "pe:undo";
-type Entry = { applyId: string; what: string };
-
-/** Kept for the tab: a change to some files reloads the whole page. */
-function kept(): Entry[] {
-  try {
-    const v = JSON.parse(sessionStorage.getItem(KEY) ?? "[]") as Entry[];
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
-}
 
 /** Once the page shows the new code its tags are right again; until then another edit could hit the wrong line. */
 function nextUpdate(el: Element) {
@@ -63,17 +52,11 @@ function wholeComponent(end: ComposeEnd | null): { file: string; name: string } 
 }
 
 export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone }: Options) {
-  const stack = useRef<Entry[]>(kept());
   /** The message that Undo goes with. */
   const [undoable, setUndoable] = useState<string | null>(null);
-  const keep = (next: Entry[]) => {
-    stack.current = next.slice(-30);
-    try {
-      sessionStorage.setItem(KEY, JSON.stringify(stack.current));
-    } catch {
-      // Blocked storage: undo then lasts until the page reloads.
-    }
-  };
+  // Writes go on the one list Cmd/Ctrl+Z works through, whatever made them.
+  const remember = (applyId: string, what: string) =>
+    rememberWrite({ applyId, what, endpoint: runtimeConfig().editEndpoint ?? "" });
   // One at a time, in order: each changes lines the next one counts on.
   const queue = useRef(Promise.resolve());
   const enqueue = (job: () => Promise<void>) => {
@@ -85,17 +68,17 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
   };
 
   const undoNow = async () => {
-    const last = stack.current[stack.current.length - 1];
-    if (!last) return say("Nothing to undo.");
-    keep(stack.current.slice(0, -1));
     const updated = nextUpdate(document.body);
-    const r = await ask({ action: "undo", applyId: last.applyId });
-    if (!r.ok) say(`Couldn't undo “${last.what}”: ${r.error}`);
-    else if (r.action === "undo") {
-      show(r.updated);
-      say(`Undone: ${last.what}.`);
+    const r = await undoLastWrite();
+    if (!r) say("Nothing to undo.");
+    else if (!r.ok) say(`Couldn't undo “${r.entry.what}”: ${r.error}`);
+    else {
+      const draft = r.response.updated as Draft | undefined;
+      if (draft) upsert(draft);
+      say(`Undone: ${r.entry.what}.`);
     }
-    await updated(r.ok);
+    setUndoable(null);
+    await updated(Boolean(r?.ok));
   };
 
   const run = (el: Element, edit: PartEdit, what: string, note: (copies: number) => string) =>
@@ -129,14 +112,14 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       }
       // Before the page changes, so the selection doesn't land on whatever takes its line.
       if (edit.do === "delete" && parent) onSelect(parent);
-      keep([...stack.current, { applyId: r.applyId, what }]);
+      remember(r.applyId, what);
       const message = [note(copies), r.note].filter(Boolean).join(" ");
       say(message);
       setUndoable(message);
       show(r.updated);
       if (!r.updated && !draftIdOf(r.file)) {
         void pageBroke(hadPage).then((broke) => {
-          if (broke && stack.current[stack.current.length - 1]?.applyId === r.applyId)
+          if (broke && lastWrite()?.applyId === r.applyId)
             enqueue(async () => {
               await undoNow();
               say(`After that, ${broke}, so it was undone.`);
@@ -183,7 +166,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       const r = await ask({ action: "part", target: { draftId: draft.id }, edit: { do: "delete" } });
       if (!r.ok || r.action !== "draft-deleted") return say(r.ok ? "Unexpected answer from the dev server." : r.error);
       onDraftGone(draft.id);
-      keep([...stack.current, { applyId: r.applyId, what: `delete the draft ${draft.name}` }]);
+      remember(r.applyId, `delete the draft ${draft.name}`);
       const message = `Deleted the draft ${draft.name}.`;
       say(message);
       setUndoable(message);
@@ -191,7 +174,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
 
   return {
     undoable,
-    canUndo: () => stack.current.length > 0,
+    canUndo: () => lastWrite() !== undefined,
     undo: () => enqueue(undoNow),
     removeDraft: (draft: Pick<Draft, "id" | "name">) =>
       enqueue(async () => {
