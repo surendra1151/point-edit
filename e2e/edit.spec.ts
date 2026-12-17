@@ -201,22 +201,34 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
   }
 });
 
-test("the code editor goes full screen and back, and remembers it", async ({ page }) => {
+test("the code editor goes full screen, and Back to panel or Esc returns to the side panel", async ({ page }) => {
   await editHeading(page);
   const box = async () => (await editor(page).boundingBox())!;
   const side = await box();
-  await editor(page).getByRole("button", { name: "Full screen" }).click();
   const viewport = page.viewportSize()!;
+  const fullScreen = () => editor(page).getByRole("button", { name: "Full screen" }).click();
+  const back = editor(page).getByRole("button", { name: "Back to panel" });
+
+  await fullScreen();
   await expect.poll(async () => (await box()).width).toBe(viewport.width);
   expect((await box()).height).toBe(viewport.height);
-  // Above the command bar too.
-  await expect(editor(page).getByRole("button", { name: "Exit full screen" })).toHaveAttribute("aria-pressed", "true");
-  // Closed and opened again, it comes back full screen.
+  await expect(editor(page)).toContainText("Esc twice: back to the side panel.");
+  await back.click();
+  await expect.poll(async () => (await box()).width).toBe(side.width);
+
+  // From the code: Esc twice comes back, and the editor stays open.
+  await fullScreen();
+  await text(page).click();
+  await page.keyboard.press("Escape");
+  expect((await box()).width).toBe(viewport.width);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await box()).width).toBe(side.width);
+  await expect(text(page)).toContainText("Overview");
+
+  // It opens in the side panel again next time.
+  await fullScreen();
   await editor(page).getByRole("button", { name: /^Close/ }).click();
-  await expect(editor(page)).toHaveCount(0);
   await page.getByRole("figure", { name: /^Code of/ }).getByRole("button", { name: "Edit" }).click();
   await expect(text(page)).toContainText("Overview");
-  expect((await box()).width).toBe(viewport.width);
-  await editor(page).getByRole("button", { name: "Exit full screen" }).click();
   await expect.poll(async () => (await box()).width).toBe(side.width);
 });

@@ -19,7 +19,6 @@ import {
   showOnly,
   type Problem,
 } from "./codeMirror";
-import { readSaved, save as saveSetting } from "../inspect/storage";
 import { ask, editorWidth, keepUnsaved, pageBroke, unsavedEdit, type EditTarget } from "./editing";
 import { forgetWrite, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 
@@ -53,8 +52,6 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const quiet = "rounded px-2 py-1 text-[11px] font-semibold hover:bg-white/10";
 const solid = "rounded bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-amber-300 disabled:opacity-40";
 
-const FULL_KEY = "pe:editor-full";
-
 export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const holder = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
@@ -62,12 +59,9 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const opened = useRef<Opened | null>(null);
   const [file, setFile] = useState<Opened | null>(null);
   const [whole, setWhole] = useState(false);
-  // The size you last used: the side panel, or the whole screen.
-  const [full, setFullNow] = useState(() => readSaved(FULL_KEY) === "on");
-  const setFull = (on: boolean) => {
-    setFullNow(on);
-    saveSetting(FULL_KEY, on ? "on" : "off");
-  };
+  // The whole screen, for a while: it always opens in the side panel.
+  const [full, setFull] = useState(false);
+  const lastEsc = useRef(0);
   const wholeRef = useRef(whole);
   wholeRef.current = whole;
   const [dirty, setDirty] = useState(false);
@@ -391,6 +385,16 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
       }`}
       // Full screen sits above the rest of Dev Mode, command bar included.
       style={{ zIndex: POINT_EDIT.zIndex + (full ? 3 : 1), width: full ? undefined : editorWidth() }}
+      // Esc back to the side panel. In the code, Esc first lets Tab leave the text (as always), so it takes two.
+      onKeyDown={(e) => {
+        if (!full || e.key !== "Escape") return;
+        const now = Date.now();
+        const twice = now - lastEsc.current < 1500;
+        lastEsc.current = now;
+        if (view.current?.hasFocus && !twice) return;
+        e.stopPropagation();
+        setFull(false);
+      }}
     >
       <header className="flex items-center gap-2 border-b border-white/10 px-3 py-2">
         <div className="min-w-0 flex-1">
@@ -430,12 +434,20 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
         <button
           type="button"
           aria-pressed={full}
-          aria-label={full ? "Exit full screen" : "Full screen"}
-          title={full ? "Back to the side panel" : "Use the whole screen"}
+          aria-label={full ? "Back to panel" : "Full screen"}
+          title={full ? "Back to the side panel (Esc)" : "Use the whole screen"}
           onClick={() => setFull(!full)}
-          className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+          className={`inline-flex items-center gap-1 rounded text-[11px] ${
+            full ? "bg-amber-400 px-2 py-1 font-semibold text-black hover:bg-amber-300" : "p-1 text-white/60 hover:bg-white/10 hover:text-white"
+          }`}
         >
-          {full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          {full ? (
+            <>
+              <Minimize2 size={13} /> Back to panel
+            </>
+          ) : (
+            <Maximize2 size={14} />
+          )}
         </button>
         <button
           type="button"
@@ -521,7 +533,11 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
                 {status.is === "problems" && (
                   <span className={status.canForce ? "text-amber-200" : "text-red-300"}>{status.message}</span>
                 )}
-                {status.is === "idle" && (dirty ? "Checks run when you save." : "Type to edit. Esc, then Tab leaves the editor.")}
+                {status.is === "idle" && (dirty
+                    ? "Checks run when you save."
+                    : full
+                      ? "Type to edit. Esc twice: back to the side panel."
+                      : "Type to edit. Esc, then Tab leaves the editor.")}
               </span>
               {status.is === "saved" && status.applyId && !dirty && (
                 <button
