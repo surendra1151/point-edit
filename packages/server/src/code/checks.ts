@@ -380,6 +380,14 @@ function projectRequire(root: string) {
   return createRequire(path.join(root, "package.json"));
 }
 
+/**
+ * Parsed files kept between type checks. Nearly all of a check's files are the
+ * same each time (TypeScript's and React's own types), and parsing them again
+ * would hold up the dev server on every save. A file is parsed again when it
+ * changes on disk or the compiler options do.
+ */
+const parsedFiles = new Map<string, { stamp: string; file: TS.SourceFile }>();
+
 /** New TypeScript errors in the changed file, checked with the project's own compiler and tsconfig. */
 function typeCheck(input: CheckInput): Check {
   if (!/\.tsx?$/.test(input.file)) return skipped("types", "not a TypeScript file");
@@ -398,6 +406,7 @@ function typeCheck(input: CheckInput): Check {
   }
   options = { ...options, noEmit: true, skipLibCheck: true, incremental: false, composite: false };
   const target = path.normalize(input.absolute);
+  const settings = `${ts.version} ${JSON.stringify(options)}`;
 
   const diagnose = (content: string, old?: TS.Program) => {
     const host = ts.createCompilerHost(options, true);
@@ -405,9 +414,15 @@ function typeCheck(input: CheckInput): Check {
     const virtual = (name: string) => (path.normalize(name) === target ? content : input.extraFiles?.get(path.normalize(name)));
     host.getSourceFile = (name, language, onError, shouldCreate) => {
       const text = virtual(name);
-      return text !== undefined
-        ? ts.createSourceFile(name, text, language, true)
-        : getSourceFile(name, language, onError, shouldCreate);
+      if (text !== undefined) return ts.createSourceFile(name, text, language, true);
+      const stat = fs.statSync(name, { throwIfNoEntry: false });
+      if (!stat) return getSourceFile(name, language, onError, shouldCreate);
+      const stamp = `${stat.mtimeMs} ${stat.size} ${settings} ${JSON.stringify(language)}`;
+      const kept = parsedFiles.get(name);
+      if (kept?.stamp === stamp) return kept.file;
+      const file = getSourceFile(name, language, onError, shouldCreate);
+      if (file) parsedFiles.set(name, { stamp, file });
+      return file;
     };
     const readFile = host.readFile.bind(host);
     host.readFile = (name) => virtual(name) ?? readFile(name);

@@ -261,6 +261,17 @@ function Welcome() {
     expect(types?.status).toBe("fail");
     expect(types?.problems.join()).toContain("not assignable to type 'number'");
   });
+
+  it("reads a file again when it changed since the last type check", async () => {
+    fs.mkdirSync(path.join(root, "node_modules"));
+    fs.symlinkSync(path.dirname(require.resolve("typescript/package.json")), path.join(root, "node_modules/typescript"));
+    const code = `import { count } from "./count";\nexport const n: number = count;\n`;
+    const types = async () => (await run(code, "")).find((c) => c.id === "types");
+    fs.writeFileSync(path.join(root, "src/count.ts"), `export const count = 1;\n`);
+    expect((await types())?.status).toBe("pass");
+    fs.writeFileSync(path.join(root, "src/count.ts"), `export const count = "one";\n`);
+    expect((await types())?.problems.join()).toContain("not assignable to type 'number'");
+  });
 });
 
 describe("gatherCodeContext", () => {
