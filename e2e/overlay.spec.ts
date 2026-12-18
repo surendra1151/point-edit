@@ -925,6 +925,9 @@ test.describe("Canvas", () => {
     await dragTo(page, tile("StatCard"), box.x + box.width * 0.6, box.y + box.height * 0.7, async () => {
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/component.png` });
     });
+    // It's on the page already, so it asks before adding a second one.
+    const already = page.getByRole("alertdialog", { name: "StatCard is already on the page" });
+    await already.getByRole("button", { name: "Add a copy" }).click();
     await expect.poll(() => asked.at(-1)?.action).toBe("place");
     expect(asked.at(-1)).toMatchObject({
       source: { component: "StatCard" },
@@ -932,6 +935,13 @@ test.describe("Canvas", () => {
       position: "inside-end",
       free: { classes: expect.stringMatching(/^absolute .* w-\S+ max-w-full$/) },
     });
+    await review.getByRole("button", { name: "Discard" }).click();
+
+    await dragTo(page, tile("Stats"), box.x + box.width * 0.6, box.y + box.height * 0.7);
+    await page.getByRole("alertdialog", { name: "Stats is already on the page" }).getByRole("button", { name: "Move it" }).click();
+    await expect.poll(() => asked.at(-1)?.action).toBe("move");
+    expect(asked.at(-1)).toMatchObject({ source: { component: "Stats" }, target: { component: "Welcome" }, label: "Stats" });
+    expect(asked.at(-1)!.copy).toBeFalsy();
     await review.getByRole("button", { name: "Discard" }).click();
 
     // App renders Welcome, so it can't go in it.
@@ -959,7 +969,7 @@ test.describe("Canvas", () => {
     await actions.click();
     await menu.getByLabel("Component").selectOption({ label: "Stats" });
     await menu.getByLabel("Where").selectOption("after");
-    await menu.getByRole("button", { name: "Add", exact: true }).click();
+    await menu.getByRole("button", { name: "Add a copy", exact: true }).click();
     await expect.poll(() => asked.at(-1)?.action).toBe("place");
     // It goes into the file that shows Welcome.
     expect(asked.at(-1)).toMatchObject({ position: "after", target: { component: "Welcome", usage: [{ file: "src/App.tsx" }] } });
@@ -996,6 +1006,33 @@ test.describe("Canvas", () => {
       source: { file: "src/components/Welcome.tsx", component: "Welcome" },
       target: { file: "src/components/Topbar.tsx", component: "Topbar" },
     });
+  });
+
+  test("dragging a component's card onto another moves it; a copy is a separate choice", async ({ page }) => {
+    const asked = await planned(page);
+    const item = (name: string) => page.getByRole("tree", { name: "Components" }).getByRole("treeitem", { name, exact: true });
+    const menu = page.getByRole("dialog", { name: "Link Welcome to Topbar" });
+    const drag = async () => {
+      await item("Welcome").hover();
+      await page.getByRole("button", { name: "Drag to link Welcome" }).dragTo(item("Topbar"));
+    };
+    await drag();
+    const move = menu.getByRole("group", { name: "Move it here" });
+    await expect(move.getByRole("note")).toContainText("Moving can break the layout.");
+    await move.getByRole("button", { name: "Before it" }).click();
+    await expect.poll(() => asked.at(-1)?.action).toBe("move");
+    expect(asked.at(-1)).toMatchObject({
+      position: "before",
+      label: "Welcome",
+      source: { component: "Welcome" },
+      target: { component: "Topbar" },
+    });
+    expect(asked.at(-1)!.copy).toBeFalsy();
+    await page.getByRole("region", { name: "Code change" }).getByRole("button", { name: "Discard" }).click();
+
+    await drag();
+    await menu.getByRole("group", { name: "Or add a copy" }).getByRole("button", { name: "After it" }).click();
+    await expect.poll(() => asked.at(-1)?.action).toBe("place");
   });
 
   test("an element's card copies it into a component you pick", async ({ page }) => {

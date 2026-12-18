@@ -368,10 +368,20 @@ export default function Canvas({
   const { drafts, upsert, forget } = useDrafts(draftsVersion);
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
   const [composer, setComposer] = useState<{ near?: string } | null>(null);
-  const [linkMenu, setLinkMenu] = useState<{ source: End; target: End; at: { x: number; y: number } } | null>(null);
-  const [linkDrag, setLinkDrag] = useState<{ source: End; from: { x: number; y: number }; to: { x: number; y: number } } | null>(
-    null,
-  );
+  const [linkMenu, setLinkMenu] = useState<{
+    source: End;
+    target: End;
+    /** The page elements behind them, when both are on the page: the source can move. */
+    from?: Element;
+    to?: Element;
+    at: { x: number; y: number };
+  } | null>(null);
+  const [linkDrag, setLinkDrag] = useState<{
+    source: End;
+    el?: Element;
+    from: { x: number; y: number };
+    to: { x: number; y: number };
+  } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const laneX = (board?.width ?? 0) + 120;
   const DRAFT_SLOT = 520;
@@ -435,11 +445,11 @@ export default function Canvas({
     const v = viewRef.current;
     return { x: (clientX - v.x) / v.k, y: (clientY - v.y) / v.k };
   };
-  const startLink = (e: React.PointerEvent, source: End) => {
+  const startLink = (e: React.PointerEvent, source: End, el?: Element) => {
     e.preventDefault();
     e.stopPropagation();
     const at = toBoard(e.clientX, e.clientY);
-    setLinkDrag({ source, from: at, to: at });
+    setLinkDrag({ source, el, from: at, to: at });
   };
   useEffect(() => {
     if (!linkDrag) return;
@@ -455,7 +465,7 @@ export default function Canvas({
       const target = endForCard(key);
       if (!target) return setNote("That card has no source tag to link to.");
       if ("draftId" in source && "draftId" in target && source.draftId === target.draftId) return;
-      setLinkMenu({ source, target, at: { x: e.clientX + 8, y: e.clientY + 8 } });
+      setLinkMenu({ source, target, from: linkDrag.el, to: byKey.get(key)?.node.elements[0], at: { x: e.clientX + 8, y: e.clientY + 8 } });
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
@@ -465,7 +475,7 @@ export default function Canvas({
     };
     // The drag's source is fixed once it starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(linkDrag), endForCard]);
+  }, [Boolean(linkDrag), endForCard, byKey]);
 
   const strip = ({ label: _l, draft: _d, element: _e, ...end }: End) => end;
   /** Runs a compose request that returns a reviewable plan through the review card. */
@@ -495,7 +505,7 @@ export default function Canvas({
         action: "place",
         source: strip(source),
         target: strip(target),
-        position: choice.mode === "place" ? choice.position : "inside-end",
+        position: choice.mode !== "wire" ? choice.position : "inside-end",
         free,
       });
       if (r.ok && r.action === "draft-updated") {
@@ -504,9 +514,9 @@ export default function Canvas({
       } else setNote(r.ok ? null : r.error);
       return;
     }
-    review(fileOfEnd(target, choice.mode === "place" ? choice.position : "inside-end"), () =>
+    review(fileOfEnd(target, choice.mode !== "wire" ? choice.position : "inside-end"), () =>
       compose(
-        choice.mode === "place"
+        choice.mode !== "wire"
           ? { action: "place", source: strip(source), target: strip(target), position: choice.position }
           : {
               action: "wire",
@@ -624,7 +634,8 @@ export default function Canvas({
     return end ? { source: { ...end, label: picked.label }, el: picked.el } : null;
   };
   /** A component or draft dropped into a full-size view. */
-  const placeComponent = (key: string, drop: Drop, size: DropSize) => {
+  const [already, setAlready] = useState<{ label: string; move: () => void; copy: () => void } | null>(null);
+  const placeComponent = (key: string, drop: Drop, size: DropSize, asked = false) => {
     const from = paletteSource(key);
     const target = endOf(drop.anchor);
     if (!from || !target) return setNote("That can't be placed there.");
@@ -634,6 +645,13 @@ export default function Canvas({
     if (!("draftId" in source) && el?.contains(beside ? drop.anchor.parentElement : drop.anchor))
       return setNote(`${source.label} can't go inside itself.`);
     const { free } = drop;
+    // It's on the page already: dropping it may mean moving it, so ask instead of quietly adding a second one.
+    if (!asked && el && !("draftId" in source) && !("draftId" in target))
+      return setAlready({
+        label: source.label,
+        move: () => void moveElement(el, drop, { label: source.label }),
+        copy: () => placeComponent(key, drop, size, true),
+      });
     const scope = scopeFor(drop);
     const problems = free ? checkBox(drop.anchor, free, size, scope, source.label) : null;
     if ("draftId" in target) {
@@ -749,6 +767,12 @@ export default function Canvas({
   });
   /** The outer element of what the page starts from: nothing on the page renders it, so it can't go. */
   const isPageRoot = (el: Element) => !taggedAt(el.parentElement) && !draftIdOf(sourceOf(el)?.file);
+
+  /** How many times a linked card's component is on the page, when it can move to the target card; else 0. */
+  const movable = ({ from, to }: NonNullable<typeof linkMenu>) => {
+    if (!from || !to || from.contains(to) || isPageRoot(from)) return 0;
+    return Math.max(1, [...byKey.values()].find(({ node }) => node.elements[0] === from)?.node.elements.length ?? 1);
+  };
 
   const [tidying, setTidying] = useState(false);
   const tidy = async (root: Element) => {
@@ -1242,7 +1266,7 @@ export default function Canvas({
                   composeOn && !groups && card.node.kind === "component" && card.node.source
                     ? (e, node) => {
                         const end = endForCard(node.key);
-                        if (end) startLink(e, end);
+                        if (end) startLink(e, end, card.node.kind === "component" ? card.node.elements[0] : undefined);
                       }
                     : undefined
                 }
@@ -1616,12 +1640,49 @@ export default function Canvas({
           </div>
         </section>
       )}
+      {already && (
+        <section
+          role="alertdialog"
+          aria-label={`${already.label} is already on the page`}
+          className="absolute bottom-[136px] left-4 w-[380px] rounded-xl border border-amber-400/40 bg-neutral-950/95 p-3 text-xs text-white shadow-2xl"
+        >
+          <p className="font-semibold">{already.label} is already on the page</p>
+          <p className="mt-1 text-white/70">Move it here, or add a second one? Either can change the layout; you see the diff first.</p>
+          <div className="mt-2 flex justify-end gap-2">
+            {(
+              [
+                ["Cancel", () => {}, "text-white/70 hover:bg-white/10"],
+                ["Add a copy", already.copy, "bg-white/10 hover:bg-white/15"],
+                ["Move it", already.move, "bg-amber-400 text-black hover:bg-amber-300"],
+              ] as const
+            ).map(([name, go, look]) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setAlready(null);
+                  go();
+                }}
+                className={`rounded-md px-2 py-1 font-semibold ${look}`}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {linkMenu && (
         <LinkMenu
           source={linkMenu.source}
           target={linkMenu.target}
+          movable={movable(linkMenu)}
           at={linkMenu.at}
-          onChoose={(choice) => void link(linkMenu.source, linkMenu.target, choice)}
+          onChoose={(choice) => {
+            const { source, target, from, to } = linkMenu;
+            if (choice.mode !== "move") return void link(source, target, choice);
+            setLinkMenu(null);
+            void moveElement(from!, { anchor: to!, position: choice.position, scope: to! }, { label: source.label });
+          }}
           onClose={() => setLinkMenu(null)}
         />
       )}

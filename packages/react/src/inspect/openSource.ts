@@ -1,3 +1,4 @@
+import { DEV_OPEN_ENDPOINT, type OpenRequest, type OpenResponse } from "@point-edit/core";
 import { readSaved, save } from "./storage";
 import { runtimeConfig } from "../config";
 import type { SourceLocation } from "./componentInfo";
@@ -7,7 +8,9 @@ import type { SourceLocation } from "./componentInfo";
  *
  * - `vite`: Vite's built-in /__open-in-editor endpoint. It launches whichever
  *   editor is running, or the one named in the LAUNCH_EDITOR env var.
- * - URL schemes for VS Code-based editors; `custom` covers others
+ * - VS Code-based editors: the dev server runs the editor's own command, so the
+ *   browser doesn't ask first. Their URL scheme is the fallback.
+ * - `custom` covers others with a URL scheme
  *   (e.g. Antigravity) with a template such as `antigravity://file/{path}:{line}:{column}`.
  */
 export type EditorChoice = "vite" | "vscode" | "cursor" | "windsurf" | "custom";
@@ -77,6 +80,19 @@ export async function openInEditor(loc: SourceLocation): Promise<string | null> 
     const file = encodeURIComponent(`${loc.file}:${loc.line}:${loc.column}`);
     const res = await fetch(`/__open-in-editor?file=${file}`).catch(() => null);
     return res?.ok ? null : "Vite couldn't launch an editor. Set LAUNCH_EDITOR or pick an editor.";
+  }
+
+  if (choice !== "custom") {
+    const body: OpenRequest = { editor: choice, file: loc.file, line: loc.line, column: loc.column };
+    const result = await fetch(DEV_OPEN_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+      .then((res) => res.json() as Promise<OpenResponse>)
+      .catch(() => null);
+    if (result?.ok) return null;
+    if (result && !result.link) return result.error;
   }
 
   const template = choice === "custom" ? getCustomTemplate() : SCHEMES[choice];

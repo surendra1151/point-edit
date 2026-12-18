@@ -12,6 +12,7 @@ vi.mock("@point-edit/server", async (original) => ({
   compileUtilities: async () => ".x{}",
   createApplyService: () => ({ handle: () => ({ ok: false, error: "mocked" }) }),
   createReviewService: () => ({ handle: async () => ({ ok: false, error: "mocked" }), noteWrites() {} }),
+  openInEditor: async () => ({ ok: false, error: "mocked" }),
   createAgentHub: () => ({ handle: () => ({ ok: true, tasks: [] }) }),
   createMcpHandler: () => async () => {},
   readSourceView: () => ({ ok: false, error: "mocked" }),
@@ -151,7 +152,7 @@ describe("dev AI endpoint", () => {
 
   it("says when a request is too large, on every endpoint", async () => {
     startPlugin({ ai: { apiKey: "k" } });
-    expect(routes.size).toBe(12);
+    expect(routes.size).toBe(13);
     for (const route of [...routes.keys()].filter((r) => !r.endsWith("/session"))) {
       const { status, json } = await call(route, "a".repeat(2 * 1024 * 1024 + 1));
       expect([route, status]).toEqual([route, 413]);

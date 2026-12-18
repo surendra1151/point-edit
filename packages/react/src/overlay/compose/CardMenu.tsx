@@ -171,7 +171,7 @@ export default function CardMenu({ label, at, actions, components, targets, plac
           onClick={() => onChoose({ action, key: picked.key, position: spot ?? "after", request: request.trim() || undefined })}
           className="rounded-md bg-amber-400 px-2.5 py-1 font-semibold text-black hover:bg-amber-300 disabled:opacity-50"
         >
-          {SUBMIT[action]}
+          {action === "add" && picked && !picked.draft ? "Add a copy" : SUBMIT[action]}
         </button>
       </div>
       {onDelete && (

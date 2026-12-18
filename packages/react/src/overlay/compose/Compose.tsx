@@ -393,7 +393,7 @@ export function DraftCard({
 }
 
 export type LinkChoice =
-  { mode: "place"; position: PlacePosition } | { mode: "wire"; behaviour: WireBehaviour; request?: string };
+  { mode: "place" | "move"; position: PlacePosition } | { mode: "wire"; behaviour: WireBehaviour; request?: string };
 
 /** Where something can go around a card. Only inside a draft or the root component: nothing renders those, so nothing can sit beside them. */
 export function placesFor(target: End): [PlacePosition, string][] {
@@ -412,13 +412,15 @@ export function placesFor(target: End): [PlacePosition, string][] {
 type LinkMenuProps = {
   source: End;
   target: End;
+  /** How many times the source is on the page, when it can move to the target; 0 when it can only be added. */
+  movable?: number;
   at: { x: number; y: number };
   onChoose: (choice: LinkChoice) => void;
   onClose: () => void;
 };
 
 /** Where a link goes: placed around the target, or wired to it (an element that shows or opens the component). */
-export function LinkMenu({ source, target, at, onChoose, onClose }: LinkMenuProps) {
+export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }: LinkMenuProps) {
   const [extra, setExtra] = useState("");
   const intoDraft = "draftId" in target;
   const places = placesFor(target);
@@ -445,19 +447,32 @@ export function LinkMenu({ source, target, at, onChoose, onClose }: LinkMenuProp
           <X size={12} />
         </button>
       </div>
-      <p className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-white/40">Place it</p>
-      <div className="mt-1 grid grid-cols-2 gap-1">
-        {places.map(([position, label]) => (
-          <button
-            key={position}
-            type="button"
-            onClick={() => onChoose({ mode: "place", position })}
-            className="rounded-md bg-white/5 px-2 py-1.5 text-left hover:bg-white/15"
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {(movable ? (["move", "place"] as const) : (["place"] as const)).map((mode) => {
+        const title = mode === "move" ? "Move it here" : movable ? "Or add a copy" : "Place it";
+        return (
+          <div key={mode} role="group" aria-label={title}>
+            <p className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-white/40">{title}</p>
+            <div className="mt-1 grid grid-cols-2 gap-1">
+              {places.map(([position, label]) => (
+                <button
+                  key={position}
+                  type="button"
+                  onClick={() => onChoose({ mode, position })}
+                  className={`rounded-md px-2 py-1.5 text-left ${mode === "move" ? "bg-amber-400/20 hover:bg-amber-400/35" : "bg-white/5 hover:bg-white/15"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {mode === "move" && (
+              <p role="note" className="mt-1 leading-snug text-amber-200">
+                {movable > 1 ? `It's on the page ${movable} times: the first one moves. ` : ""}
+                Moving can break the layout. You see the diff and a layout check first.
+              </p>
+            )}
+          </div>
+        );
+      })}
       {!intoDraft && (
         <>
           <p className="mt-3 text-[10px] font-semibold uppercase tracking-wide text-white/40">Wire it (AI)</p>
