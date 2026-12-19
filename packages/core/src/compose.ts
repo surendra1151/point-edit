@@ -93,11 +93,34 @@ export type ShareInfo = {
   opened?: boolean;
 };
 
+/** A component on the page something can go around, as the AI is told about it. */
+export type ComposeSpot = {
+  label: string;
+  /** The component it's in. */
+  inside?: string;
+  /** The start of what it shows. */
+  text?: string;
+  places: PlacePosition[];
+  selected?: boolean;
+};
+/** Around one of the spots that were sent, by index. */
+export type ComposePlace = { spot: number; position: PlacePosition };
+export type ComposeQuestion = {
+  question: string;
+  /** Where it goes: each option has a `place`. Else it's about the component, and any words will do for an answer. */
+  about?: "place";
+  options: { label: string; place?: ComposePlace | "draft" | "pick" }[];
+};
+
 export type ComposeRequest =
+  /** What a description leaves open, to ask before drafting. Where it goes is asked unless the description says. */
+  | { action: "ask"; description: string; spots: ComposeSpot[] }
   | {
       action: "draft";
       description: string;
       name?: string;
+      /** Answers to what was asked first, and where it will sit. */
+      details?: string;
       /** A component file to keep the new one next to and match in style. */
       near?: string;
     }
@@ -156,6 +179,8 @@ export type ComposeRequest =
   | { action: "tidy"; target: ComposeEnd; problems?: string[] };
 
 export type ComposeResponse =
+  /** `place` is null when it's one of the questions. */
+  | { ok: true; action: "ask"; place: ComposePlace | "draft" | null; questions: ComposeQuestion[] }
   | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }

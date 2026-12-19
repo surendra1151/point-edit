@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetWrite, lastWrite, rememberWrite, reloadWrites, undoLastWrite, UNDONE_EVENT } from "../src/overlay/undoStack";
-import { nameIssue } from "../src/overlay/compose/Compose";
+import { nameIssue } from "../src/overlay/compose/Composer";
 
 beforeEach(() => {
   sessionStorage.clear();

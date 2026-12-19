@@ -35,6 +35,8 @@ export type CodeJob = {
   run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
   /** Measured in the page before writing (a new element's fit). A failure blocks Write until you choose to place it anyway. */
   layout?: CodeCheck;
+  /** Offered instead of writing: put it somewhere else. */
+  elsewhere?: () => void;
   /** Checked after writing: what the change broke in the layout, if anything. */
   afterWrite?: () => Promise<string[]>;
 };
@@ -381,8 +383,20 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
                 </button>
               </span>
             )}
+            {job?.elsewhere && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  job.elsewhere?.();
+                }}
+                className={`${button} text-white/70 hover:bg-white/10`}
+              >
+                Somewhere else
+              </button>
+            )}
             <button type="button" onClick={onClose} className={`${button} text-white/70 hover:bg-white/10`}>
-              Discard
+              {job?.elsewhere ? "Keep as draft" : "Discard"}
             </button>
             <button
               type="button"

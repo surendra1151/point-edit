@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
+import { atPosition, type ComposeSpot, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -36,7 +36,6 @@ import { draftIdOf, sourceOf } from "../inspect/componentInfo";
 import type { CodeJob } from "./CodeChangeCard";
 import {
   compose,
-  ComposerPanel,
   DRAFT_GAP,
   DRAFT_W,
   DraftCard,
@@ -47,6 +46,7 @@ import {
   type LinkChoice,
   placesFor,
 } from "./compose/Compose";
+import { ComposerPanel, type Destination } from "./compose/Composer";
 
 /**
  * Dev Mode's canvas: the page laid out as cards on a pan-and-zoom board, like
@@ -805,6 +805,62 @@ export default function Canvas({
     }
     return seen;
   }, [nodes]);
+  /** Where a new component can go: the page's components, as they were when the AI was told about them. */
+  const spots = useRef<{ end: End; el: Element }[]>([]);
+  const readSpots = (): ComposeSpot[] => {
+    const found = flattenUi(nodes)
+      // Copies made from a list share one line of code, so nothing can go beside just one of them.
+      .filter((n) => n.kind === "component" && !n.hidden && n.elements.length === 1)
+      .flatMap((n) => {
+        const el = n.elements[0];
+        const end = endOf(el);
+        if (!end || "draftId" in end) return [];
+        const spot: ComposeSpot = {
+          label: n.label,
+          inside: sourceOf(taggedAt(el.parentElement) ?? el)?.component,
+          text: (el as HTMLElement).innerText?.slice(0, 160),
+          places: placesFor({ ...end, element: false }).map(([position]) => position),
+          selected: taggedAt(selected) === el,
+        };
+        return [{ end: { ...end, label: n.label }, el, spot }];
+      })
+      .slice(0, 60);
+    spots.current = found;
+    return found.map((f) => (f.spot.inside === f.spot.label ? { ...f.spot, inside: undefined } : f.spot));
+  };
+  /** A finished draft whose place is picked by clicking a card. */
+  const [picking, setPicking] = useState<End | null>(null);
+  const pickPlace = (source: End) => {
+    setPicking(source);
+    setNote(`Click the card ${source.label} goes next to or into. Esc keeps it as a draft.`);
+  };
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setPicking(null);
+      setNote(`${picking.label} stays a draft.`);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [picking]);
+  const placeDrafted = (draft: Draft, to: Destination) => {
+    const source: End = { draftId: draft.id, label: draft.name, draft: true };
+    if (to === "draft")
+      return setNote(`Drafted ${draft.name}. Drag its handle onto a card, or use its Link to, to put it on the page.`);
+    const at = to === "pick" ? undefined : spots.current[to.spot];
+    if (to === "pick" || !at) return pickPlace(source);
+    const { position } = to;
+    setNote(null);
+    // The page may have re-rendered since: then there's nothing to measure, but the place in the code still holds.
+    const scope = at.el.isConnected ? scopeFor({ anchor: at.el, position, scope: componentRoot(at.el) }) : null;
+    review(
+      fileOfEnd(at.end, position),
+      () => compose({ action: "place", source: strip(source), target: strip(at.end), position }),
+      { ...(scope ? measured(scope, null) : {}), elsewhere: () => pickPlace(source) },
+    );
+  };
   const menuPicks = (): { components: Pick[]; targets: Pick[] } => {
     const draftPicks = shownDrafts.map((d) => ({
       key: `draft:${d.id}`,
@@ -1117,12 +1173,21 @@ export default function Canvas({
   useEffect(() => setFocus(null), [viewId]);
   const pick = useCallback(
     (node: MapNode) => {
+      if (picking) {
+        const target = endForCard(node.key);
+        if (!target) return setNote("That card has no source tag to link to.");
+        const shadow = viewport.current?.getRootNode() as ShadowRoot | undefined;
+        const card = shadow?.querySelector(`[data-card="${CSS.escape(node.key)}"]`)?.getBoundingClientRect();
+        setPicking(null);
+        setNote(null);
+        return setLinkMenu({ source: picking, target, at: { x: (card?.left ?? 262) + 8, y: (card?.top ?? 78) + 32 } });
+      }
       onPick(node);
       window.clearTimeout(focusTimer.current);
       const el = node.elements[0];
       if (el) focusTimer.current = window.setTimeout(() => setFocus({ key: node.key, el }), FOCUS_DELAY);
     },
-    [onPick],
+    [onPick, picking, endForCard],
   );
   const enter = useCallback(
     (node: MapNode) => {
@@ -1523,16 +1588,20 @@ export default function Canvas({
         <ComposerPanel
           near={composer.near}
           taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
-          onDrafted={(draft) => {
+          spots={readSpots}
+          neighbourAt={({ spot }) => {
+            const end = spots.current[spot]?.end;
+            // Not the app's root: its file is often outside the folder components are kept in.
+            return end && "file" in end && end.usage?.length ? end.file : undefined;
+          }}
+          onDrafted={(draft, to) => {
             upsert(draft);
             setFocus(null);
-            setReveal(draft.id);
-            setNote(
-              draft.model === "none"
-                ? `Started ${draft.name}. Open it full size and drag elements in from Add element.`
-                : `Drafted ${draft.name}. Drag its handle onto a card, or use its Link to, to put it on the page.`,
-            );
-            if (draft.model === "none") setPalette(true);
+            // Picking needs the page's cards in view, not the draft.
+            if (to !== "pick") setReveal(draft.id);
+            if (draft.model !== "none") return placeDrafted(draft, to);
+            setNote(`Started ${draft.name}. Open it full size and drag elements in from Add element.`);
+            setPalette(true);
           }}
           onClose={() => setComposer(null)}
         />
@@ -1699,7 +1768,10 @@ export default function Canvas({
           )}
           <button
             type="button"
-            onClick={() => setNote(null)}
+            onClick={() => {
+              setNote(null);
+              setPicking(null);
+            }}
             aria-label="Dismiss"
             className="ml-2 text-white/40 hover:text-white"
           >
