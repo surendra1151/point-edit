@@ -17,6 +17,10 @@ const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit in
 async function open(page: Page) {
   // These tests work on the live page; Dev Mode otherwise opens on the canvas.
   await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
+  // The test before may have just put the file back: wait until the dev server has noticed.
+  await expect
+    .poll(async () => (await page.request.get("/src/components/Settings.tsx")).text(), { timeout: 10_000 })
+    .toContain("bg-slate-900 p-2 p-6 font-semibold");
   await page.goto("/?pointedit");
   await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
 }

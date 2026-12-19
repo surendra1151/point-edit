@@ -86,6 +86,8 @@ test.describe("Dev Mode", () => {
 
   test("Shift+D opens the canvas; C shows the live page, where a click selects with its source", async ({ page }) => {
     await page.goto("/");
+    // The shortcut works once the dev server has let this browser in, which is when the launcher shows.
+    await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
     await expect(canvas(page)).toHaveCount(0);
     await page.keyboard.press("Shift+D");
     await expect(canvas(page)).toBeVisible();
@@ -724,7 +726,10 @@ test.describe("Canvas", () => {
   test("a blank component is built by dropping elements on its card and into its full-size view, with no AI", async ({
     page,
   }) => {
-    const name = (blankName = `E2ePlan${Date.now() % 100000}`);
+    // Each drop is checked and saved by the one dev server every test shares, so it can take a while.
+    test.slow();
+    const saved = { timeout: 20_000 };
+    const name = (blankName = `E2ePlan${crypto.randomUUID().slice(0, 8)}`);
     await page.goto("/?pointedit");
     await page.getByRole("button", { name: "New component" }).click();
     const composer = page.getByRole("region", { name: "New component" });
@@ -732,13 +737,13 @@ test.describe("Canvas", () => {
     await composer.getByRole("button", { name: "Start blank" }).click();
 
     const card = page.getByRole("article", { name: `Draft ${name}` });
-    await expect(card).toContainText("Blank. Drag elements into it.");
+    await expect(card).toContainText("Blank. Drag elements into it.", saved);
     await expect(card.getByRole("heading")).toHaveCount(0);
     // Starting blank opens the palette.
     await expect(page.getByRole("region", { name: "Elements" })).toBeVisible();
 
     // Its preview loads, and the board refits around the new card: drop once both are done.
-    await expect(card.locator("[data-frame] section")).toBeAttached();
+    await expect(card.locator("[data-frame] section")).toBeAttached(saved);
     let cardBox = (await card.boundingBox())!;
     await expect
       .poll(async () => {
@@ -752,7 +757,7 @@ test.describe("Canvas", () => {
       .getByRole("dialog", { name: `Add Button to ${name}` })
       .getByRole("button", { name: "At the bottom" })
       .click();
-    await expect(card.getByRole("button", { name: "New button" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "New button" })).toBeVisible(saved);
 
     await card.getByRole("button", { name: `Open ${name} full size` }).click();
     const full = page.getByRole("region", { name: `Draft ${name}, full size` });
@@ -763,7 +768,7 @@ test.describe("Canvas", () => {
       expect(full.locator("[data-insertion]")).toBeVisible(),
     );
     const text = full.getByText("New text. Say what this part is about.");
-    await expect(text).toBeVisible();
+    await expect(text).toBeVisible(saved);
     expect((await text.boundingBox())!.y).toBeLessThan((await full.getByRole("button", { name: "New button" }).boundingBox())!.y);
 
     // Below them is empty space: there it goes exactly where it's dropped.
@@ -776,20 +781,20 @@ test.describe("Canvas", () => {
       () => expect(full.locator('[data-insertion="free"]')).toBeVisible(),
     );
     const badge = full.getByText("New", { exact: true });
-    await expect(badge).toHaveClass(/absolute bottom-\S+ right-\S+/);
-    await expect(dock(page).getByRole("figure", { name: /^Code of/ })).toContainText("absolute bottom-");
+    await expect(badge).toHaveClass(/absolute bottom-\S+ right-\S+/, saved);
+    await expect(dock(page).getByRole("figure", { name: /^Code of/ })).toContainText("absolute bottom-", saved);
     const at = (await badge.boundingBox())!;
     expect(at.x + at.width).toBeGreaterThan(root.x + root.width - 90);
 
     // It's a file in the repo, so it's still there after a reload.
     await page.reload();
-    await expect(card.getByText("New text. Say what this part is about.")).toBeVisible();
+    await expect(card.getByText("New text. Say what this part is about.")).toBeVisible(saved);
     await card.getByRole("button", { name: `Open ${name} full size` }).click();
 
     await full.getByRole("button", { name: "Close full size" }).click();
     await card.getByRole("button", { name: `Delete ${name}` }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(card).toHaveCount(0);
+    await expect(card).toHaveCount(0, saved);
   });
 
   /** Answers every canvas request with a plan, and records what was asked. */
