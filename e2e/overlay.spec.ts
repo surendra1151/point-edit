@@ -496,6 +496,7 @@ test.describe("Canvas", () => {
       status: "draft",
     };
     const asked: Record<string, unknown>[] = [];
+    let release = () => {};
     await page.route("**/__point-edit/compose", (route) => {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       asked.push(body);
@@ -503,6 +504,22 @@ test.describe("Canvas", () => {
         return route.fulfill({
           json: { ok: true, action: "list", drafts: asked.some((a) => a.action === "draft") ? [draft] : [] },
         });
+      if (body.action === "chat") {
+        const said = (body.lines as { text: string }[]).at(-1)!.text;
+        const stats = (body.spots as { label: string }[]).findIndex((x) => x.label === "Stats");
+        const turn = (say: string, step: unknown = null, replies: string[] = []) =>
+          route.fulfill({ json: { ok: true, action: "chat", say, replies, step } });
+        const after = { spot: stats, position: "after" };
+        if (said === "three plans") return turn("Nice. I'd put it after Stats. Place it there?", null, ["Place it there", "Keep it as a draft"]);
+        if (said === "Keep it as a draft") return turn("On it.", { do: "draft", brief: "A pricing card with three plans", place: "draft" });
+        if (said.includes("below the stats"))
+          return turn("Placing it after Stats.", body.draftId ? { do: "place", place: after } : { do: "draft", brief: "Plans", place: after });
+        if (said === "make it denser") return turn("Tightening it up.", { do: "revise", request: "Make it denser" });
+        if (said === "break") return route.fulfill({ status: 422, json: { ok: false, error: "Rate limit reached." } });
+        return turn("This page has no prices yet. How many plans should it show?", null, ["One", "Three"]);
+      }
+      if (body.action === "revise")
+        return void new Promise<void>((go) => (release = go)).then(() => route.fulfill({ json: { ok: true, action: "revise", draft: { ...draft, summary: "Denser pricing card" } } }));
       if (body.action === "draft") return route.fulfill({ json: { ok: true, action: "draft", draft } });
       return route.fulfill({
         json: {
@@ -536,10 +553,44 @@ test.describe("Canvas", () => {
       });
     });
     await page.goto("/?pointedit");
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    const chat = page.getByRole("region", { name: "New component" });
+    const log = chat.getByRole("log");
+    const say = async (text: string) => {
+      await bar.fill(text);
+      await bar.press("Enter");
+    };
     await page.getByRole("button", { name: "New component" }).click();
-    const composer = page.getByRole("region", { name: "New component" });
-    await composer.getByRole("textbox", { name: "Describe it" }).fill("a pricing card");
-    await composer.getByRole("button", { name: "Draft it" }).click();
+    await expect(log).toContainText("What should we add?");
+    await expect(bar).toBeFocused();
+
+    // The AI gets the page first, asks what it needs, and is answered in words or with a reply it offers.
+    await say("a pricing card");
+    await expect(log).toContainText("How many plans should it show?");
+    await expect(chat.getByRole("button", { name: "Three" })).toBeVisible();
+    expect((asked.at(-1)!.spots as { label: string }[]).map((x) => x.label)).toContain("Stats");
+    // It's in the command bar: between its title and where you type, with nothing else open.
+    const frame = page.locator("div", { has: bar }).filter({ has: chat, hasText: "Dev Mode" }).last();
+    const [frameBox, barBox, chatBox] = [(await frame.boundingBox())!, (await bar.boundingBox())!, (await chat.boundingBox())!];
+    expect(frameBox.width).toBeLessThanOrEqual(600);
+    expect(chatBox.y).toBeGreaterThan(frameBox.y);
+    expect(chatBox.y + chatBox.height).toBeLessThanOrEqual(barBox.y);
+    await expect(bar).toBeFocused();
+    await say("three plans");
+    await expect(log).toContainText("Place it there?");
+    expect((asked.at(-1)!.lines as { role: string; text: string }[]).map((l) => l.text)).toEqual([
+      "a pricing card",
+      "This page has no prices yet. How many plans should it show?",
+      "three plans",
+    ]);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/chat.png` });
+    await chat.getByRole("button", { name: "Keep it as a draft" }).click();
+    await expect(log).toContainText("Drafted PricingCard: Pro plan pricing card");
+    expect(asked.find((a) => a.action === "draft")).toMatchObject({
+      description: "A pricing card with three plans",
+      details: "a pricing card\nthree plans\nKeep it as a draft",
+    });
+    await chat.getByRole("button", { name: "Fold the conversation" }).click();
 
     const card = page.getByRole("article", { name: "Draft PricingCard" });
     await expect(card).toContainText("Pro plan pricing card");
@@ -566,6 +617,67 @@ test.describe("Canvas", () => {
     await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
     await review.getByRole("button", { name: "Discard" }).click();
     await expect(review).toHaveCount(0);
+    await expect(card).toBeVisible();
+
+    // The conversation goes on with the draft: place it, then change it while the diff is open.
+    await say("put it below the stats");
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    // The diff gets the room: the conversation folds to its last line, and they don't overlap.
+    await expect(log).toHaveCount(0);
+    await expect(chat).toContainText("Placing it after Stats.");
+    const reviewBox = (await review.boundingBox())!;
+    expect(reviewBox.y + reviewBox.height).toBeLessThanOrEqual((await frame.boundingBox())!.y);
+    expect(asked.find((a) => a.action === "chat" && a.draftId === "d1")).toBeTruthy();
+    const placed = { action: "place", source: { draftId: "d1" }, target: { component: "Stats" }, position: "after" };
+    expect(asked.at(-1)).toMatchObject(placed);
+    const places = () => asked.filter((a) => a.action === "place").length;
+    const before = places();
+    // The diff makes way for the answer, and opens again with the new code.
+    await say("make it denser");
+    await expect(review).toHaveCount(0);
+    await expect(log).toContainText("Tightening it up.");
+    release();
+    await expect(chat).toContainText("Changed PricingCard: Denser pricing card");
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    expect(places()).toBe(before + 1);
+    expect(asked.at(-1)).toMatchObject(placed);
+
+    // It's still there after a look at the live page and a reload, and a message that failed can be sent again.
+    await review.getByRole("button", { name: "Keep as draft" }).click();
+    await page.getByRole("button", { name: "Live page", exact: true }).click();
+    await expect(chat).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "Canvas", exact: true }).click();
+    await expect(log).toContainText("Changed PricingCard");
+    await say("break");
+    await expect(log).toContainText("Rate limit reached.");
+    const chats = () => asked.filter((a) => a.action === "chat").length;
+    const tried = chats();
+    await chat.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(chats).toBe(tried + 1);
+    await chat.getByRole("button", { name: "End chat" }).click();
+
+    // From the live page, with nothing selected: asking for something new starts a conversation, a change needs a selection.
+    await page.getByRole("button", { name: "Live page", exact: true }).click();
+    await say("make it bigger");
+    await expect(page.getByRole("status").filter({ hasText: "Select what to change first" })).toBeVisible();
+    await say("Create me a new component");
+    await expect(log).toContainText("How many plans should it show?");
+    // Said all at once, nothing is asked.
+    await say("/create a pricing card with three plans below the stats");
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    await expect(chat).not.toContainText("How many plans");
+    expect(asked.filter((a) => a.action === "draft").at(-1)).toMatchObject({ near: "src/components/Stats.tsx" });
+    expect(asked.at(-1)).toMatchObject(placed);
+
+    // Not there after all: pick the place by clicking a card.
+    await review.getByRole("button", { name: "Somewhere else" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Click the card PricingCard goes next to or into" })).toBeVisible();
+    await welcome.getByRole("button", { name: "Select Welcome" }).click();
+    await page.getByRole("dialog", { name: "Link PricingCard to Welcome" }).getByRole("button", { name: "Before it" }).click();
+    await expect(review).toContainText("Render PricingCard");
+    expect(asked.at(-1)).toMatchObject({ action: "place", target: { component: "Welcome" }, position: "before" });
+    await review.getByRole("button", { name: "Discard" }).click();
     await expect(card).toBeVisible();
   });
 
@@ -786,6 +898,15 @@ test.describe("Canvas", () => {
     const at = (await badge.boundingBox())!;
     expect(at.x + at.width).toBeGreaterThan(root.x + root.width - 90);
 
+    // A plain drag moves the view of a draft too.
+    const before = (await text.boundingBox())!;
+    await page.mouse.move(before.x + 10, before.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(before.x + 50, before.y + 35, { steps: 4 });
+    await page.mouse.up();
+    expect((await text.boundingBox())!.x).toBeCloseTo(before.x + 40, 0);
+    expect((await text.boundingBox())!.y).toBeCloseTo(before.y + 30, 0);
+
     // It's a file in the repo, so it's still there after a reload.
     await page.reload();
     await expect(card.getByText("New text. Say what this part is about.")).toBeVisible(saved);
@@ -838,14 +959,27 @@ test.describe("Canvas", () => {
       await page.mouse.down();
       await page.mouse.move(first.x + 6, first.y + first.height / 2, { steps: 10 });
     };
-    // Until Move is on, a drag only selects.
+    // Until Move is on, a drag moves the view and selects nothing.
     const move = full.getByRole("button", { name: "Move", exact: true });
     await expect(move).toHaveAttribute("aria-pressed", "false");
     await drag();
     await expect(full.locator("[data-insertion]")).toHaveCount(0);
     await page.mouse.up();
-    await expect(page.getByRole("status").filter({ hasText: "turn on Move" })).toBeVisible();
-    await expect(dock(page)).toContainText("Read the docs");
+    const panned = (await buttons.nth(1).boundingBox())!;
+    expect(panned.x - docs.x).toBeCloseTo(first.x + 6 - (docs.x + docs.width / 2), 0);
+    await expect(dock(page)).not.toContainText("<button>");
+    const hint = page.getByRole("status").filter({ hasText: "turn on Move" });
+    await expect(hint).toHaveCount(0);
+    await page.keyboard.press("0");
+    await expect.poll(async () => (await buttons.nth(1).boundingBox())!.x).toBeCloseTo(docs.x, 0);
+    // A click still selects. Dragging the selected part says how to move the part itself.
+    await page.mouse.click(docs.x + docs.width / 2, docs.y + docs.height / 2);
+    await expect(dock(page)).toContainText("<button>");
+    await drag();
+    await page.mouse.up();
+    await expect(hint).toBeVisible();
+    await page.keyboard.press("0");
+    await expect.poll(async () => (await buttons.nth(1).boundingBox())!.x).toBeCloseTo(docs.x, 0);
     // Nor does it select the tags' text, which the next drag would pick up instead of the part.
     expect(await page.evaluate(() => String(getSelection()))).toBe("");
     expect(asked.filter((a) => a.action === "move")).toHaveLength(0);

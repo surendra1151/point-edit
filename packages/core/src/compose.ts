@@ -93,11 +93,36 @@ export type ShareInfo = {
   opened?: boolean;
 };
 
+/** A component on the page something can go around, as the AI is told about it. */
+export type ComposeSpot = {
+  label: string;
+  /** The component it's in. */
+  inside?: string;
+  /** The start of what it shows. */
+  text?: string;
+  places: PlacePosition[];
+  /** Where its code is. */
+  file?: string;
+};
+/** Around one of the spots that were sent, by index. */
+export type ComposePlace = { spot: number; position: PlacePosition };
+/** One message of the conversation about a new component. `on` is the label of what was selected when it was sent. */
+export type ComposeLine = { role: "user" | "assistant"; text: string; on?: string };
+/** What the AI decided to do, once it knew enough. "pick": they'll point at the place. */
+export type ComposeStep =
+  | { do: "draft"; brief: string; name?: string; place: ComposePlace | "draft" | "pick" }
+  | { do: "revise"; request: string }
+  | { do: "place"; place: ComposePlace | "draft" | "pick" };
+
 export type ComposeRequest =
+  /** The next turn of a conversation about a new component: the AI asks what it still needs, or says what to do. */
+  | { action: "chat"; lines: ComposeLine[]; spots: ComposeSpot[]; draftId?: string }
   | {
       action: "draft";
       description: string;
       name?: string;
+      /** What the person said themselves, when the description was summed up from a conversation. */
+      details?: string;
       /** A component file to keep the new one next to and match in style. */
       near?: string;
     }
@@ -156,6 +181,8 @@ export type ComposeRequest =
   | { action: "tidy"; target: ComposeEnd; problems?: string[] };
 
 export type ComposeResponse =
+  /** `step` is null when the AI asks something; `replies` are answers to offer. */
+  | { ok: true; action: "chat"; say: string; replies: string[]; step: ComposeStep | null }
   | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }

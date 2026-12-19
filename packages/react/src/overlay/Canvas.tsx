@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
+import { atPosition, type ComposeSpot, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -36,7 +36,6 @@ import { draftIdOf, sourceOf } from "../inspect/componentInfo";
 import type { CodeJob } from "./CodeChangeCard";
 import {
   compose,
-  ComposerPanel,
   DRAFT_GAP,
   DRAFT_W,
   DraftCard,
@@ -47,6 +46,8 @@ import {
   type LinkChoice,
   placesFor,
 } from "./compose/Compose";
+import { Conversation } from "./compose/Chat";
+import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, type Page } from "./compose/chatStore";
 
 /**
  * Dev Mode's canvas: the page laid out as cards on a pan-and-zoom board, like
@@ -70,14 +71,25 @@ type Props = {
   /** Space the inspector dock takes on the right, so fitting avoids it. */
   rightInset: number;
   /** Shows a plan (placing, wiring or creating a draft) in the overlay's review card. `ids` fill in with the drafts it writes. */
-  onReview: (job: CodeJob, ids: string[]) => void;
-  /** Drafts already written by an open review; not shown. */
-  hiddenDrafts: string[];
+  onReview: (job: CodeJob | null, ids: string[]) => void;
+  /** The review that's open: the drafts in it, which aren't shown once it wrote them. */
+  open: { ids: string[]; written: boolean } | null;
   /** Bumps when drafts changed outside the canvas (a review closed). */
   draftsVersion: number;
+  /** A message from the command bar about a new component; `onCreating` says it was taken. */
+  creating: { text: string; fresh?: boolean } | null;
+  onCreating: () => void;
+  /** Whether a conversation is open: what's typed in the command bar goes to it. */
+  onChat: (state: "open" | "busy" | null) => void;
+  /** Where in the command bar the conversation shows. */
+  chatSlot: HTMLElement | null;
+  /** Reads an answer aloud, when voice is on. */
+  onSay: (text: string) => void;
 };
 
 type View = { x: number; y: number; k: number };
+/** A component something new can go around. */
+type Spot = { end: End; el: Element };
 
 const REBUILD_DELAY = 400;
 const ROOT_STAYS = "This is the root of the page, so it can't be deleted. Select something inside it.";
@@ -284,8 +296,13 @@ export default function Canvas({
   onShowPage,
   rightInset,
   onReview,
-  hiddenDrafts,
+  open,
   draftsVersion,
+  creating,
+  onCreating,
+  onChat,
+  chatSlot,
+  onSay,
 }: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
@@ -303,7 +320,6 @@ export default function Canvas({
     setEntered(null);
     if (next === "design") {
       setPalette(false);
-      setComposer(null);
     }
     save(MODE_KEY, next);
   };
@@ -366,8 +382,15 @@ export default function Canvas({
   // ── Compose: drafts on the canvas and links between cards ──────────────────
   const composeOn = Boolean(runtimeConfig().composeEndpoint);
   const { drafts, upsert, forget } = useDrafts(draftsVersion);
+  const hiddenDrafts = open?.written ? open.ids : [];
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
-  const [composer, setComposer] = useState<{ near?: string } | null>(null);
+  const chat = useChat();
+  const [folded, setFolded] = useState(false);
+  const startChat = (near?: string) => {
+    openChat(near);
+    setFolded(false);
+    setPalette(false);
+  };
   const [linkMenu, setLinkMenu] = useState<{
     source: End;
     target: End;
@@ -424,6 +447,18 @@ export default function Canvas({
     const node = selectedKey ? byKey.get(selectedKey)?.node : undefined;
     return { ...end, label: node?.label ?? end.label, element: node ? node.kind !== "component" : true };
   }, [selected, selectedKey, byKey, endOf]);
+
+  const nearSelected = selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined;
+  useEffect(() => {
+    if (!creating) return;
+    onCreating();
+    if (mode === "design") setMode("components");
+    if (!chat || creating.fresh) startChat(nearSelected);
+    setFolded(false);
+    if (creating.text) tell(creating.text);
+    // Once for each request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creating]);
 
   const endForCard = useCallback(
     (key: string): End | null => {
@@ -805,6 +840,117 @@ export default function Canvas({
     }
     return seen;
   }, [nodes]);
+  /** The page for the AI, as it is now: the components something can go around. Its places refer to them by index. */
+  const readPage = (): Page<Spot> => {
+    const el = taggedAt(selected);
+    const found = flattenUi(nodes)
+      // Copies made from a list share one line of code, so nothing can go beside just one of them.
+      .filter((n) => n.kind === "component" && !n.hidden && n.elements.length === 1)
+      .flatMap((n) => {
+        const root = n.elements[0];
+        const end = endOf(root);
+        if (!end || "draftId" in end) return [];
+        const inside = sourceOf(taggedAt(root.parentElement) ?? root)?.component;
+        const spot: ComposeSpot = {
+          label: n.label,
+          inside: inside === n.label ? undefined : inside,
+          text: (root as HTMLElement).innerText?.slice(0, 160),
+          places: placesFor({ ...end, element: false }).map(([position]) => position),
+          file: end.file,
+        };
+        return [{ end: { ...end, label: n.label }, el: root, spot }];
+      })
+      .slice(0, 60);
+    return {
+      spots: found.map((f) => f.spot),
+      at: (i) => found[i],
+      // The innermost component around what's selected.
+      on: el ? found.filter((f) => f.el.contains(el)).at(-1)?.spot.label : undefined,
+      // Not the app's root: its file is often outside the folder components are kept in.
+      fileFor: ({ end }) => ("file" in end && end.usage?.length ? end.file : undefined),
+    };
+  };
+  /** A finished draft whose place is picked by clicking a card. */
+  const [picking, setPicking] = useState<End | null>(null);
+  const pickPlace = (source: End) => {
+    setPicking(source);
+    setNote(`Click the card ${source.label} goes next to or into. Esc keeps it as a draft.`);
+  };
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setPicking(null);
+      setNote(`${picking.label} stays a draft.`);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [picking]);
+  const placeDrafted = (draft: Draft, to: Destination<Spot>) => {
+    const source: End = { draftId: draft.id, label: draft.name, draft: true };
+    if (to === "draft")
+      return setNote(`Drafted ${draft.name}. Drag its handle onto a card, or use its Link to, to put it on the page.`);
+    if (to === "pick") return pickPlace(source);
+    const { at, position } = to;
+    setNote(null);
+    // The page may have re-rendered since: then there's nothing to measure, but the place in the code still holds.
+    const scope = at.el.isConnected ? scopeFor({ anchor: at.el, position, scope: componentRoot(at.el) }) : null;
+    review(
+      fileOfEnd(at.end, position),
+      () => compose({ action: "place", source: strip(source), target: strip(at.end), position }),
+      { ...(scope ? measured(scope, null) : {}), elsewhere: () => pickPlace(source) },
+    );
+  };
+  // What the conversation led to: the draft shows up, and the diff that places it opens.
+  const todo = chat?.todo;
+  const lastPlace = useRef<{ id: string; to: Destination<Spot> } | null>(null);
+  const reopen = useRef<typeof lastPlace.current>(null);
+  const tell = (text: string | null) => {
+    // An open diff would hide the answer, and has the old code if this changes the draft.
+    if (open?.ids.length && !open.written) {
+      if (lastPlace.current && open.ids.includes(lastPlace.current.id)) reopen.current = lastPlace.current;
+      onReview(null, []);
+    }
+    setFolded(false);
+    void sendLine(text, readPage());
+  };
+  /** What needs the room more than the conversation: an open diff, or the cards to pick from. */
+  const roomNeeded = open !== null || picking !== null;
+  useEffect(() => {
+    if (!todo) return;
+    chatDone();
+    const { draft } = todo;
+    upsert(draft);
+    setFocus(null);
+    // Changed while its diff was open: it opens again, with the new code.
+    const to = (todo.to as Destination<Spot> | undefined) ?? (reopen.current?.id === draft.id ? reopen.current.to : undefined);
+    reopen.current = null;
+    if (to) lastPlace.current = { id: draft.id, to };
+    // Picking needs the page's cards in view, not the draft.
+    if (to !== "pick") setReveal(draft.id);
+    if (to) placeDrafted(draft, to);
+    // Once for each thing to do.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todo]);
+  // Written: it's a component of the page now, and the conversation is over.
+  const chatWritten = Boolean(chat?.draftId && hiddenDrafts.includes(chat.draftId));
+  useEffect(() => {
+    if (chatWritten) closeChat();
+  }, [chatWritten]);
+  const chatState = chat && mode !== "design" ? (chat.busy ? "busy" : "open") : null;
+  useEffect(() => onChat(chatState), [chatState, onChat]);
+  useEffect(() => () => onChat(null), [onChat]);
+  // The AI's lines that came since this opened, not the ones that were there.
+  const lineCount = chat?.lines.length ?? 0;
+  const heard = useRef(lineCount);
+  useEffect(() => {
+    const line = lineCount > heard.current ? chat?.lines.at(-1) : undefined;
+    heard.current = lineCount;
+    if (line?.role === "assistant") onSay(line.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineCount]);
+
   const menuPicks = (): { components: Pick[]; targets: Pick[] } => {
     const draftPicks = shownDrafts.map((d) => ({
       key: `draft:${d.id}`,
@@ -1117,12 +1263,21 @@ export default function Canvas({
   useEffect(() => setFocus(null), [viewId]);
   const pick = useCallback(
     (node: MapNode) => {
+      if (picking) {
+        const target = endForCard(node.key);
+        if (!target) return setNote("That card has no source tag to link to.");
+        const shadow = viewport.current?.getRootNode() as ShadowRoot | undefined;
+        const card = shadow?.querySelector(`[data-card="${CSS.escape(node.key)}"]`)?.getBoundingClientRect();
+        setPicking(null);
+        setNote(null);
+        return setLinkMenu({ source: picking, target, at: { x: (card?.left ?? 262) + 8, y: (card?.top ?? 78) + 32 } });
+      }
       onPick(node);
       window.clearTimeout(focusTimer.current);
       const el = node.elements[0];
       if (el) focusTimer.current = window.setTimeout(() => setFocus({ key: node.key, el }), FOCUS_DELAY);
     },
-    [onPick],
+    [onPick, picking, endForCard],
   );
   const enter = useCallback(
     (node: MapNode) => {
@@ -1368,7 +1523,7 @@ export default function Canvas({
               composeOn
                 ? () => {
                     setMode("components");
-                    setComposer({ near: undefined });
+                    startChat();
                   }
                 : undefined
             }
@@ -1509,8 +1664,8 @@ export default function Canvas({
             </button>
             <button
               type="button"
-              onClick={() => setComposer({ near: selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined })}
-              title="Describe a new component; the AI drafts it on the canvas"
+              onClick={() => startChat(nearSelected)}
+              title="Tell the AI what to add; it asks what it needs, then drafts it"
               className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
             >
               <SquarePlus size={13} /> New component
@@ -1519,25 +1674,29 @@ export default function Canvas({
         )}
       </div>
 
-      {composer && (
-        <ComposerPanel
-          near={composer.near}
-          taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
-          onDrafted={(draft) => {
-            upsert(draft);
-            setFocus(null);
-            setReveal(draft.id);
-            setNote(
-              draft.model === "none"
-                ? `Started ${draft.name}. Open it full size and drag elements in from Add element.`
-                : `Drafted ${draft.name}. Drag its handle onto a card, or use its Link to, to put it on the page.`,
-            );
-            if (draft.model === "none") setPalette(true);
-          }}
-          onClose={() => setComposer(null)}
-        />
-      )}
-      {palette && !composer && (
+      {chat &&
+        chatSlot &&
+        mode !== "design" &&
+        createPortal(
+          <Conversation
+            chat={chat}
+            taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
+            folded={folded || roomNeeded}
+            onFold={roomNeeded ? undefined : setFolded}
+            onSend={tell}
+            onBlank={(draft) => {
+              closeChat();
+              upsert(draft);
+              setFocus(null);
+              setReveal(draft.id);
+              setNote(`Started ${draft.name}. Open it full size and drag elements in from Add element.`);
+              setPalette(true);
+            }}
+            onClose={closeChat}
+          />,
+          chatSlot,
+        )}
+      {palette && (
         <ElementPalette
           request={elementRequest}
           onRequest={setElementRequest}
@@ -1587,7 +1746,7 @@ export default function Canvas({
           onNew={() => {
             const near = "file" in cardMenu.end ? cardMenu.end.file : undefined;
             setCardMenu(null);
-            setComposer({ near });
+            startChat(near);
           }}
           onDelete={
             isPageRoot(cardMenu.el)
@@ -1699,7 +1858,10 @@ export default function Canvas({
           )}
           <button
             type="button"
-            onClick={() => setNote(null)}
+            onClick={() => {
+              setNote(null);
+              setPicking(null);
+            }}
             aria-label="Dismiss"
             className="ml-2 text-white/40 hover:text-white"
           >

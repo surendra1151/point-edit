@@ -116,6 +116,7 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
 | `/select <name>` | Select a component by name |
+| `/create <description>` | New component. Plain words work too: "create a pricing card below the stats" |
 | `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
 | `/agent <request>` | Ask your connected coding agent (MCP) to make a change to the selected part |
 | Hold `V` | Talk (fills the command bar; nothing is sent until you press Enter) |
@@ -146,7 +147,7 @@ The change is checked, then written at once; **Undo** or `Cmd/Ctrl+Z` takes it b
 
 ### Zooming the full-size view
 
-A card opens fitted to the screen. Scroll the mouse wheel to zoom at the pointer (10% to 800%), or use a pinch, `+` / `-`, or the buttons in the corner. To move around, drag the empty area, or drag anywhere with Space or the middle mouse button. `0` or **Fit** shows it all again, and the percentage goes to actual size. Selecting, dragging and dropping work at any zoom. While **Try it** is on in a draft, the wheel moves around instead, and Cmd/Ctrl + wheel zooms.
+A card opens fitted to the screen. Scroll the mouse wheel to zoom at the pointer (10% to 800%), or use a pinch, `+` / `-`, or the buttons in the corner. To move around, drag anywhere on it; a click still selects. While **Move** is on, dragging moves parts instead, so drag the empty area, or hold Space or use the middle mouse button. `0` or **Fit** shows it all again, and the percentage goes to actual size. Selecting, dragging and dropping work at any zoom. While **Try it** is on in a draft, the wheel moves around instead, and Cmd/Ctrl + wheel zooms.
 
 ### Editing the code
 
@@ -161,7 +162,7 @@ Select anything and press **Edit** on its code (or double-click it) to change th
 Kept changes collect in the **Changes** tab (or type `/changes`).
 
 - **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
-- **New components on the canvas.** Click **New component** and describe it. The AI drafts the component, which goes through the same checks, repair loop and AI review as code changes, and it shows up under **Drafts**: rendered for real with your page's CSS, with none of your source touched. Type in the card to change it ("make it denser").
+- **New components, by talking to the AI.** Click **New component**, or just say it in the command bar ("create a pricing card"). The AI gets your page first: its components, the project's rules, styles and reusable components, and the code of the components you select or mention. Then it decides after each message whether it knows enough. If not, it asks one thing at a time, right in the command bar, with a few replies to click; where it goes (or that it stays a draft) is always settled with you. Say it all at once ("a pricing card with three plans, below the stats") and it asks nothing. The component is drafted through the same checks, repair loop and AI review as code changes, and shows up under **Drafts**: rendered for real with your page's CSS, with none of your source touched. Keep talking to change or move it ("make it denser", "put it below the stats"). Placing it opens the diff: write it, choose **Somewhere else**, or keep the draft. What the AI knows about the page and project is kept, word for word, until either changes, so nothing is read twice and providers that cache prompts can reuse it.
   - **Saved in your repo.** Each draft is a real component file in `.point-edit/drafts/`, with a JSON file of its details next to it, so two people adding drafts never edit the same file. Commit the folder to keep drafts, or edit them in your editor. A component file put there by any other tool is picked up as a draft. Tailwind scans the folder too; to keep draft classes out of your production CSS, add `@source not "../.point-edit";` to your stylesheet.
   - **Put it on the page.** Open any card's **⋯** menu: **Add beside…** (pick a component and where) or **Replace with…**. Or drag the link handle onto a card. Both are precise source edits with no AI. Beside or in place of a component, the edit goes in the file that uses it, so `<Sidebar />` gets its neighbour in `App.tsx`. The app's root component only takes things inside it, and one item of a list can't be changed alone.
   - **Wire it (AI)** to an element by dropping the handle on it: **Show it on click** or **Open in a dialog**, through the guarded code-change pipeline.

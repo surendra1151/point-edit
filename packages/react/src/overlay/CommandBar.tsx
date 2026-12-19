@@ -4,6 +4,7 @@ import { POINT_EDIT, runtimeConfig } from "../config";
 import { teamLabel } from "@point-edit/core";
 import { isTyping } from "../inspect/events";
 import { useSpeech } from "./useSpeech";
+import { creates } from "./creates";
 
 export type BarCommand = {
   /** Typed after the slash, e.g. "diagnose". */
@@ -23,6 +24,12 @@ type Props = {
   componentNames: string[];
   /** A plain request for the AI. */
   onPrompt: (text: string) => void;
+  /** A request for something new on the page. */
+  onCreate: (text: string) => void;
+  /** The conversation about a new component, when one is open: plain text goes to it. */
+  chat: "open" | "busy" | null;
+  /** The conversation is shown in here. */
+  chatSlot: (el: HTMLElement | null) => void;
   /** Increment to focus the input (Cmd/Ctrl+K, Ask AI). */
   focusSignal: number;
   frozen: boolean;
@@ -60,6 +67,9 @@ export default function CommandBar({
   commands,
   componentNames,
   onPrompt,
+  onCreate,
+  chat,
+  chatSlot,
   focusSignal,
   frozen,
   message,
@@ -78,9 +88,10 @@ export default function CommandBar({
   const input = useRef<HTMLInputElement | null>(null);
   const speech = useSpeech((text) => setValue(text));
 
+  const chatting = chat !== null;
   useEffect(() => {
-    if (focusSignal > 0) input.current?.focus();
-  }, [focusSignal]);
+    if (focusSignal > 0 || chatting) input.current?.focus();
+  }, [focusSignal, chatting]);
 
   // Hold V to talk (outside text fields), like a walkie-talkie.
   useEffect(() => {
@@ -134,18 +145,20 @@ export default function CommandBar({
     const text = normalise(raw);
     if (!text) return;
     if (!text.startsWith("/")) {
-      if (busy) {
+      if (busy || chat === "busy") {
         setError("Still working on the last request.");
         return;
       }
-      if (!target) {
-        setError("Select an element or pick one from the page map first.");
+      const isNew = chatting || creates(text, target !== null);
+      if (!target && !isNew) {
+        setError("Select what to change first, or ask for something new.");
         return;
       }
-      onPrompt(text);
+      (isNew ? onCreate : onPrompt)(text);
       setValue("");
       // Hand the keyboard back so the preview's K / B / X work straight away. Cmd+K returns here.
-      input.current?.blur();
+      // A conversation goes on.
+      if (!isNew) input.current?.blur();
       return;
     }
     const [rawName, ...rest] = text.slice(1).split(" ");
@@ -194,7 +207,7 @@ export default function CommandBar({
 
   const team = runtimeConfig().team;
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
-  const placeholder = target ? `Describe a change, or type / for commands` : "Select something, or type / for commands";
+  const placeholder = chatting ? "Answer the AI" : target ? `Describe a change, or type / for commands` : "Select something, or say what to add";
 
   return (
     <div
@@ -256,7 +269,7 @@ export default function CommandBar({
                 </button>
               ))}
             </span>
-            <span className="truncate text-white/50">{target ? `Editing: ${target}` : "Nothing selected"}</span>
+            <span className="truncate text-white/50">{chatting ? "New component" : target ? `Editing: ${target}` : "Nothing selected"}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-2">
             {canSpeak && (
@@ -288,6 +301,7 @@ export default function CommandBar({
           </span>
         </div>
 
+        <div ref={chatSlot} />
         <div className="flex items-center gap-2">
           <CommandIcon size={15} className="shrink-0 text-white/40" />
           <input
@@ -344,6 +358,7 @@ export default function CommandBar({
               )}
             </p>
           ) : (
+            !chatting &&
             CHIPS.map((chip) => (
               <button
                 key={chip}

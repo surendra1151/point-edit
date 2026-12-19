@@ -24,8 +24,10 @@ import { suggestCodeChange } from "../codeChange.js";
 import { unifiedDiff } from "../diff.js";
 import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "../handler.js";
 import { compileUtilities } from "../tailwind.js";
+import { converse } from "./chat.js";
 import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, isElementSpec } from "./elements.js";
 import { jsxAt, moveJsx, type Spot } from "./move.js";
+import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, previewUrl } from "./store.js";
@@ -106,6 +108,7 @@ function readAnswer(content: string): { name: string; summary: string; code: str
 export function createComposeService(root: string, config: ProviderConfig, apply: ReturnType<typeof createApplyService>) {
   const drafts = new Map<string, State>();
   const store = createDraftStore(root);
+  const pageContext = createPageContext(root, () => projectComponents(root, `${folderFor().folder}/New.tsx`));
   const all = () => [...drafts.values()].map((s) => s.draft);
   const save = () => {
     for (const d of all()) {
@@ -288,7 +291,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   }
 
   /** The opening of a drafting conversation: the project's context and what to build. */
-  function briefing(sample: string, description: string, name?: string, nearFile?: string | null) {
+  function briefing(sample: string, description: string, name?: string, nearFile?: string | null, details?: string) {
     const context = gatherCodeContext(root, path.resolve(root, sample), description);
     const reusable = projectComponents(root, sample);
     const messages: ChatMessage[] = [
@@ -304,6 +307,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           `The file will be ${path.posix.dirname(sample)}/<Name>${path.extname(sample)}.`,
           name ? `Name it ${name}.` : "",
           `Describe it: ${description.slice(0, 1000)}`,
+          details ? `More about it, from the person who asked:\n${details.slice(0, 1500)}` : "",
         ]
           .filter(Boolean)
           .join("\n\n"),
@@ -312,13 +316,13 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return { messages, reusable };
   }
 
-  async function newDraft(description: string, name?: string, near?: string): Promise<ComposeResponse> {
+  async function newDraft(description: string, name?: string, near?: string, details?: string): Promise<ComposeResponse> {
     if (!description?.trim()) return { ok: false, error: "Describe the component first." };
     if (name && !NAME.test(name)) return { ok: false, error: "The name must be PascalCase, like PricingCard." };
     const { folder, ext, nearFile } = folderFor(near);
     const fileFor = (n: string) => `${folder}/${n}${ext}`;
-    const { messages, reusable } = briefing(fileFor(name ?? "NewComponent"), description, name, nearFile);
-    const result = await generate(messages, description, name ?? null, fileFor);
+    const { messages, reusable } = briefing(fileFor(name ?? "NewComponent"), description, name, nearFile, details);
+    const result = await generate(messages, details ? `${description}\n${details}` : description, name ?? null, fileFor);
     if (!result.ok) return { ok: false, error: result.error, checks: result.checks };
     const id = newId(result.name);
     const draft: Draft = {
@@ -897,7 +901,11 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     try {
       switch (request?.action) {
         case "draft":
-          return await newDraft(request.description, request.name, request.near);
+          return await newDraft(request.description, request.name, request.near, request.details);
+        case "chat": {
+          const draft = request.draftId ? (drafts.get(request.draftId)?.draft ?? "gone") : null;
+          return await converse(config, pageContext, request, draft);
+        }
         case "revise":
           return await revise(request.draftId, request.request);
         case "list":

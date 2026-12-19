@@ -187,6 +187,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
   const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
   const [draftsVersion, setDraftsVersion] = useState(0);
+  /** Said in the command bar; the canvas's conversation takes it from there. */
+  const [creating, setCreating] = useState<{ text: string; fresh?: boolean } | null>(null);
+  const [chat, setChat] = useState<"open" | "busy" | null>(null);
+  const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null);
   // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
@@ -644,6 +648,15 @@ export default function PointEditOverlay({ onExit }: Props) {
       else void askAI(text);
     },
     [selection, answer, askAI],
+  );
+
+  const create = useCallback(
+    (text: string, fresh?: boolean) => {
+      if (!runtimeConfig().composeEndpoint) return notify("That needs the dev server with AI on.");
+      setOnCanvas(true);
+      setCreating({ text, fresh });
+    },
+    [notify, setOnCanvas],
   );
 
   // Leaving Dev Mode always unfreezes the page.
@@ -1104,6 +1117,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             );
         },
       },
+      { name: "create", hint: "A new component, with AI", arg: "text", run: (text) => create(text, true) },
       { name: "parent", hint: "Select the parent element", needsSelection: true, run: goToParent },
       {
         name: "all",
@@ -1156,6 +1170,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       frozen,
       voiceOut,
       toggleVoice,
+      create,
       onCanvas,
       setOnCanvas,
       goToComponent,
@@ -1199,9 +1214,14 @@ export default function PointEditOverlay({ onExit }: Props) {
             onQueryChange={setMapQuery}
             onShowPage={() => setOnCanvas(false)}
             rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
-            onReview={(job, ids) => setComposeJob({ job, ids, written: false, key: Date.now() })}
-            hiddenDrafts={composeJob?.written ? composeJob.ids : []}
+            onReview={(job, ids) => setComposeJob(job && { job, ids, written: false, key: Date.now() })}
+            open={composeJob}
             draftsVersion={draftsVersion}
+            creating={creating}
+            onCreating={() => setCreating(null)}
+            onChat={setChat}
+            chatSlot={chatSlot}
+            onSay={(text) => voiceRef.current && say(text)}
           />
         </Suspense>
       ) : (
@@ -1309,18 +1329,8 @@ export default function PointEditOverlay({ onExit }: Props) {
           <CodeChangeCard
             key={composeJob.key}
             job={composeJob.job}
+            spent={composeJob.written ? composeJob.ids : undefined}
             onClose={() => {
-              // Written drafts are real components now: drop them from the canvas.
-              const endpoint = runtimeConfig().composeEndpoint;
-              if (composeJob.written && endpoint) {
-                for (const draftId of composeJob.ids) {
-                  void fetch(endpoint, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "discard", draftId }),
-                  }).catch(() => {});
-                }
-              }
               setComposeJob(null);
               // Only a write changes which drafts exist.
               if (composeJob.written) setDraftsVersion((v) => v + 1);
@@ -1340,6 +1350,9 @@ export default function PointEditOverlay({ onExit }: Props) {
         commands={commands}
         componentNames={componentNames}
         onPrompt={prompt}
+        onCreate={create}
+        chat={chat}
+        chatSlot={setChatSlot}
         voiceOut={voiceOut}
         onToggleVoice={toggleVoice}
         busy={thinking !== null}

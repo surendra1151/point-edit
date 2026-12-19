@@ -18,6 +18,7 @@ export { applyEdits } from "./code/edits.js";
 export { PATTERNS, patternFor } from "./code/patterns.js";
 export { reviewChange, REVIEW_SYSTEM_PROMPT } from "./code/review.js";
 export { createComposeService, classCandidates, draftDir, DRAFT_SYSTEM_PROMPT } from "./compose/service.js";
+export { readTurn } from "./compose/chat.js";
 export { placeJsx, exportKind, importPath } from "./compose/place.js";
 export { moveJsx } from "./compose/move.js";
 export { elementJsx, blankComponent, ELEMENT_TEMPLATES } from "./compose/elements.js";

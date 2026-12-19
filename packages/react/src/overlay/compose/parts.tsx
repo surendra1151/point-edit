@@ -22,25 +22,35 @@ type DragOptions = {
   resolve: DropResolver;
   onSelect: (el: Element) => void;
   onMove?: (el: Element, drop: PartDrop) => void;
-  /** Dragged while Move is off. */
+  /** A drag while Move is off moves the view. */
+  onPan: (dx: number, dy: number) => void;
+  /** The selected part was dragged while Move is off. */
   onStill?: () => void;
 };
 
 const THRESHOLD = 5;
 
-/** Pointer handlers for a layer over the component: a click selects; with Move on, a drag moves the part (or the selected one around it). */
-export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove, onStill }: DragOptions) {
-  const start = useRef<{ x: number; y: number; part: Element; el: Element | null } | null>(null);
+/** Pointer handlers for a layer over the component: a click selects; a drag moves the view or, with Move on, the part (or the selected one around it). */
+export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove, onPan, onStill }: DragOptions) {
+  const start = useRef<{ x: number; y: number; part: Element | null; el: Element | null } | null>(null);
+  /** Where the pointer was last, while a drag moves the view. */
+  const last = useRef<{ x: number; y: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+  /** The view the hint about Move was given in: once each is enough. */
+  const hinted = useRef<string | null>(null);
   const [drag, setDrag] = useState<{ el: Element; x: number; y: number; flip: boolean } | null>(null);
   const [movingIn, setMovingIn] = useState<string | null>(null);
   const moving = Boolean(onMove) && movingIn === id;
   const options = (el: Element, flip: boolean) => ({ moving: el, from: start.current ?? undefined, flip });
   const end = () => {
     start.current = null;
+    last.current = null;
     setDrag(null);
+    setPanning(false);
   };
   return {
     drag,
+    panning,
     /** For the toolbar's Move button; absent when nothing here can be moved. */
     move: onMove && { on: moving, toggle: () => setMovingIn(moving ? null : id) },
     insertion: drag && resolve(drag.x, drag.y, options(drag.el, drag.flip)),
@@ -48,28 +58,46 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
       onPointerDown(e: React.PointerEvent) {
         if (e.button !== 0) return;
         const part = hit(e.clientX, e.clientY);
-        if (!part) return;
         const top = root();
         // Like a design tool: dragging inside the selected part moves the whole of it.
-        const el = selected && selected !== top && selected.contains(part) ? selected : taggedAt(part);
+        const el = selected && selected !== top && selected.contains(part) ? selected : part && taggedAt(part);
         start.current = { x: e.clientX, y: e.clientY, part, el: !el || el === top ? null : freeHolder(el) };
         e.currentTarget.setPointerCapture(e.pointerId);
       },
       onPointerMove(e: React.PointerEvent) {
         const s = start.current;
-        if (!s?.el || !moving) return;
+        if (!s) return;
+        if (!moving) {
+          // Positions are safe until Move is on, so a drag moves the view.
+          if (!last.current && Math.hypot(e.clientX - s.x, e.clientY - s.y) < THRESHOLD) return;
+          const from = last.current ?? s;
+          last.current = { x: e.clientX, y: e.clientY };
+          setPanning(true);
+          onPan(e.clientX - from.x, e.clientY - from.y);
+          return;
+        }
+        if (!s.el) return;
         if (drag || Math.hypot(e.clientX - s.x, e.clientY - s.y) >= THRESHOLD)
           setDrag({ el: s.el, x: e.clientX, y: e.clientY, flip: e.altKey });
       },
       onPointerUp(e: React.PointerEvent) {
         const s = start.current;
         const moved = drag;
+        const panned = last.current !== null;
         const drop = s && moved && resolve(e.clientX, e.clientY, options(moved.el, e.altKey));
         end();
         if (!s) return;
+        if (panned) {
+          // Dragging the selected part may have been meant to move it.
+          const own = selected && selected !== root() && s.part && selected.contains(s.part);
+          if (onMove && own && hinted.current !== id) {
+            hinted.current = id;
+            onStill?.();
+          }
+          return;
+        }
         if (!moved) {
-          onSelect(s.part);
-          if (s.el && onMove && !moving && Math.hypot(e.clientX - s.x, e.clientY - s.y) >= THRESHOLD * 3) onStill?.();
+          if (s.part) onSelect(s.part);
           return;
         }
         if (drop) onMove?.(moved.el, drop);
@@ -117,7 +145,7 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const tool =
   "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-35";
 
-export const MOVE_IS_OFF = "Selected, not moved. To change positions, turn on Move at the top first.";
+export const MOVE_IS_OFF = "That moved the view. To move the part itself, turn on Move at the top first.";
 
 export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: boolean; toggle: () => void } }) {
   return (

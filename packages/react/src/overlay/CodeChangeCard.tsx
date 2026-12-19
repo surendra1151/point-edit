@@ -35,6 +35,8 @@ export type CodeJob = {
   run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
   /** Measured in the page before writing (a new element's fit). A failure blocks Write until you choose to place it anyway. */
   layout?: CodeCheck;
+  /** Offered instead of writing: put it somewhere else. */
+  elsewhere?: () => void;
   /** Checked after writing: what the change broke in the layout, if anything. */
   afterWrite?: () => Promise<string[]>;
 };
@@ -42,6 +44,8 @@ export type CodeJob = {
 type Props = {
   offer?: CodeOffer;
   job?: CodeJob;
+  /** Drafts this wrote to the project: gone from the canvas once it closes. */
+  spent?: string[];
   onClose: () => void;
   onWritten: (summary: string) => void;
   onUndone?: () => void;
@@ -121,7 +125,19 @@ export const planPrompt = (plan: Pick<Plan, "summary" | "files">) =>
 
 const button = "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold";
 
-export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndone }: Props) {
+export default function CodeChangeCard({ offer, job, spent, onClose: close, onWritten, onUndone }: Props) {
+  const onClose = () => {
+    // Written drafts are real components now: drop them from the canvas.
+    const endpoint = runtimeConfig().composeEndpoint;
+    for (const draftId of (endpoint && spent) || []) {
+      void fetch(endpoint!, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "discard", draftId }),
+      }).catch(() => {});
+    }
+    close();
+  };
   // A code change starts at once: the diff review before anything is written is the check.
   const [state, setState] = useState<Stage>({ stage: job || offer ? "working" : "offer" });
   const [anyway, setAnyway] = useState(false);
@@ -381,8 +397,20 @@ export default function CodeChangeCard({ offer, job, onClose, onWritten, onUndon
                 </button>
               </span>
             )}
+            {job?.elsewhere && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  job.elsewhere?.();
+                }}
+                className={`${button} text-white/70 hover:bg-white/10`}
+              >
+                Somewhere else
+              </button>
+            )}
             <button type="button" onClick={onClose} className={`${button} text-white/70 hover:bg-white/10`}>
-              Discard
+              {job?.elsewhere ? "Keep as draft" : "Discard"}
             </button>
             <button
               type="button"
