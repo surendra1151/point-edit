@@ -41,8 +41,12 @@ export default function Highlighter({ elements, variant, label }: Props) {
           >
             {i === 0 && label && (
               <span
-                className={`absolute left-[-1px] whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] leading-4 shadow ${LABEL_STYLES[variant]}`}
-                style={labelAbove ? { bottom: "100%", marginBottom: 2 } : { top: 2, left: 2 }}
+                className={`absolute whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] leading-4 shadow ${LABEL_STYLES[variant]}`}
+                style={{
+                  ...(labelAbove ? { bottom: "100%", marginBottom: 2 } : { top: 2 }),
+                  // Near the right edge it grows to the left.
+                  ...(b.x > window.innerWidth * 0.6 ? { right: -1 } : { left: -1 }),
+                }}
               >
                 {label}
               </span>

@@ -3,7 +3,7 @@ import path from "node:path";
 import type * as t from "@babel/types";
 import type { DesignComponent, DesignStyle, DesignUse } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
-import { names } from "../compose/users.js";
+import { createFinder } from "../compose/users.js";
 import { hashOf } from "../compose/share.js";
 import { projectFiles, readAppTheme, statements, withoutComments, type AppTheme } from "./theme.js";
 import { opensClass, styleOf, writtenValue, type Found } from "./styles.js";
@@ -372,14 +372,14 @@ export function createScanner(root: string) {
       byFile.set(c.file, [...(byFile.get(c.file) ?? []), c]);
       byName.set(c.name, [...(byName.get(c.name) ?? []), c]);
     }
+    const fileNamed = createFinder([...byFile.keys()]);
     for (const { file, facts } of all) {
       const resolved = new Map<string, Scan["components"][number] | undefined>();
       const find = (local: string) => {
         const from = facts.imports.get(local);
         if (!from) return byFile.get(file)?.find((c) => c.name === local);
-        for (const [target, list] of byFile) {
-          if (names(from.from, file, target)) return list.find((c) => c.exported === from.name);
-        }
+        const target = fileNamed(from.from, file);
+        if (target) return byFile.get(target)!.find((c) => c.exported === from.name);
         // Through an index file that passes it on, if only one component has that name.
         const same = byName.get(from.name === "default" ? local : from.name) ?? [];
         return same.length === 1 && /^(?:\.|\/|[@~]\/|src\/)/.test(from.from) ? same[0] : undefined;

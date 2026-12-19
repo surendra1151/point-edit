@@ -31,7 +31,7 @@ import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { Thumbnail } from "./Thumbnail";
-import { isTyping } from "../inspect/events";
+import { isTyping, onKeyDown } from "../inspect/events";
 import { draftIdOf, sourceOf } from "../inspect/componentInfo";
 import type { CodeJob } from "./CodeChangeCard";
 import {
@@ -95,6 +95,8 @@ const REBUILD_DELAY = 400;
 const ROOT_STAYS = "This is the root of the page, so it can't be deleted. Select something inside it.";
 const REFRESH_MS = 700;
 const MIN_ZOOM = 0.08;
+/** A card's title can be read from here. */
+const READABLE = 0.45;
 const MAX_ZOOM = 2.5;
 // Room for the toolbar above and the command bar below.
 const TOP = 72;
@@ -644,7 +646,14 @@ export default function Canvas({
         const r = await compose(body);
         if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
           upsert(r.draft);
-          setNote(`Added the ${what}.${matched && !request ? " It copies the look of a similar element on the page." : ""}`);
+          const look = request
+            ? ""
+            : runtimeConfig().tailwind === false
+              ? " It has the page's plain look: select it and say how it should look."
+              : matched
+                ? " It copies the look of a similar element on the page."
+                : "";
+          setNote(`Added the ${what}.${look}`);
         } else setNote(r.ok ? null : r.error);
       };
       if (request) return void run();
@@ -1142,8 +1151,12 @@ export default function Canvas({
     const w = shownDrafts.length ? laneX + DRAFT_W : board.width;
     const h = Math.max(board.height, shownDrafts.length * (DRAFT_SLOT + DRAFT_GAP));
     const k = clamp(Math.min(1, a.width / w, a.height / h));
+    // Too small to read: a search shows its first match instead of every way to it.
+    const q = query.trim().toLowerCase();
+    const hit = q && k < READABLE ? board.cards.find((c) => c.node.label.toLowerCase().includes(q)) : undefined;
+    if (hit) return setView({ k: READABLE, x: a.left + a.width / 2 - (hit.x + CARD_W / 2) * READABLE, y: a.top + a.height / 2 - (hit.y + CARD_H / 2) * READABLE });
     setView({ k, x: a.left + (a.width - w * k) / 2, y: a.top + Math.max(0, (a.height - h * k) / 2) });
-  }, [board, area, shownDrafts.length, laneX]);
+  }, [board, area, shownDrafts.length, laneX, query]);
 
   // Fit when the canvas opens and whenever you enter or leave a component. Until you pan or
   // zoom yourself, keep fitting as the page finishes rendering and the board grows.
@@ -1313,13 +1326,14 @@ export default function Canvas({
   // Delete, Cmd/Ctrl+D and Cmd/Ctrl+Z on the part selected at full size.
   const openTools = openDraft ? toolsFor(draftRootEl(openDraft.id, true), openDraft) : focusCard && focusEl ? toolsFor(focusEl) : undefined;
   useEffect(() => {
-    if (!composeOn || deletion || sharing || mode === "design") return;
+    if (deletion || sharing) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       // Undo always answers: what it undid, or that there's nothing to undo.
       if (mod && !e.shiftKey && key === "z") edits.undo();
+      else if (!composeOn || mode === "design") return;
       else if (mod && !e.shiftKey && key === "d") {
         if (openTools?.onDuplicate) openTools.onDuplicate();
         else setNote("Select a part inside the screen to duplicate it.");
@@ -1333,8 +1347,7 @@ export default function Canvas({
       } else return;
       e.preventDefault();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return onKeyDown(onKey);
   });
 
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
@@ -1510,7 +1523,13 @@ export default function Canvas({
       </div>
 
       {mode === "design" && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <p role="status" className="absolute inset-0 grid place-items-center bg-[#18181b] text-xs text-white/60">
+              Opening the design system…
+            </p>
+          }
+        >
           <DesignView
             query={query}
             onPage={components}
@@ -1519,6 +1538,7 @@ export default function Canvas({
             top={(toolbar.current?.offsetHeight ?? 40) + 32}
             right={rightInset}
             onReview={(job) => onReview(job, [])}
+            say={setNote}
             onNewComponent={
               composeOn
                 ? () => {

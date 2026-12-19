@@ -5,7 +5,7 @@ import { can } from "../../config";
 import { openInEditor } from "../../inspect/openSource";
 import { Dialog, dialogButton } from "../compose/Dialog";
 import { ApproveButton, isStyle, label, likeLabel, times, type Item } from "./items";
-import { ChangeForm, NameField, PickStyle, ValueField, type OnChange } from "./StyleForms";
+import { ChangeForm, hasTheme, isName, NameField, NO_THEME, PickStyle, swapsFor, ValueField, type OnChange } from "./StyleForms";
 
 type Props = {
   item: Item;
@@ -120,7 +120,7 @@ type ChangeProps = { doing: Exclude<Doing, "look">; item: Item; styles: DesignSt
 function Change({ doing, item, styles, name, onChange, onBack, onClose }: ChangeProps) {
   const [value, setValue] = useState(isStyle(item) ? item.value : "");
   const [newName, setNewName] = useState("");
-  const [other, setOther] = useState((isStyle(item) && item.like) || "");
+  const [other, setOther] = useState((isStyle(item) && swapsFor(styles, item).find((s) => s.name === item.like)?.name) || "");
   const form = { onChange, onCancel: onBack };
 
   if (!isStyle(item) || doing === "delete") {
@@ -171,9 +171,9 @@ function Change({ doing, item, styles, name, onChange, onBack, onClose }: Change
     return (
       <Dialog key="name" title={`Add ${name} to your theme`} border="border-white/20" onClose={onClose}>
         <p id="pe-dialog-text" className="mt-2 text-white/75">
-          Give it a name, and the places that write it out use the name instead.
+          {hasTheme() ? "Give it a name, and the places that write it out use the name instead." : NO_THEME}
         </p>
-        <ChangeForm {...form} go="Review change" ready={Boolean(newName.trim())} change={() => ({ do: "create", kind, name: newName.trim(), value: item.value, instead: item.name })}>
+        <ChangeForm {...form} go="Review change" ready={hasTheme() && isName(newName)} change={() => ({ do: "create", kind, name: newName.trim(), value: item.value, instead: item.name })}>
           <NameField kind={kind} name={newName} onName={setNewName} />
         </ChangeForm>
       </Dialog>

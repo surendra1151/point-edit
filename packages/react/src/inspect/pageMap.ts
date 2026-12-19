@@ -163,9 +163,10 @@ const ROLE_LANDMARKS: Record<string, string> = {
 function isRepeatedBlock(el: Element): boolean {
   const id = el.getAttribute(POINT_EDIT.attr);
   const parent = el.parentElement;
-  if (!id || !parent || el.children.length === 0) return false;
-  const twins = Array.from(parent.children).filter((c) => c.getAttribute(POINT_EDIT.attr) === id).length;
-  return twins >= 2 && el.querySelectorAll("*").length >= 3;
+  if (!id || !parent) return false;
+  // One with structure makes them all blocks: an empty cell in a row is still a cell.
+  const twins = Array.from(parent.children).filter((c) => c.getAttribute(POINT_EDIT.attr) === id);
+  return twins.length >= 2 && twins.some((t) => t.querySelectorAll("*").length >= 3);
 }
 
 function blockLabel(el: Element): string {

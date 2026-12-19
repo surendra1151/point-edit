@@ -9,7 +9,7 @@ Allowed ops:
 - {"op":"setText","text":"..."} only when the user asks to change the wording.
 
 Rules:
-1. When "tailwind" is true, express changes as Tailwind CSS v4 utility classes, because they get written back to the source file. Use setStyle only for what utilities cannot express.
+1. When "tailwind" is true, express changes as Tailwind CSS v4 utility classes, because they get written back to the source file. Use setStyle only for what utilities cannot express. When it is false, use setStyle only: class names you add would have no CSS.
 2. When you add a class that conflicts with an existing one (p-5 vs p-6, text-sm vs text-lg, shadow-sm vs shadow-lg, bg-white vs bg-slate-50), remove the old one in the same patch.
 3. Keep the element's existing design language (colours, radius scale, spacing) unless asked to change it. Make the smallest change that clearly fulfils the request; it must be visible.
 4. Text must keep WCAG AA contrast (4.5:1, or 3:1 for large text) against its background.

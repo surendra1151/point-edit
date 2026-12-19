@@ -14,7 +14,7 @@ import { Checklist } from "../CodeChangeCard";
 import DraftPreview, { FRAME_W } from "./DraftPreview";
 import { sourceOf } from "../../inspect/componentInfo";
 import type { DropResolver } from "../FocusView";
-import { isTyping } from "../../inspect/events";
+import { isTyping, onKeyDown } from "../../inspect/events";
 import { partAt } from "./elements";
 import { dropAt, type DropOptions } from "./free";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
@@ -298,8 +298,7 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
   const places = placesFor(target);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return onKeyDown(onKey);
   }, [onClose]);
   const left = Math.min(at.x, window.innerWidth - 300);
   const top = Math.min(at.y, window.innerHeight - 300);
@@ -508,8 +507,7 @@ export function DraftFocus(props: DraftFocusProps) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !isTyping(e) && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return onKeyDown(onKey);
   }, [onClose]);
   return (
     <div className="absolute inset-0" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>

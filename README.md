@@ -140,7 +140,7 @@ Select a part in a full-size view, on the page or in a draft, and change it righ
 - **Delete a whole component** from its card's `…` menu, or with the same key and button when it's selected. You choose: take it off the page and keep its file, or delete the file too, after a warning that you lose the component entirely. The file always stays while anything else uses it. The page's root can't be deleted.
 - **Delete a draft** from its card, or at full size.
 - **Duplicate** it with `Cmd/Ctrl+D` or the copy button. The copy goes right after it.
-- **Change its text** by double-clicking the words. `Enter` or a click elsewhere saves, `Esc` doesn't. Text passed to a component (`<Card label="Total" />`) is changed where it's passed.
+- **Change its text** by double-clicking the words. On the live page that's kept as a change, like any other, and text that comes from a prop says so instead. `Enter` or a click elsewhere saves, `Esc` doesn't. Text passed to a component (`<Card label="Total" />`) is changed where it's passed.
 - **Resize** it by dragging its edges or corner. Sizes snap to the Tailwind scale, and to `w-full` at the container's edge.
 
 The change is checked, then written at once; **Undo** or `Cmd/Ctrl+Z` takes it back. When it would break the code, nothing is written and you see why. Items made from a list and text that comes from data are changed in the code instead. If the code is shared by several copies on the page, they all change, and the message says how many. This needs AI turned on in the plugin options, though no AI is used.
@@ -155,13 +155,13 @@ Select anything and press **Edit** on its code (or double-click it) to change th
 
 - **Component or whole file.** It opens on the selected component with the element's lines marked; **Whole file** shows imports, types and helpers too. Drafts work the same way.
 - **Save** (Cmd/Ctrl+S) runs the parse, type, lint, React, safety and accessibility checks, writes the file, and the page hot-reloads. A syntax error is never written. Other problems are marked on their lines and wait for **Save anyway**. **Undo save** puts the file back.
-- **Nothing gets lost.** Unsaved edits survive a reload. If the file changed on disk since you opened it, you choose which version to keep. If a save stops the file compiling or blanks the page, the file is put back and your text stays in the editor.
+- **Nothing gets lost.** Unsaved edits survive a reload, and Dev Mode opens again after one if it was open. While a big app loads, a note at the bottom says so. If the file changed on disk since you opened it, you choose which version to keep. If a save stops the file compiling or blanks the page, the file is put back and your text stays in the editor.
 
 ### Apply to code and Send to editor
 
 Kept changes collect in the **Changes** tab (or type `/changes`).
 
-- **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, and plain text. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
+- **Apply to code** (`/apply`) shows a diff of every file first; nothing is written until you confirm. The dev server edits only the characters that change, so formatting and comments stay as they are. It writes class names in `className="…"`, template strings and `cn()`/`clsx()` string arguments, plain text, and the CSS of a `styled` component in the same file. After writing, the page hot-reloads and the overlay checks that it shows each change. **Undo apply** restores the files, unless you edited them since.
 - **New components, by talking to the AI.** Click **New component**, or just say it in the command bar ("create a pricing card"). The AI gets your page first: its components, the project's rules, styles and reusable components, and the code of the components you select or mention. Then it decides after each message whether it knows enough. If not, it asks one thing at a time, right in the command bar, with a few replies to click; where it goes (or that it stays a draft) is always settled with you. Say it all at once ("a pricing card with three plans, below the stats") and it asks nothing. The component is drafted through the same checks, repair loop and AI review as code changes, and shows up under **Drafts**: rendered for real with your page's CSS, with none of your source touched. Keep talking to change or move it ("make it denser", "put it below the stats"). Placing it opens the diff: write it, choose **Somewhere else**, or keep the draft. What the AI knows about the page and project is kept, word for word, until either changes, so nothing is read twice and providers that cache prompts can reuse it.
   - **Saved in your repo.** Each draft is a real component file in `.point-edit/drafts/`, with a JSON file of its details next to it, so two people adding drafts never edit the same file. Commit the folder to keep drafts, or edit them in your editor. A component file put there by any other tool is picked up as a draft. Tailwind scans the folder too; to keep draft classes out of your production CSS, add `@source not "../.point-edit";` to your stylesheet.
   - **Put it on the page.** Open any card's **⋯** menu: **Add beside…** (pick a component and where) or **Replace with…**. Or drag the link handle onto a card. Both are precise source edits with no AI. Beside or in place of a component, the edit goes in the file that uses it, so `<Sidebar />` gets its neighbour in `App.tsx`. The app's root component only takes things inside it, and one item of a list can't be changed alone.
@@ -218,7 +218,7 @@ The Vite dev server also serves an MCP endpoint, printed at startup. Connect you
 claude mcp add --transport http point-edit http://localhost:5173/__point-edit/mcp
 ```
 
-Cursor and Codex take the same URL as a streamable HTTP server. An agent on another computer (with `network: true`) also sends `Authorization: Bearer <token>`. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected; **Take back** withdraws it.
+Cursor and Codex take the same URL as a streamable HTTP server. An agent on another computer (with `network: true`) also sends `Authorization: Bearer <token>`. Nothing leaves the page until you click **Send to agent** on a kept change, or type `/agent <request>` with a part selected. **Changes** then shows it waiting; **Cancel** or **Take back** withdraws it.
 
 The agent gets two tools: `list_changes` (each change with its file, line, component chain, exact ops, scope and a source snippet) and `complete_change`. When the agent calls `complete_change`, the open page waits for the hot reload and checks the result: the agent is told "Verified", or exactly what is missing or what changed on other instances, so it can fix it. Endpoints refuse cross-origin requests and requests from other computers.
 
@@ -230,9 +230,10 @@ In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launche
 
 Inspecting, the code editor, deleting, duplicating, moving, text edits and AI code changes work with any styling. Some things are written as Tailwind classes, so without Tailwind:
 
-- A style change you keep from a preview stays a preview. Ask for it as a code change instead: `/code make the padding larger`.
-- Resizing by dragging and free placing are refused, with a note saying why.
-- New elements start without classes.
+- A style change is written into the element's `styled` component when that's CSS text in the same file (styled-components, Emotion, Linaria), with the same diff, checks and undo. It's refused, with the reason, when the styles live in another file or a stylesheet, the value depends on a prop, or other elements share the styled component. Dev Mode says so when you select the element, and again on the preview. Those changes go to your editor or agent, or ask for a code change: `/code make the padding larger`.
+- Resizing by dragging is refused, with a note saying why.
+- New elements go to the nearest place in the layout and start without classes, with the page's own look. The canvas says so; select one and describe how it should look.
+- The design system lists what your code uses, but adding or swapping named values needs a Tailwind theme, and it says so.
 
 Drafts live in `.point-edit/drafts/`. If your CSS-in-JS plugin only processes some folders (Linaria's `include`, for example), add that one, or drafts can't render in their preview.
 

@@ -29,9 +29,14 @@ export function keepUnsaved(edit: Unsaved | null) {
   }
 }
 
-/** After a reload, Dev Mode opens again by itself when it was open on unsaved edits. */
+/** Set while Dev Mode is open. The Vite plugin's loading note reads it too. */
+const OPEN = "pe:open";
+const reloaded = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
+
+/** Dev Mode opens again by itself after a reload (the dev server makes some) when it was open, and wherever it has unsaved edits. */
 export const reopensForEdit = () => {
   try {
+    if (reloaded() && sessionStorage.getItem(OPEN) === "1") return true;
     return unsavedEdit() !== null && sessionStorage.getItem(PAUSED) === null;
   } catch {
     return false;
@@ -39,8 +44,13 @@ export const reopensForEdit = () => {
 };
 export function rememberOpen(open: boolean) {
   try {
-    if (open) sessionStorage.removeItem(PAUSED);
-    else sessionStorage.setItem(PAUSED, "1");
+    if (open) {
+      sessionStorage.removeItem(PAUSED);
+      sessionStorage.setItem(OPEN, "1");
+    } else {
+      sessionStorage.setItem(PAUSED, "1");
+      sessionStorage.removeItem(OPEN);
+    }
   } catch {
     // As above.
   }

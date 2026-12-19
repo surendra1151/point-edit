@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApplyService, createComposeService } from "../src/index";
-import { rendersOf } from "../src/compose/users";
+import { createFinder, names, rendersOf } from "../src/compose/users";
 
 /** A tab that only renders other components: nothing on the page carries its file. */
 const TAB = `import { Panel } from "@/ui/Panel";
@@ -57,5 +57,15 @@ describe("a component whose parent has no HTML of its own", () => {
   it("isn't guessed when it's used in more than one place", async () => {
     write("src/settings/Tab.tsx", TAB.replace("<Look />", "<Look />\n    <Look />"));
     expect(await add()).toMatchObject({ ok: false, error: expect.stringContaining("used in 2 places") });
+  });
+});
+
+describe("createFinder", () => {
+  it("finds the same file as asking about each in turn", () => {
+    const files = ["src/ui/Panel.tsx", "src/Panel.tsx", "src/ui/index.ts", "lib/ui/Panel/index.tsx", "src/settings/Look.tsx", "index.tsx", "packages/x/src/Card.tsx"];
+    const specs = ["./Panel", "../Panel", "./ui", "./ui/index", "@/ui/Panel", "~/settings/Look", "ui/Panel", "Panel", "src/Card", "x/src/Card.tsx", "/src/Panel.tsx", "react", "@/nope", "./Look?raw", "@/ui", "..", "."];
+    const find = createFinder(files);
+    for (const from of ["src/App.tsx", "src/settings/Tab.tsx", "main.tsx"])
+      for (const spec of specs) expect([spec, from, find(spec, from)]).toEqual([spec, from, files.find((f) => names(spec, from, f))]);
   });
 });

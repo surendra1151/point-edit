@@ -44,7 +44,9 @@ import {
   createDesignService,
   createEditor,
   suggestPatch,
+  usesTailwind,
   writeCodeChange,
+  DEFAULT_MODEL,
 } from "@point-edit/server";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 import { accessToken, hasAccess, isLocal, unlockByLink } from "./access.js";
@@ -130,6 +132,10 @@ export type PointEditRuntimeConfig = {
   branch: string;
   /** Where the overlay sends AI requests; absent when AI is off. */
   aiEndpoint?: string;
+  /** Dev only: the model behind it, or the built-in demo answers when there's no key. */
+  ai?: { model: string; demo?: boolean };
+  /** Dev only: whether the project uses Tailwind (or classes like it), which decides how style changes are written. */
+  tailwind?: boolean;
   /** Dev only: compiles CSS for utilities the app's stylesheet lacks. */
   cssEndpoint?: string;
   /** Dev only: plans, writes and undoes Apply to code. */
@@ -434,6 +440,26 @@ const LOCKED = "From another computer, Point-and-Edit needs the access token: op
 /** Safe to embed in an inline <script>. */
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
+/**
+ * A big app can stay blank for many seconds while it loads, and Dev Mode with it. When Dev Mode was
+ * open in this tab, the page says what it's waiting for until Dev Mode is back. Runs before the app.
+ */
+const LOADING_NOTE = `(function(){try{
+if(!new URLSearchParams(location.search).has("pointedit")&&sessionStorage.getItem("pe:open")!=="1")return;
+var from=Date.now(),loaded=0,note=null;
+var timer=setInterval(function(){
+  var now=Date.now(),page=document.documentElement;
+  if(!loaded&&document.readyState==="complete")loaded=now;
+  if(page.hasAttribute("data-pe-active")||(loaded&&now-loaded>60000)){clearInterval(timer);if(note)note.remove();return}
+  if(now-from<800)return;
+  if(!note){
+    note=document.createElement("div");note.id="pe-loading";note.setAttribute("role","status");
+    note.style.cssText="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;padding:8px 14px;border-radius:10px;border:1px solid rgba(251,191,36,.5);background:#0a0a0a;color:#fcd34d;font:500 12px/1.4 system-ui,sans-serif";
+    page.appendChild(note);
+  }
+  note.textContent="Loading your app\u2026 "+Math.round((now-from)/1000)+" s. Dev Mode opens when it's ready.";
+},100)}catch(e){}})();`;
+
 export default function pointEdit(options: PointEditOptions = {}): Plugin {
   const { repoUrl, branch = "main", tagInProduction = false, network = false, ai = {}, aiEndpoint } = options;
   const { enabled = true, production = false, teams } = options;
@@ -444,6 +470,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     return team;
   };
   let config: ResolvedConfig;
+  /** Shown in Dev Mode, so it's clear who answers. Never the key. */
+  let answeredBy: PointEditRuntimeConfig["ai"];
 
   return {
     name: "point-edit",
@@ -470,6 +498,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
               baseUrl: ai.baseUrl ?? env.POINT_EDIT_BASE_URL ?? process.env.POINT_EDIT_BASE_URL,
               demo: ai.demo,
             };
+      if (provider?.apiKey) answeredBy = { model: provider.model ?? DEFAULT_MODEL };
+      else if (provider && provider.demo !== false) answeredBy = { model: "demo", demo: true };
 
       // The endpoints read and write the project: only this computer gets in, or with `network`,
       // whoever holds the access token.
@@ -500,15 +530,20 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       // Agents on other computers need the token, so a browser that's in may show it.
       guarded(DEV_SESSION_ENDPOINT, (_req, res) => sendJson(res, 200, { ok: true, team: team.name, ...(token ? { token } : {}) }));
 
+      /** The same request on the same element gets the same answer, until "Try again" asks for another. */
+      const answers = new Map<string, AiResponse>();
       guarded(DEV_AI_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
-          const { context } = JSON.parse(await readBody(req)) as { context: ElementContext };
+          const { context, again } = JSON.parse(await readBody(req)) as { context: ElementContext; again?: boolean };
           // The browser never sends file contents; the dev server adds them from disk.
           const enriched: ElementContext = { ...context, sourceSnippet: sourceSnippet(root, context?.file, context?.line) };
-          const result: AiResponse = await suggestPatch(enriched, provider);
+          const key = JSON.stringify(enriched);
+          const result: AiResponse = (!again && answers.get(key)) || (await suggestPatch(enriched, provider, again === true));
+          if (result.ok) answers.set(key, result);
+          if (answers.size > 50) answers.delete(answers.keys().next().value!);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
           sendError(res, err);
@@ -751,6 +786,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         repoUrl,
         branch,
         aiEndpoint: config.command === "serve" ? (ai === false ? undefined : DEV_AI_ENDPOINT) : aiEndpoint,
+        ai: config.command === "serve" ? answeredBy : undefined,
+        tailwind: config.command === "serve" ? usesTailwind(config.root) : undefined,
         cssEndpoint: config.command === "serve" ? DEV_CSS_ENDPOINT : undefined,
         applyEndpoint: config.command === "serve" ? DEV_APPLY_ENDPOINT : undefined,
         agentEndpoint: config.command === "serve" ? DEV_AGENT_ENDPOINT : undefined,
@@ -767,6 +804,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           children: `window.__POINT_EDIT__=${toInlineJson(runtime)};`,
           injectTo: "head-prepend",
         },
+        ...(on && config.command === "serve" ? [{ tag: "script", children: LOADING_NOTE, injectTo: "head-prepend" as const }] : []),
       ];
     },
   };

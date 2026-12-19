@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
-import type { DesignChange, DesignStyle, StyleKind } from "@point-edit/core";
+import { STYLE_NAME, STYLE_NAME_RULE, type DesignChange, type DesignStyle, type StyleKind } from "@point-edit/core";
+import { runtimeConfig } from "../../config";
 import { Dialog, dialogButton } from "../compose/Dialog";
 import { label, writtenAs } from "./items";
 
@@ -86,7 +87,13 @@ export function ValueField({ kind, value, onValue }: { kind: StyleKind; value: s
   );
 }
 
+/** Named values live in a Tailwind theme. Without one there's nowhere to write them. */
+export const hasTheme = () => runtimeConfig().tailwind !== false;
+export const NO_THEME = "Named values are kept in a Tailwind theme, and this project doesn't have one. Change it where your app keeps its values.";
+export const isName = (name: string) => STYLE_NAME.test(name.trim());
+
 export function NameField({ kind, name, onName }: { kind: StyleKind; name: string; onName: (name: string) => void }) {
+  const bad = Boolean(name.trim()) && !isName(name);
   return (
     <label className="block text-white/75">
       Name
@@ -97,18 +104,31 @@ export function NameField({ kind, name, onName }: { kind: StyleKind; name: strin
         placeholder={EXAMPLE[kind][0]}
         spellCheck={false}
         autoComplete="off"
+        aria-invalid={bad || undefined}
         className={field}
       />
-      <span className="mt-1 block text-[11px] text-white/50">
-        You'll write it as <code>{writtenAs({ kind, name: name || EXAMPLE[kind][0], from: "app" })}</code>.
-      </span>
+      {bad ? (
+        <span role="alert" className="mt-1 block text-[11px] text-red-200">
+          {STYLE_NAME_RULE}
+        </span>
+      ) : (
+        <span className="mt-1 block text-[11px] text-white/50">
+          You'll write it as <code>{writtenAs({ kind, name: name || EXAMPLE[kind][0], from: "app" })}</code>.
+        </span>
+      )}
     </label>
   );
 }
 
+/** What can take a value's place: others with a name. One written out in the code (`[4px]`) has none to use. */
+export const swapsFor = (styles: DesignStyle[], not: DesignStyle) =>
+  hasTheme() ? styles.filter((s) => s.kind === not.kind && s.name !== not.name && s.from !== "code") : [];
+
 /** The other values of the theme, closest use first. */
 export function PickStyle({ text, styles, not, value, onValue }: { text: string; styles: DesignStyle[]; not: DesignStyle; value: string; onValue: (name: string) => void }) {
-  const others = styles.filter((s) => s.kind === not.kind && s.name !== not.name && s.from !== "code");
+  const others = swapsFor(styles, not);
+  if (!others.length)
+    return <p className="text-amber-200">{hasTheme() ? `There's no other named ${TITLE[not.kind]} to use instead. Add one first.` : NO_THEME}</p>;
   const rank = (s: DesignStyle) => (s.name === not.like ? 2 : s.approved ? 1 : 0);
   others.sort((a, b) => rank(b) - rank(a) || b.count - a.count || a.name.localeCompare(b.name));
   return (
@@ -135,11 +155,11 @@ export function NewStyle({ kind, onChange, onClose }: { kind: StyleKind; onChang
   return (
     <Dialog title={`New ${TITLE[kind]}`} border="border-white/20" onClose={onClose}>
       <p id="pe-dialog-text" className="mt-2 text-white/60">
-        It goes into your app's Tailwind theme. You see the change before it's written.
+        {hasTheme() ? "It goes into your app's Tailwind theme. You see the change before it's written." : NO_THEME}
       </p>
       <ChangeForm
         go="Review change"
-        ready={Boolean(name.trim() && value.trim())}
+        ready={hasTheme() && isName(name) && Boolean(value.trim())}
         change={() => ({ do: "create", kind, name: name.trim(), value })}
         onChange={onChange}
         onCancel={onClose}

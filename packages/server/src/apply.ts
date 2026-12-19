@@ -76,7 +76,7 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
   const plans = new Map<string, { at: number; changes: FileChange[] }>();
   const applied = new Map<string, FileChange[]>();
 
-  function plan(edits: SourceEdit[]): ApplyPlan {
+  function plan(edits: SourceEdit[], dry = false): ApplyPlan {
     const outcomes: EditOutcome[] = [];
     const byFile = new Map<string, SourceEdit[]>();
     for (const edit of edits) {
@@ -105,7 +105,7 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
       files.push({ file, ...unifiedDiff(file, before, result.code) });
     }
     const planId = randomUUID();
-    if (changes.length) remember(plans, planId, { at: Date.now(), changes });
+    if (changes.length && !dry) remember(plans, planId, { at: Date.now(), changes });
     return { planId, files, outcomes };
   }
 
@@ -226,7 +226,7 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
     try {
       if (request.action === "plan") {
         if (!Array.isArray(request.edits) || request.edits.length === 0) return { ok: false, error: "No changes to apply." };
-        return { ok: true, action: "plan", ...plan(request.edits.slice(0, 100)) };
+        return { ok: true, action: "plan", ...plan(request.edits.slice(0, 100), request.dry === true) };
       }
       if (request.action === "write") {
         const result = write(String(request.planId));

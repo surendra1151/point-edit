@@ -82,7 +82,7 @@ export function ResizeHandles({ el, box, scale, onResize }: HandlesProps) {
 }
 
 /** Words to change: the part that has them, how they show, and where. */
-export type Words = { el: Element; look: Element; from: string; rect: () => DOMRect };
+export type Words = { el: Element; look: Element; from: string; rect: () => DOMRect; node?: Text };
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -114,7 +114,7 @@ export function wordsAt(part: Element, x: number, y: number, toScreen: (r: DOMRe
   const el = look && taggedAt(look);
   if (!best || !look || !el) return null;
   const node = best;
-  return { el, look, from: squash(node.data), rect: () => rangeOf(node).getBoundingClientRect() };
+  return { el, look, from: squash(node.data), rect: () => rangeOf(node).getBoundingClientRect(), node };
 }
 
 type TextProps = {

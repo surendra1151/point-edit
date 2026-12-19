@@ -1,3 +1,6 @@
+import { isOverlayNode } from "./componentInfo";
+import { isTyping, keepKey } from "./events";
+
 /**
  * Keeps the host app from cancelling the overlay's own clicks.
  *
@@ -9,6 +12,12 @@
  * still hears about the click, and may close its menu as it would for any other.
  */
 const GUARDED = ["pointerdown", "mousedown", "touchstart", "pointerup", "mouseup", "touchend", "click"] as const;
+/**
+ * Keyboard and clipboard events stop at the overlay's edge. Outside it their
+ * target reads as a plain <div>, so an app with single-key shortcuts doesn't
+ * know the user is typing: "n" in the command bar would leave the page.
+ */
+const PRIVATE = ["keydown", "keypress", "keyup", "copy", "cut", "paste"] as const;
 const METHODS = ["stopPropagation", "stopImmediatePropagation", "preventDefault"] as const;
 
 export function shieldEvents(host: Element, shadow: ShadowRoot): () => void {
@@ -23,10 +32,24 @@ export function shieldEvents(host: Element, shadow: ShadowRoot): () => void {
     window.addEventListener(type, outside, true);
     shadow.addEventListener(type, inside, true);
   }
+  for (const type of PRIVATE) shadow.addEventListener(type, keepKey);
   return () => {
+    for (const type of PRIVATE) shadow.removeEventListener(type, keepKey);
     for (const type of GUARDED) {
       window.removeEventListener(type, outside, true);
       shadow.removeEventListener(type, inside, true);
     }
   };
+}
+
+/**
+ * While Dev Mode is open, keys pressed on the page are for Dev Mode, as clicks
+ * are: the app's shortcuts wait. Typing in one of the app's fields still works.
+ */
+export function holdKeys(): () => void {
+  const hold = (e: KeyboardEvent) => {
+    if (!isOverlayNode(e.target) && !isTyping(e)) keepKey(e);
+  };
+  document.addEventListener("keydown", hold, true);
+  return () => document.removeEventListener("keydown", hold, true);
 }

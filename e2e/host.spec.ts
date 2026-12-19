@@ -1,0 +1,401 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** Dev Mode inside an app with habits of its own: single-key shortcuts, hover copies, icons. */
+
+const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit inspector" });
+const bar = (page: Page) => page.getByRole("combobox", { name: "Command bar" });
+const heard = (page: Page) => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+
+async function open(page: Page, view: "page" | "canvas" = "page") {
+  await page.addInitScript((v) => {
+    localStorage.setItem("pe:view", v);
+    // Like a CRM or an issue tracker: any key outside a field is a shortcut, and is used up.
+    const w = window as unknown as { heard: string[] };
+    w.heard = [];
+    document.addEventListener("keydown", (e) => {
+      if ((e.target as Element).closest?.("input, textarea")) return;
+      w.heard.push(e.key);
+      e.preventDefault();
+    });
+  }, view);
+  await page.goto("/?pointedit");
+  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+}
+
+/** The overlay as it runs in a project without Tailwind. */
+const withoutTailwind = (page: Page) =>
+  page.addInitScript(() => {
+    let config: object | undefined;
+    Object.defineProperty(window, "__POINT_EDIT__", { get: () => config, set: (v: object) => (config = { ...v, tailwind: false }) });
+  });
+
+for (const view of ["page", "canvas"] as const)
+  test(`typing in the command bar never reaches the app's shortcuts (${view})`, async ({ page }) => {
+    await open(page, view);
+    // Anywhere on the bar is the field.
+    await page.getByText("Nothing selected").click();
+    await expect(bar(page)).toBeFocused();
+    await page.keyboard.type("make the text bigger next", { delay: 5 });
+    await expect(bar(page)).toHaveValue("make the text bigger next");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("/nope");
+    await expect(bar(page)).toHaveValue("/nope");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/Unknown command/)).toBeVisible();
+    await expect(bar(page)).toBeFocused();
+    expect(await heard(page)).toEqual([]);
+  });
+
+test("the app's shortcuts wait while Dev Mode is open, and work again after", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("n");
+  expect(await heard(page)).toEqual([]);
+  await page.keyboard.press("Shift+D");
+  await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
+  await page.keyboard.press("n");
+  expect(await heard(page)).toContain("n");
+});
+
+test("selecting a copy the app draws on hover keeps the original selected, with no false alarm", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const cell = document.querySelector("main h2")!;
+    cell.id = "original";
+    const show = () => {
+      const r = cell.getBoundingClientRect();
+      const copy = cell.cloneNode(true) as HTMLElement;
+      copy.id = "copy";
+      Object.assign(copy.style, { position: "fixed", left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, margin: 0 });
+      copy.addEventListener("pointerleave", () => copy.remove());
+      document.body.append(copy);
+    };
+    cell.addEventListener("pointerenter", show, { once: true });
+  });
+  const b = (await page.locator("#original").boundingBox())!;
+  await page.mouse.move(b.x + 20, b.y + b.height / 2, { steps: 4 });
+  await expect(page.locator("#copy")).toBeVisible();
+  await page.mouse.click(b.x + 20, b.y + b.height / 2);
+  await expect(dock(page)).toBeVisible();
+  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await expect(page.locator("#copy")).toHaveCount(0);
+  // Longer than the check that drops a selection whose element is gone.
+  await page.waitForTimeout(800);
+  await expect(dock(page)).toBeVisible();
+  await expect(dock(page).getByText("Something is on top of it")).toHaveCount(0);
+
+  await page.locator("body").press("Escape");
+  await expect(dock(page)).toHaveCount(0);
+  await expect(page.getByText(/^Selected /)).toHaveCount(0);
+});
+
+test("Diagnose leaves out Dev Mode's own cursor and the preview's inline styles", async ({ page }) => {
+  await page.route("**/__point-edit/ai", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        model: "test-model",
+        patch: { summary: "Bigger", note: "", ops: [{ op: "setStyle", property: "font-size", value: "40px" }, { op: "setStyle", property: "cursor", value: "help" }] },
+      },
+    }),
+  );
+  await open(page);
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.textContent = ".app-cell { cursor: pointer; font-size: 20px }";
+    document.head.append(style);
+    document.querySelector("main h2")!.classList.add("app-cell");
+  });
+  await page.locator("main h2").first().dispatchEvent("click");
+  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await expect(dock(page).getByText("app-cell is overridden")).toHaveCount(0);
+  await bar(page).fill("make it bigger");
+  await bar(page).press("Enter");
+  await expect(page.getByText(/by test-model/)).toBeVisible();
+  // The inspector shows the size the preview came to rest at, and the real one after Discard.
+  const height = () => page.locator("main h2").first().evaluate((el) => `${Math.round(el.getBoundingClientRect().height)}`);
+  const shown = async () => (await dock(page).getByText(/^\d+ × \d+$/).first().innerText()).split(" × ")[1];
+  const before = await height();
+  await expect.poll(async () => (await shown()) === (await height())).toBe(true);
+  await page.getByRole("button", { name: /Discard/ }).click();
+  await expect.poll(height).not.toBe(before);
+  await expect.poll(async () => (await shown()) === (await height())).toBe(true);
+  await bar(page).fill("make it bigger");
+  await bar(page).press("Enter");
+  await expect(page.getByText(/by test-model/)).toBeVisible();
+  await page.locator("main h2").first().dispatchEvent("click");
+  await expect(dock(page).getByRole("tab", { name: /Diagnose/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dock(page).getByText("app-cell is overridden")).toHaveCount(0);
+});
+
+test("an icon is selected whole, and a new selection opens on Inspect", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const icon = document.createElement("div");
+    icon.innerHTML = '<svg id="icon" data-pe-id="src/Icon.tsx:2:3:Icon" width="20" height="20" viewBox="0 0 20 20"><path data-pe-id="src/Icon.tsx:3:5:Icon" d="M0 0h20v20H0z"/></svg>';
+    document.querySelector("main")!.prepend(icon);
+  });
+  await page.locator("main h2").first().dispatchEvent("click");
+  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await page.locator("#icon path").dispatchEvent("click");
+  await expect(dock(page).getByText("<svg>").first()).toBeVisible();
+  await expect(dock(page).getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("says who answers, and what /agent still needs", async ({ page }) => {
+  await open(page);
+  await expect(page.getByText("Demo AI")).toBeVisible();
+  await page.locator("main h2").first().dispatchEvent("click");
+  await bar(page).fill("/agent");
+  await bar(page).press("Enter");
+  await expect(page.getByText("/agent needs some text")).toBeVisible();
+});
+
+test("without Tailwind, says on selection that a style change can't be written, and again on its preview", async ({ page }) => {
+  await withoutTailwind(page);
+  await page.route("**/__point-edit/ai", (route) =>
+    route.fulfill({ json: { ok: true, model: "test-model", patch: { summary: "Bigger", note: "", ops: [{ op: "setStyle", property: "font-size", value: "40px" }] } } }),
+  );
+  await open(page);
+  await page.locator("main h2").first().dispatchEvent("click");
+  await expect(page.getByText(/Style changes here go to your editor or agent: .*aren't written in this file/)).toBeVisible();
+  await bar(page).fill("make it bigger");
+  await bar(page).press("Enter");
+  await expect(page.getByRole("region", { name: "AI preview" })).toContainText("can't be written straight to your code");
+  await page.getByRole("button", { name: /^Keep/ }).click();
+  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await expect(dock(page)).toContainText("Send it to your editor or agent instead.");
+});
+
+test("asking again over a preview sends the same facts, so the answer is the same", async ({ page }) => {
+  const asked: { context: unknown; again?: boolean }[] = [];
+  await page.route("**/__point-edit/ai", (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, model: "test-model", patch: { summary: "Bigger", note: "", ops: [{ op: "setStyle", property: "font-size", value: "80px" }] } } });
+  });
+  await open(page);
+  await page.locator("main h2").first().dispatchEvent("click");
+  for (const i of [1, 2]) {
+    await bar(page).fill("make it bigger");
+    await bar(page).press("Enter");
+    await expect.poll(() => asked.length).toBe(i);
+    // At its full size: asking again takes the preview off, which moves back over a moment.
+    await expect.poll(() => page.locator("main h2").first().evaluate((el) => getComputedStyle(el).fontSize)).toBe("80px");
+  }
+  expect(asked[1]).toEqual(asked[0]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => asked.length).toBe(3);
+  expect(asked[2].again).toBe(true);
+});
+
+test("approving shows and says so at once, goes back when it can't be saved, and undo answers there too", async ({ page }) => {
+  let answer = (_: string) => {};
+  await page.route("**/__point-edit/design", async (route) => {
+    if ((route.request().postDataJSON() as { action: string }).action !== "approve") return route.continue();
+    const error = await new Promise<string>((done) => (answer = done));
+    await route.fulfill({ status: 422, json: { ok: false, error } });
+  });
+  await open(page, "canvas");
+  await page.getByRole("tab", { name: "Design system" }).click();
+  const view = page.getByRole("region", { name: "Design system" });
+  const card = view.getByRole("article", { name: "ProjectCard" });
+  const count = view.getByRole("button", { name: /^Approved \d/ });
+  // The whole project is read first.
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(count).toHaveText("Approved 0");
+  await card.getByRole("button", { name: "Approve ProjectCard" }).click();
+  // The dev server hasn't answered yet.
+  await expect(count).toHaveText("Approved 1");
+  await expect(page.getByRole("status").filter({ hasText: "Approved ProjectCard." })).toBeVisible();
+  answer("The disk is full.");
+  await expect(page.getByRole("status").filter({ hasText: "ProjectCard wasn't approved: The disk is full." })).toBeVisible();
+  await expect(count).toHaveText("Approved 0");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(page.getByRole("status").filter({ hasText: "Nothing to undo." })).toBeVisible();
+});
+
+test("without Tailwind, an element dropped in empty space goes into the layout and says how it looks", async ({ page }) => {
+  await withoutTailwind(page);
+  const asked: { element: { kind: string }; free?: unknown }[] = [];
+  const draft = { id: "bare", name: "Bare", file: "src/Bare.tsx", description: "", summary: "Blank", code: "", previewUrl: "/bare-draft.js", css: null, checks: [], review: { verdict: "unavailable", issues: [] }, model: "none", attempts: 1, context: [], children: [], status: "draft" };
+  await page.route("**/bare-draft.js*", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `import React from "/node_modules/.vite/deps/react.js"; export default () => React.createElement("section", { "data-pe-id": ".point-edit/drafts/bare.tsx:3:5:Bare", style: { minHeight: 300, border: "1px dashed" } }, React.createElement("p", { "data-pe-id": ".point-edit/drafts/bare.tsx:4:7:Bare" }, "Words"));`,
+    }),
+  );
+  await page.route("**/__point-edit/compose", (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "element") asked.push(body);
+    return route.fulfill({ json: body.action === "element" ? { ok: true, action: "draft-updated", draft } : { ok: true, action: "list", drafts: [draft] } });
+  });
+  await open(page, "canvas");
+  await page.getByRole("button", { name: "Open Bare full size" }).click();
+  const full = page.getByRole("region", { name: "Draft Bare, full size" });
+  await page.getByRole("button", { name: "Add element" }).click();
+  const section = full.locator("section").last();
+  let spot = (await section.boundingBox())!;
+  // Its preview loads and fits itself to the window first.
+  await expect
+    .poll(async () => {
+      const before = JSON.stringify(spot);
+      spot = (await section.boundingBox())!;
+      return spot.height > 100 && JSON.stringify(spot) === before;
+    })
+    .toBe(true);
+  for (const kind of ["Heading", "Button"]) {
+    const from = (await page.getByRole("button", { name: `${kind}: drag it where it goes` }).boundingBox())!;
+    await page.mouse.move(from.x + 10, from.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(spot.x + spot.width - 80, spot.y + spot.height - 40, { steps: 8 });
+    await expect(full.locator("[data-insertion]")).toBeVisible();
+    await page.mouse.up();
+    await expect(page.getByRole("status").filter({ hasText: `Added the ${kind}` })).toContainText("plain look");
+  }
+  expect(asked.map((a) => a.element.kind)).toEqual(["heading", "button"]);
+  // Free positions would be Tailwind classes, which the dev server refuses here.
+  for (const a of asked) expect(a.free).toBeUndefined();
+});
+
+test("the design system offers only names that exist, and checks a new name as it's typed", async ({ page }) => {
+  const open2 = async () => {
+    await page.getByRole("tab", { name: "Design system" }).click();
+    await expect(page.getByRole("region", { name: "Corners" }).getByRole("button", { name: "New corner" })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "New corner" }).click();
+    return page.getByRole("dialog", { name: "New corner" });
+  };
+  await open(page, "canvas");
+  const fresh = await open2();
+  await fresh.getByRole("textbox", { name: "Value" }).fill("4px");
+  await fresh.getByRole("textbox", { name: "Name" }).fill("Bad Name!");
+  await expect(fresh.getByRole("alert")).toContainText("lowercase letters, numbers and dashes");
+  await expect(fresh.getByRole("button", { name: "Review change" })).toBeDisabled();
+  await fresh.getByRole("textbox", { name: "Name" }).fill("good-name");
+  await expect(fresh.getByRole("button", { name: "Review change" })).toBeEnabled();
+
+  await withoutTailwind(page);
+  await page.reload();
+  const none = await open2();
+  await expect(none).toContainText("this project doesn't have one");
+  await none.getByRole("button", { name: "Cancel" }).click();
+  const card = page.getByRole("article", { name: "rounded-md", exact: true });
+  await card.getByRole("button", { name: "rounded-md", exact: true }).click();
+  await page.getByRole("dialog", { name: "rounded-md" }).getByRole("button", { name: "Replace" }).click();
+  const replace = page.getByRole("dialog", { name: "Replace rounded-md" });
+  await expect(replace).toContainText("this project doesn't have one");
+  await expect(replace.getByRole("combobox")).toHaveCount(0);
+  await expect(replace.getByRole("button", { name: "Review change" })).toBeDisabled();
+  // With nothing to choose, the keyboard still works.
+  await page.keyboard.press("Escape");
+  await expect(replace).toHaveCount(0);
+});
+
+test("double-clicking a heading on the live page types over it: Esc cancels, Enter and a click elsewhere keep it, undo puts it back", async ({ page }) => {
+  await open(page);
+  const heading = page.getByRole("heading", { name: /^Welcome back/ });
+  const was = (await heading.innerText()).trim();
+  const field = page.getByRole("textbox", { name: "Text", exact: true });
+
+  await heading.dblclick({ position: { x: 30, y: 15 } });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  expect(await field.evaluate((f: HTMLTextAreaElement) => [f.selectionStart, f.selectionEnd])).toEqual([0, was.length]);
+  await page.keyboard.type("Never mind");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(heading).toHaveText(was);
+
+  await heading.dblclick({ position: { x: 30, y: 15 } });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Good morning");
+  await page.keyboard.press("Enter");
+  const now = page.getByRole("heading", { name: "Good morning" });
+  await expect(now).toBeVisible();
+  await expect(page.getByText("Kept: Text: “Good morning”").first()).toBeVisible();
+  await expect(dock(page).getByRole("tab", { name: /Changes/ })).toContainText("1");
+
+  // Again, over words that aren't in the code yet, and kept by clicking somewhere else.
+  await now.dblclick({ position: { x: 30, y: 15 } });
+  await expect(field).toHaveValue("Good morning");
+  await page.keyboard.type("Good evening");
+  await page.locator("main h2").filter({ hasText: "Projects" }).click();
+  await expect(page.getByRole("heading", { name: "Good evening" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(now).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(heading).toHaveText(was);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByText("Nothing to undo.").first()).toBeVisible();
+  // The app's own shortcuts heard none of it.
+  expect(await heard(page)).toEqual([]);
+});
+
+test("text from a prop says so on double-click, and opens no field", async ({ page }) => {
+  await open(page);
+  const card = page.getByRole("heading", { name: "Atlas", exact: true });
+  await card.dblclick();
+  await expect(page.getByText("This text comes from a prop — edit it in code / send to editor").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open in editor" }).first()).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Text", exact: true })).toHaveCount(0);
+  await expect(card).toHaveText("Atlas");
+});
+
+test("while the app loads, the page says so, and Dev Mode comes back after a reload", async ({ page }) => {
+  let slow = true;
+  await page.route("**/src/main.tsx*", async (route) => {
+    if (slow) await new Promise((r) => setTimeout(r, 2500));
+    await route.continue();
+  });
+  const note = page.getByText(/Loading your app… \d+ s\. Dev Mode opens when it's ready\./);
+  const openBar = page.getByRole("button", { name: "Canvas", exact: true });
+  // Not for someone who hasn't opened Dev Mode.
+  await page.goto("/", { waitUntil: "commit" });
+  await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#pe-loading")).toHaveCount(0);
+
+  await page.keyboard.press("Shift+D");
+  await expect(openBar).toBeVisible();
+  await page.reload({ waitUntil: "commit" });
+  await expect(note).toBeVisible();
+  await expect(openBar).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("#pe-loading")).toHaveCount(0);
+
+  // Closed stays closed.
+  slow = false;
+  await page.getByRole("button", { name: /^(Exit|Close) Dev Mode/ }).first().click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
+  await expect(openBar).toHaveCount(0);
+});
+
+test("Diagnose ignores what a browser extension puts over the page, not what the app does", async ({ page }) => {
+  await open(page);
+  const cover = (tagged: boolean) =>
+    page.evaluate((own) => {
+      const box = document.createElement("lumze-panel");
+      box.style.cssText = "position:fixed;inset:0;z-index:99999";
+      if (own) box.innerHTML = '<i data-pe-id="src/App.tsx:1:1:App"></i>';
+      document.body.appendChild(box);
+    }, tagged);
+  const heading = page.locator("main h2").first();
+  await cover(false);
+  await heading.dispatchEvent("click");
+  await dock(page).getByRole("tab", { name: "Diagnose" }).click();
+  await expect(dock(page).getByRole("tab", { name: "Diagnose" })).toHaveAttribute("aria-selected", "true");
+  await expect(dock(page)).not.toContainText("Something is on top of it");
+  await cover(true);
+  await page.locator("main h2").nth(1).dispatchEvent("click");
+  await heading.dispatchEvent("click");
+  await expect(dock(page)).toContainText("Something is on top of it");
+});
+
+test("/agent shows it's waiting, and can be cancelled there", async ({ page }) => {
+  await open(page);
+  await page.locator("main h2").first().dispatchEvent("click");
+  await bar(page).fill("/agent turn this into a banner");
+  await bar(page).press("Enter");
+  await expect(page.getByText(/^Waiting for your agent: "turn this into a banner"/).first()).toBeVisible();
+  await expect(dock(page).getByRole("list", { name: "Changes with your agent" })).toContainText("Waiting for your agent");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("Taken back. Your agent won't get it.").first()).toBeVisible();
+  await expect(dock(page).getByRole("list", { name: "Changes with your agent" })).toHaveCount(0);
+});

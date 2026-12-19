@@ -30,7 +30,7 @@ function validateContext(context: unknown): string | null {
   return null;
 }
 
-export type ResolvedProvider = Required<Pick<ProviderConfig, "apiKey" | "baseUrl" | "model" | "timeoutMs">>;
+export type ResolvedProvider = Required<Pick<ProviderConfig, "apiKey" | "baseUrl" | "model" | "timeoutMs">> & { temperature?: number };
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 /** Provider settings with defaults filled in, or null without an API key. */
@@ -81,7 +81,7 @@ async function chatOnce(
   const body: Record<string, unknown> = {
     model: config.model,
     messages,
-    temperature: 0.3,
+    temperature: config.temperature ?? 0.3,
     max_completion_tokens: maxTokens,
     response_format: structured
       ? { type: "json_schema", json_schema: { name: "patch", strict: true, schema: PATCH_JSON_SCHEMA } }
@@ -122,9 +122,11 @@ async function chatOnce(
 
 /**
  * Turn an element and a request into a validated patch. Runs on a server
- * (dev middleware, serverless function), never in the browser.
+ * (dev middleware, serverless function), never in the browser. The same
+ * question gets the same answer as far as the model allows; `again` asks for
+ * another one.
  */
-export async function suggestPatch(context: ElementContext, config: ProviderConfig): Promise<AiResponse> {
+export async function suggestPatch(context: ElementContext, config: ProviderConfig, again = false): Promise<AiResponse> {
   const invalid = validateContext(context);
   if (invalid) return { ok: false, error: invalid };
   if (!config.apiKey) {
@@ -135,7 +137,7 @@ export async function suggestPatch(context: ElementContext, config: ProviderConf
       config.demo === false ? "" : ` Until then, try a demo request: ${DEMO_PROMPTS.map((p) => `"${p}"`).join(", ")}.`;
     return { ok: false, error: `No API key. Add GROQ_API_KEY to your .env.local and restart the dev server.${tryThese}` };
   }
-  const resolved = resolveProvider(config)!;
+  const resolved = { ...resolveProvider(config)!, temperature: again ? 0.7 : 0 };
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: userMessage(context) },

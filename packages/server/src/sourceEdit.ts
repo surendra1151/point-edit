@@ -1,9 +1,10 @@
 import { parse } from "@babel/parser";
 import type * as t from "@babel/types";
 import { CHANGED_IN_CODE, GONE_FROM_CODE, type EditOutcome, type ElementLook, type SourceEdit, type SourceOp } from "@point-edit/core";
+import { setDeclaration, styleHome, type StyleHome } from "./cssInJs.js";
 
 /**
- * Writes class and text changes into JSX source, touching only the exact
+ * Writes class, style and text changes into JSX source, touching only the exact
  * characters that change: formatting, comments and everything else in the
  * file stay as they were. An edit that can't be made exactly fails with a
  * reason instead of guessing; the overlay sends those to a coding agent.
@@ -48,7 +49,11 @@ export function lookOf(code: string, opening: t.JSXOpeningElement): string {
     .replace(/\s*(\/?>)$/, "$1");
 }
 
-type At = { line: number; column: number; expect?: string };
+/** How many elements in the file have this tag. */
+const usesIn = (elements: Map<string, Found>) => (name: string) =>
+  [...elements.values()].filter((f) => f.opening.name.type === "JSXIdentifier" && f.opening.name.name === name).length;
+
+type At = { line: number; column: number; expect?: string; styles?: boolean };
 type Placed = { status: "same" | "moved" | "changed"; key: string; found: Found } | { status: "gone" };
 
 const lineOf = (key: string) => Number(key.split(":")[0]);
@@ -96,7 +101,17 @@ function place(elements: Map<string, Found>, code: string, at: At): Placed {
 }
 
 /** How each element looks in the code now, for the overlay to notice edits made elsewhere. */
-export function lookUp(code: string, filename: string, at: (At & { id: string })[]): ElementLook[] {
+/** Where the words shown for an element come from, when it isn't text written in it. */
+function textFrom(element: t.JSXElement, shown: string): ElementLook["textFrom"] {
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+  // The piece textSplice changes.
+  const node = element.children.find((c): c is t.JSXText => c.type === "JSXText" && c.value.trim() !== "");
+  if (node && squash(node.value) === squash(shown)) return undefined;
+  if (element.children.some((c) => c.type === "JSXExpressionContainer" && c.expression.type !== "JSXEmptyExpression")) return "expression";
+  return element.children.some((c) => c.type === "JSXElement" || c.type === "JSXFragment") ? "component" : "elsewhere";
+}
+
+export function lookUp(code: string, filename: string, at: (At & { id: string; text?: string })[]): ElementLook[] {
   let ast: t.File;
   try {
     ast = parse(code, {
@@ -111,7 +126,17 @@ export function lookUp(code: string, filename: string, at: (At & { id: string })
     const placed = place(elements, code, a);
     if (placed.status === "gone") return { id: a.id, status: "gone" };
     const [line, column] = placed.key.split(":").map(Number);
-    return { id: a.id, status: placed.status, line, column, look: lookOf(code, placed.found.opening) };
+    const home = a.styles && styleHome(ast, code, placed.found.opening, usesIn(elements));
+    const from = a.text === undefined ? undefined : textFrom(placed.found.element, a.text);
+    return {
+      id: a.id,
+      status: placed.status,
+      line,
+      column,
+      look: lookOf(code, placed.found.opening),
+      ...(home && "error" in home && { noStyles: home.error }),
+      ...(from && { textFrom: from }),
+    };
   });
 }
 
@@ -327,7 +352,7 @@ export function editSource(code: string, filename: string, edits: SourceEdit[]):
   const outcomes: EditOutcome[] = [];
 
   // Per element: the class model as edits change it, and the latest text.
-  type State = { found: Found; original: ClassModel | null; classes: ClassModel | null; classError?: string; text?: Splice };
+  type State = { found: Found; original: ClassModel | null; classes: ClassModel | null; classError?: string; text?: Splice; styles?: StyleHome };
   const states = new Map<string, State>();
 
   for (const edit of edits) {
@@ -355,12 +380,23 @@ export function editSource(code: string, filename: string, edits: SourceEdit[]):
     // Try the whole edit on copies; keep it only if every op works.
     let classes = state.classes ? cloneModel(state.classes) : null;
     let text = state.text;
+    let styles = state.styles;
+    const notes: string[] = [];
     let failure: string | null = null;
     for (const op of edit.ops) {
       if (op.op === "setText") {
         const splice = textSplice(found.element, op.text);
         if ("error" in splice) failure = splice.error;
         else text = splice;
+      } else if (op.op === "setStyle") {
+        const home: StyleHome | { error: string } = styles ?? styleHome(ast, code, found.opening, usesIn(elements));
+        const set = "error" in home ? home : setDeclaration(home.css, op.property, op.value);
+        if ("error" in home || "error" in set) failure = (set as { error: string }).error;
+        else {
+          if (set.note) notes.push(set.note);
+          if (home.note && !notes.includes(home.note)) notes.push(home.note);
+          styles = { ...home, css: set.css };
+        }
       } else if (!classes) {
         failure = state.classError ?? "className can't be edited.";
       } else {
@@ -374,13 +410,15 @@ export function editSource(code: string, filename: string, edits: SourceEdit[]):
     }
     state.classes = classes;
     state.text = text;
-    outcomes.push({ id: edit.id, ok: true });
+    state.styles = styles;
+    outcomes.push({ id: edit.id, ok: true, ...(notes.length && { note: notes.join(" ") }) });
   }
 
   const splices: Splice[] = [];
   for (const state of states.values()) {
     if (state.original && state.classes) splices.push(...classSplices(state.original, state.classes));
     if (state.text) splices.push(state.text);
+    if (state.styles) splices.push({ start: state.styles.start, end: state.styles.end, text: state.styles.css.source });
   }
   splices.sort((a, b) => b.start - a.start);
   let out = code;
