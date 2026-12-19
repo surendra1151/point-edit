@@ -36,7 +36,7 @@ beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pe-compose-")));
   fs.mkdirSync(path.join(root, "src/components"), { recursive: true });
   fs.writeFileSync(path.join(root, "src/components/Welcome.tsx"), WELCOME);
-  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { react: "^18.3.1" } }));
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { react: "^18.3.1", tailwindcss: "^4.0.0" } }));
 });
 afterEach(() => {
   vi.unstubAllGlobals();

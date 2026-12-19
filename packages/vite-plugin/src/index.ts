@@ -53,7 +53,7 @@ import { refusal, resolveTeam, type Team, type TeamsOption } from "./teams.js";
 /**
  * @point-edit/vite-plugin
  *
- * Stamps every HTML JSX element with `data-pe-id="<file>:<line>:<column>:<Component>"`
+ * Stamps every HTML JSX element (styled.div and motion.div included) with `data-pe-id="<file>:<line>:<column>:<Component>"`
  * so the Point-and-Edit overlay can map any DOM node back to its source, even
  * on production builds where React strips component names and source info.
  *
@@ -271,6 +271,56 @@ function enclosingComponentName(p: NodePath, t: typeof BabelTypes): string | nul
   return names.find(isPascalCase) ?? names[0] ?? null;
 }
 
+type Scope = NodePath["scope"];
+
+/** Framer Motion's `motion.div` (or `m.div`): an HTML element that passes data attributes through. */
+const isMotionTag = (object: string, property: string) => (object === "motion" || object === "m") && HTML_TAGS.has(property);
+
+/**
+ * Whether this expression is a styled HTML element: styled.div`…`, styled("div")(…),
+ * styled.div.attrs(…)`…`, styled(motion.div)`…`, or styled() around another one in this
+ * file. Linaria, Emotion, styled-components and the rest pass data attributes through
+ * to the element. styled(SomeComponent) may not, so it isn't counted.
+ */
+function isStyledHtml(node: BabelTypes.Node | null | undefined, scope: Scope, t: typeof BabelTypes, depth = 0): boolean {
+  if (!node || depth > 20) return false;
+  const inner = (n: BabelTypes.Node) => isStyledHtml(n, scope, t, depth + 1);
+  if (t.isTSAsExpression(node) || t.isTSSatisfiesExpression(node) || t.isTSInstantiationExpression(node)) return inner(node.expression);
+  if (t.isTaggedTemplateExpression(node)) return inner(node.tag);
+  if (t.isMemberExpression(node) && !node.computed && t.isIdentifier(node.property)) {
+    if (isStyledFactory(node.object, scope, t)) return HTML_TAGS.has(node.property.name);
+    // .attrs(…) and .withConfig(…)
+    return inner(node.object);
+  }
+  if (!t.isCallExpression(node)) return false;
+  if (!isStyledFactory(node.callee, scope, t)) return t.isExpression(node.callee) && inner(node.callee);
+  const [base] = node.arguments;
+  if (t.isStringLiteral(base)) return HTML_TAGS.has(base.value);
+  if (t.isMemberExpression(base) && t.isIdentifier(base.object) && t.isIdentifier(base.property))
+    return isMotionTag(base.object.name, base.property.name);
+  return t.isIdentifier(base) && isStyledName(base.name, scope, t, depth + 1);
+}
+
+/** The `styled` function itself, whatever it was imported as. */
+function isStyledFactory(node: BabelTypes.Node, scope: Scope, t: typeof BabelTypes): boolean {
+  if (!t.isIdentifier(node)) return false;
+  if (node.name === "styled") return true;
+  const imported = scope.getBinding(node.name)?.path.node;
+  return t.isImportSpecifier(imported) && t.isIdentifier(imported.imported, { name: "styled" });
+}
+
+/** Whether `name` is a styled HTML element defined in this file. */
+function isStyledName(name: string, scope: Scope, t: typeof BabelTypes, depth = 0): boolean {
+  const binding = scope.getBinding(name)?.path;
+  return !!binding?.isVariableDeclarator() && isStyledHtml(binding.node.init, binding.scope, t, depth);
+}
+
+/** Whether this JSX tag renders an HTML element that will carry our attribute. */
+function rendersHtml(name: BabelTypes.JSXOpeningElement["name"], scope: Scope, t: typeof BabelTypes): boolean {
+  if (t.isJSXIdentifier(name)) return HTML_TAGS.has(name.name) || (isPascalCase(name.name) && isStyledName(name.name, scope, t));
+  return t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) && isMotionTag(name.object.name, name.property.name);
+}
+
 /** The Babel visitor, exported for setups that run their own Babel pipeline. */
 export function pointEditBabelPlugin(root: string) {
   return ({ types: t }: { types: typeof BabelTypes }): PluginObj => ({
@@ -280,8 +330,7 @@ export function pointEditBabelPlugin(root: string) {
         const filename = state.filename;
         if (!filename || filename.includes("node_modules")) return;
 
-        const nameNode = p.node.name;
-        if (!t.isJSXIdentifier(nameNode) || !HTML_TAGS.has(nameNode.name)) return;
+        if (!rendersHtml(p.node.name, p.scope, t)) return;
 
         const alreadyTagged = p.node.attributes.some((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: PE_ATTR }));
         if (alreadyTagged || !p.node.loc) return;

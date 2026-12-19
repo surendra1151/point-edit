@@ -226,9 +226,19 @@ The agent gets two tools: `list_changes` (each change with its file, line, compo
 
 In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launches your running editor or the one in `LAUNCH_EDITOR`. Pick VS Code, Cursor or Windsurf in the panel and the dev server opens that editor with its own command, so the browser doesn't ask first (where the command can't be found, such as on Windows or in a container, it uses the editor's link instead). Cursor's recent versions call themselves "Grok Build" on macOS; it's the same app. There's also a custom URL template (for example `antigravity://file/{path}:{line}:{column}`). On a deployed site the same button opens the line on GitHub when `repoUrl` is set.
 
+### Apps without Tailwind
+
+Inspecting, the code editor, deleting, duplicating, moving, text edits and AI code changes work with any styling. Some things are written as Tailwind classes, so without Tailwind:
+
+- A style change you keep from a preview stays a preview. Ask for it as a code change instead: `/code make the padding larger`.
+- Resizing by dragging and free placing are refused, with a note saying why.
+- New elements start without classes.
+
+Drafts live in `.point-edit/drafts/`. If your CSS-in-JS plugin only processes some folders (Linaria's `include`, for example), add that one, or drafts can't render in their preview.
+
 ### Notes
 
-- Only real HTML tags are tagged. Lowercase JSX inside a React Three Fiber `<Canvas>` (`mesh`, `group`, …) is left alone.
+- HTML tags are tagged, and so are styled ones defined in the same file (`styled.div`, `styled("div")`, `styled(motion.div)`) and `<motion.div>`. A styled component imported from another file, or `styled(SomeComponent)`, isn't: selecting it shows the nearest component around it. Lowercase JSX inside a React Three Fiber `<Canvas>` (`mesh`, `group`, …) is left alone.
 - The production build carries one `data-pe-id` attribute per element and no local file paths. Production builds are untagged by default; pass `tagInProduction: true` for staging or preview builds that only your team can reach.
 - Component props are shown in dev builds only (production minifies component names).
 

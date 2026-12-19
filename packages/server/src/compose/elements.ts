@@ -68,6 +68,15 @@ const cleanClass = (value: string) =>
     .trim()
     .slice(0, 400);
 
+/** Names a build makes up (CSS-in-JS, CSS modules): copied into code they'd mean nothing, or change with the next build. */
+const GENERATED = /^(?:(?:css|sc|emotion|jsx|jss)-[\w-]+|_[\w-]+_[\da-z]{4,}(?:_\d+)?|(?=[a-z]+\d+[a-z])[a-z\d]{6,9})$/i;
+
+const written = (value: string) =>
+  cleanClass(value)
+    .split(" ")
+    .filter((c) => !GENERATED.test(c))
+    .join(" ");
+
 /** Text as a JSX child: no braces or angle brackets, so it stays text. */
 const cleanText = (value: string) =>
   value
@@ -85,7 +94,7 @@ export function isElementSpec(value: unknown): value is ElementSpec {
 export function elementJsx(spec: ElementSpec): string {
   const t = ELEMENT_TEMPLATES[spec.kind];
   const tag = spec.kind === "heading" && /^h[1-6]$/.test(spec.tag ?? "") ? spec.tag! : t.tag;
-  const className = spec.className != null ? cleanClass(spec.className) : t.className;
+  const className = spec.className != null ? written(spec.className) : t.className;
   const attrs = [t.attrs, className ? `className="${className}"` : ""].filter(Boolean).join(" ");
   const open = `<${tag}${attrs ? ` ${attrs}` : ""}`;
   if (tag === "input" || tag === "img" || tag === "hr") return `${open} />`;
@@ -95,10 +104,13 @@ export function elementJsx(spec: ElementSpec): string {
 }
 
 /** Code for a blank component: one empty container to drop elements into (it has a size, so you can see it and drop on it). */
-export function blankComponent(name: string): string {
+export function blankComponent(name: string, tailwind = true): string {
+  const look = tailwind
+    ? 'className="flex min-h-40 flex-col gap-4 rounded-xl border border-dashed border-slate-300 bg-white p-6"'
+    : 'style={{ display: "flex", flexDirection: "column", gap: 16, minHeight: 160, padding: 24, border: "1px dashed #cbd5e1" }}';
   return `export default function ${name}() {
   return (
-    <section className="flex min-h-40 flex-col gap-4 rounded-xl border border-dashed border-slate-300 bg-white p-6">
+    <section ${look}>
     </section>
   );
 }

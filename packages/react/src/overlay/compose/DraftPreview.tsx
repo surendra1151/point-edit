@@ -2,6 +2,7 @@ import { Component, useEffect, useLayoutEffect, useRef, useState, type Component
 import { createRoot, type Root } from "react-dom/client";
 import type { Draft } from "@point-edit/core";
 import { draftRoots } from "../../inspect/componentInfo";
+import { withPageContext } from "../../inspect/providers";
 import { pageSheet } from "../../inspect/snapshot";
 
 /**
@@ -118,9 +119,13 @@ export default function DraftPreview({ draft, exported = "default", revision, wi
           setError(exported === "default" ? "The draft has no default export." : `It no longer exports ${exported}.`);
           return;
         }
+        // Its own styles (CSS-in-JS, an imported stylesheet) joined the page when it loaded.
+        window.dispatchEvent(new Event("pe:css"));
+        // A design system thumbnail goes without: given the real router, it could change the page.
+        const shown = revision === undefined ? <Draft /> : withPageContext(<Draft />);
         root.current.react.render(
           <Boundary key={revision} onError={setError}>
-            <Draft />
+            {shown}
           </Boundary>,
         );
       })

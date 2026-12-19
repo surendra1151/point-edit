@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MousePointerClick } from "lucide-react";
 import css from "./styles.css?inline";
@@ -6,6 +6,8 @@ import { DEV_SESSION_ENDPOINT } from "@point-edit/core";
 import { POINT_EDIT, configure, onDevServer, runtimeConfig, setAccessToken } from "./config";
 import { reopensForEdit, rememberOpen } from "./overlay/editing";
 import { isTyping } from "./inspect/events";
+import { shieldEvents } from "./inspect/shield";
+import { save } from "./inspect/storage";
 
 // The overlay is its own chunk: visitors who never open Dev Mode download none of it.
 const PointEditOverlay = lazy(() => import("./overlay/PointEditOverlay"));
@@ -78,14 +80,52 @@ function useShadowMount(enabled: boolean): HTMLElement | null {
     shadow.appendChild(root);
 
     document.body.appendChild(host);
+    const unshield = shieldEvents(host, shadow);
     setMount(root);
     return () => {
+      unshield();
       host.remove();
       setMount(null);
     };
   }, [enabled]);
 
   return mount;
+}
+
+/**
+ * Dev Mode renders inside the app's own React root, where an error nothing
+ * catches unmounts the whole app. So it stops here: Dev Mode closes, the app
+ * stays, and a note says what happened.
+ */
+class Boundary extends Component<{ onDismiss: () => void; children: ReactNode }, { error: string | null }> {
+  state = { error: null };
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+  render() {
+    const { error } = this.state;
+    if (error === null) return this.props.children;
+    return (
+      <div
+        role="alert"
+        className="fixed bottom-4 left-4 max-w-sm rounded-lg border border-amber-400/40 bg-neutral-950 px-3 py-2 text-xs text-white/80 shadow-lg"
+        style={{ zIndex: POINT_EDIT.zIndex }}
+      >
+        <p className="font-semibold text-amber-300">Dev Mode hit a problem and closed. Your app isn't affected.</p>
+        <p className="mt-1 break-words font-mono text-[11px] text-white/60">{error}</p>
+        <button
+          type="button"
+          onClick={() => {
+            this.props.onDismiss();
+            this.setState({ error: null });
+          }}
+          className="mt-2 rounded border border-white/20 px-2 py-0.5 hover:bg-white/10"
+        >
+          Dismiss
+        </button>
+      </div>
+    );
+  }
 }
 
 /**
@@ -167,7 +207,13 @@ export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, en
   if (!enabled || !mount) return null;
 
   return createPortal(
-    <>
+    <Boundary
+      onDismiss={() => {
+        // Back to the canvas's first view, in case the one it was on is what failed.
+        save("pe:board", "");
+        setActive(false);
+      }}
+    >
       {!active && showLauncher && (
         <button
           type="button"
@@ -185,7 +231,7 @@ export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, en
           <PointEditOverlay onExit={() => setActive(false)} />
         </Suspense>
       )}
-    </>,
+    </Boundary>,
     mount,
   );
 }

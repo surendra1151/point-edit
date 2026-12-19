@@ -110,6 +110,22 @@ function installedPackages(dirs: string[]): { names: Set<string>; versions: Reco
   return { names, versions };
 }
 
+const UTILITY_CSS = /tailwind|unocss|windicss|twind/;
+
+/**
+ * Whether classes like `w-40` mean anything here. With no package.json to
+ * read, assume they do.
+ */
+export function usesTailwind(root: string): boolean {
+  const { names } = installedPackages(dirsUp(root));
+  if (names.size === 0 || [...names].some((n) => UTILITY_CSS.test(n))) return true;
+  // Loaded from a CDN.
+  return UTILITY_CSS.test(read(path.join(root, "index.html")) ?? "");
+}
+
+export const NEEDS_TAILWIND =
+  "This is written as Tailwind classes, and this project doesn't use Tailwind. Describe it in the command bar with /code instead, e.g. /code make it 200px wide.";
+
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const name of safeList(dir)) {
     if (out.length >= MAX_SCAN) break;

@@ -142,6 +142,33 @@ function retype(code: string, element: t.JSXElement, from: string, to: string): 
   return splice(found.start!, found.end!, text);
 }
 
+/** The HTML tag a JSX name renders: itself, motion.div's `div`, or what a styled.div in this file is made from. */
+function htmlTag(name: t.JSXOpeningElement["name"], scope: NodePath["scope"]): string | undefined {
+  if (name.type === "JSXMemberExpression") return name.property.name;
+  if (name.type !== "JSXIdentifier") return undefined;
+  if (/^[a-z]/.test(name.name)) return name.name;
+  let binding = scope.getBinding(name.name);
+  for (let hops = 0; binding?.path.isVariableDeclarator() && hops < 10; hops++) {
+    let node: t.Node | null | undefined = binding.path.node.init;
+    while (node) {
+      if (node.type === "TaggedTemplateExpression") node = node.tag;
+      else if (node.type === "TSInstantiationExpression" || node.type === "TSAsExpression") node = node.expression;
+      else if (node.type === "MemberExpression") {
+        // styled.div, or further in: styled.div.attrs
+        if (node.object.type === "Identifier") return node.property.type === "Identifier" ? node.property.name : undefined;
+        node = node.object;
+      } else if (node.type === "CallExpression") {
+        // styled("div"), styled(motion.div), styled(Other), or styled.div.attrs(…)
+        node = node.callee.type === "Identifier" ? node.arguments[0] : node.callee;
+      } else break;
+    }
+    if (node?.type === "StringLiteral") return node.value;
+    if (node?.type !== "Identifier") return undefined;
+    binding = binding.scope.getBinding(node.name);
+  }
+  return undefined;
+}
+
 export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
   let ast: t.File;
   try {
@@ -152,8 +179,7 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
   const hit = locate(ast, spot);
   if ("error" in hit) return hit;
   const element = hit.path.node as t.JSXElement;
-  const name = element.openingElement.name;
-  if (tag && name.type === "JSXIdentifier" && name.name !== tag)
+  if (tag && htmlTag(element.openingElement.name, hit.path.scope) !== tag)
     return { error: "The file changed since the page showed it. Try again in a moment." };
 
   switch (edit.do) {

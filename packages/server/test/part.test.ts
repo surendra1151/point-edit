@@ -247,3 +247,29 @@ describe("through the dev server", () => {
     }
   });
 });
+
+describe("styled elements", () => {
+  const top =
+    "const Text = styled.span`color: red;`;\nconst Wide = styled.div.attrs({ role: 'note' })<{ w: number }>`width: 1px;`;\n" +
+    "const Own = styled('em')({ color: 'red' });\nconst More = styled(Text)`top: 0;`;\nconst Slide = styled(motion.nav)`top: 0;`;\n";
+  const code = wrap(
+    "    <div>\n      <Text>a</Text>\n      <Wide w={1}>b</Wide>\n      <Own>c</Own>\n      <More>d</More>\n      <Slide>e</Slide>\n      <motion.p>f</motion.p>\n    </div>",
+    top,
+  );
+  const del = (at: string, tag: string) => {
+    const i = code.indexOf(at);
+    const before = code.slice(0, i).split("\n");
+    const spot = { code, file: "src/A.tsx", at: { line: before.length, column: before.at(-1)!.length + 1 } };
+    return editPart(spot, { do: "delete" }, tag);
+  };
+  it("are known by the tag they render", () => {
+    for (const [at, tag] of [["<Text>", "span"], ["<Wide", "div"], ["<Own>", "em"], ["<More>", "span"], ["<Slide>", "nav"], ["<motion.p>", "p"]]) {
+      const r = del(at, tag);
+      expect("code" in r && !r.code.includes(at), at).toBe(true);
+    }
+  });
+  it("still stop when the page shows a different tag", () => {
+    expect(del("<Text>", "div")).toMatchObject({ error: expect.stringContaining("changed") });
+    expect(del("<motion.p>", "div")).toMatchObject({ error: expect.stringContaining("changed") });
+  });
+});
