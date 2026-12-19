@@ -132,6 +132,15 @@ function isStrict(tsconfig: string | null, depth = 0): boolean {
   return parent?.startsWith(".") ? isStrict(path.resolve(path.dirname(tsconfig!), parent), depth + 1) : false;
 }
 
+/** Every file outside the app's own code that the context is made from, to tell when it changed. */
+export function contextFiles(root: string): string[] {
+  const dirs = dirsUp(root);
+  return [
+    ...dirs.flatMap((dir) => [...RULE_FILES, "package.json", "tsconfig.json"].map((name) => path.join(dir, name))),
+    ...skillFiles(dirs).map((s) => s.file),
+  ];
+}
+
 export function gatherCodeContext(root: string, absoluteFile: string, request: string): CodeContext {
   const dirs = dirsUp(path.dirname(absoluteFile));
   const sections: string[] = [];

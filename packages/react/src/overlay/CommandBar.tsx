@@ -26,6 +26,8 @@ type Props = {
   onPrompt: (text: string) => void;
   /** A request for something new on the page. */
   onCreate: (text: string) => void;
+  /** The conversation about a new component, when one is open: plain text goes to it. */
+  chat: "open" | "busy" | null;
   /** Increment to focus the input (Cmd/Ctrl+K, Ask AI). */
   focusSignal: number;
   frozen: boolean;
@@ -64,6 +66,7 @@ export default function CommandBar({
   componentNames,
   onPrompt,
   onCreate,
+  chat,
   focusSignal,
   frozen,
   message,
@@ -82,9 +85,10 @@ export default function CommandBar({
   const input = useRef<HTMLInputElement | null>(null);
   const speech = useSpeech((text) => setValue(text));
 
+  const chatting = chat !== null;
   useEffect(() => {
-    if (focusSignal > 0) input.current?.focus();
-  }, [focusSignal]);
+    if (focusSignal > 0 || chatting) input.current?.focus();
+  }, [focusSignal, chatting]);
 
   // Hold V to talk (outside text fields), like a walkie-talkie.
   useEffect(() => {
@@ -138,19 +142,20 @@ export default function CommandBar({
     const text = normalise(raw);
     if (!text) return;
     if (!text.startsWith("/")) {
-      if (busy) {
+      if (busy || chat === "busy") {
         setError("Still working on the last request.");
         return;
       }
-      const isNew = creates(text, target !== null);
+      const isNew = chatting || creates(text, target !== null);
       if (!target && !isNew) {
-        setError("Select what to change first. For something new, say e.g. “create a pricing card”.");
+        setError("Select what to change first, or ask for something new: “create a pricing card”.");
         return;
       }
       (isNew ? onCreate : onPrompt)(text);
       setValue("");
       // Hand the keyboard back so the preview's K / B / X work straight away. Cmd+K returns here.
-      input.current?.blur();
+      // A conversation goes on.
+      if (!isNew) input.current?.blur();
       return;
     }
     const [rawName, ...rest] = text.slice(1).split(" ");
@@ -199,7 +204,7 @@ export default function CommandBar({
 
   const team = runtimeConfig().team;
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
-  const placeholder = target ? `Describe a change, or type / for commands` : "Select something, describe something new, or type /";
+  const placeholder = chatting ? "Tell the AI what you want" : target ? `Describe a change, or type / for commands` : "Select something, describe something new, or type /";
 
   return (
     <div

@@ -187,8 +187,9 @@ export default function PointEditOverlay({ onExit }: Props) {
   // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
   const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
   const [draftsVersion, setDraftsVersion] = useState(0);
-  /** Asked for in the command bar; the canvas's New component panel takes it from there. */
-  const [creating, setCreating] = useState<string | null>(null);
+  /** Said in the command bar; the canvas's conversation takes it from there. */
+  const [creating, setCreating] = useState<{ text: string; fresh?: boolean } | null>(null);
+  const [chat, setChat] = useState<"open" | "busy" | null>(null);
   // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
@@ -649,10 +650,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   );
 
   const create = useCallback(
-    (text: string) => {
-      if (!runtimeConfig().composeEndpoint) return notify("New components need the dev server with AI on.");
+    (text: string, fresh?: boolean) => {
+      if (!runtimeConfig().composeEndpoint) return notify("That needs the dev server with AI on.");
       setOnCanvas(true);
-      setCreating(text);
+      setCreating({ text, fresh });
     },
     [notify, setOnCanvas],
   );
@@ -1115,7 +1116,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             );
         },
       },
-      { name: "create", hint: "A new component; asks what's unclear first", arg: "text", run: create },
+      { name: "create", hint: "A new component, with AI", arg: "text", run: (text) => create(text, true) },
       { name: "parent", hint: "Select the parent element", needsSelection: true, run: goToParent },
       {
         name: "all",
@@ -1212,11 +1213,14 @@ export default function PointEditOverlay({ onExit }: Props) {
             onQueryChange={setMapQuery}
             onShowPage={() => setOnCanvas(false)}
             rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
-            onReview={(job, ids) => setComposeJob({ job, ids, written: false, key: Date.now() })}
-            hiddenDrafts={composeJob?.written ? composeJob.ids : []}
+            onReview={(job, ids) => setComposeJob(job && { job, ids, written: false, key: Date.now() })}
+            written={composeJob?.written}
             draftsVersion={draftsVersion}
             creating={creating}
             onCreating={() => setCreating(null)}
+            reviewed={composeJob?.ids ?? []}
+            onChat={setChat}
+            onSay={(text) => voiceRef.current && say(text)}
           />
         </Suspense>
       ) : (
@@ -1356,6 +1360,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         componentNames={componentNames}
         onPrompt={prompt}
         onCreate={create}
+        chat={chat}
         voiceOut={voiceOut}
         onToggleVoice={toggleVoice}
         busy={thinking !== null}

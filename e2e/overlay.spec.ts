@@ -496,6 +496,7 @@ test.describe("Canvas", () => {
       status: "draft",
     };
     const asked: Record<string, unknown>[] = [];
+    let release = () => {};
     await page.route("**/__point-edit/compose", (route) => {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       asked.push(body);
@@ -503,31 +504,22 @@ test.describe("Canvas", () => {
         return route.fulfill({
           json: { ok: true, action: "list", drafts: asked.some((a) => a.action === "draft") ? [draft] : [] },
         });
-      // What's open is asked first: here, what it shows and where it goes.
-      if (body.action === "ask") {
-        const stats = (body.spots as { label: string }[]).findIndex((s) => s.label === "Stats");
-        if (String(body.description).includes("below the stats"))
-          return route.fulfill({ json: { ok: true, action: "ask", place: { spot: stats, position: "after" }, questions: [] } });
-        return route.fulfill({
-          json: {
-            ok: true,
-            action: "ask",
-            place: null,
-            questions: [
-              { question: "How many plans should the pricing card show?", options: [{ label: "One" }, { label: "Three to compare" }] },
-              {
-                question: "Where should the pricing card go?",
-                about: "place",
-                options: [
-                  { label: "After Stats", place: { spot: stats, position: "after" } },
-                  { label: "Pick the place on the canvas", place: "pick" },
-                  { label: "Keep it as a draft for now", place: "draft" },
-                ],
-              },
-            ],
-          },
-        });
+      if (body.action === "chat") {
+        const said = (body.lines as { text: string }[]).at(-1)!.text;
+        const stats = (body.spots as { label: string }[]).findIndex((x) => x.label === "Stats");
+        const turn = (say: string, step: unknown = null, replies: string[] = []) =>
+          route.fulfill({ json: { ok: true, action: "chat", say, replies, step } });
+        const after = { spot: stats, position: "after" };
+        if (said === "three plans") return turn("Nice. I'd put it after Stats. Place it there?", null, ["Place it there", "Keep it as a draft"]);
+        if (said === "Keep it as a draft") return turn("On it.", { do: "draft", brief: "A pricing card with three plans", place: "draft" });
+        if (said.includes("below the stats"))
+          return turn("Placing it after Stats.", body.draftId ? { do: "place", place: after } : { do: "draft", brief: "Plans", place: after });
+        if (said === "make it denser") return turn("Tightening it up.", { do: "revise", request: "Make it denser" });
+        if (said === "break") return route.fulfill({ status: 422, json: { ok: false, error: "Rate limit reached." } });
+        return turn("This page has no prices yet. How many plans should it show?", null, ["One", "Three"]);
       }
+      if (body.action === "revise")
+        return void new Promise<void>((go) => (release = go)).then(() => route.fulfill({ json: { ok: true, action: "revise", draft: { ...draft, summary: "Denser pricing card" } } }));
       if (body.action === "draft") return route.fulfill({ json: { ok: true, action: "draft", draft } });
       return route.fulfill({
         json: {
@@ -561,29 +553,40 @@ test.describe("Canvas", () => {
       });
     });
     await page.goto("/?pointedit");
+    const bar = page.getByRole("combobox", { name: "Command bar" });
+    const chat = page.getByRole("region", { name: "New component" });
+    const log = chat.getByRole("log");
+    const say = async (text: string) => {
+      await bar.fill(text);
+      await bar.press("Enter");
+    };
     await page.getByRole("button", { name: "New component" }).click();
-    const composer = page.getByRole("region", { name: "New component" });
-    await composer.getByRole("textbox", { name: "Describe it" }).fill("a pricing card");
-    await composer.getByRole("button", { name: "Draft it" }).click();
+    await expect(log).toContainText("What should we add?");
+    await expect(bar).toBeFocused();
 
-    // It must know whether to place it; what it shows can be left to the AI.
-    const go = composer.getByRole("button", { name: /^Draft (it|and place it)$/ });
-    await expect(composer.getByRole("group", { name: "Where should the pricing card go?" })).toBeVisible();
-    await expect(go).toBeDisabled();
-    // However long the questions are, the command bar doesn't cover the way on.
-    const bar = (await page.getByRole("combobox", { name: "Command bar" }).boundingBox())!;
-    const panel = (await composer.boundingBox())!;
-    expect(panel.y + panel.height).toBeLessThan(bar.y);
-    await composer.getByRole("radio", { name: "Three to compare" }).check();
-    await composer.getByRole("radio", { name: "After Stats" }).check();
-    await expect(go).toHaveText("Draft and place it");
-    await composer.getByRole("radio", { name: "Keep it as a draft for now" }).check();
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/ask.png` });
-    await go.click();
+    // The AI gets the page first, asks what it needs, and is answered in words or with a reply it offers.
+    await say("a pricing card");
+    await expect(log).toContainText("How many plans should it show?");
+    await expect(chat.getByRole("button", { name: "Three" })).toBeVisible();
+    expect((asked.at(-1)!.spots as { label: string }[]).map((x) => x.label)).toContain("Stats");
+    const [barBox, chatBox] = [(await bar.boundingBox())!, (await chat.boundingBox())!];
+    expect(chatBox.y + chatBox.height).toBeLessThan(barBox.y);
+    await expect(bar).toBeFocused();
+    await say("three plans");
+    await expect(log).toContainText("Place it there?");
+    expect((asked.at(-1)!.lines as { role: string; text: string }[]).map((l) => l.text)).toEqual([
+      "a pricing card",
+      "This page has no prices yet. How many plans should it show?",
+      "three plans",
+    ]);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/chat.png` });
+    await chat.getByRole("button", { name: "Keep it as a draft" }).click();
+    await expect(log).toContainText("Drafted PricingCard: Pro plan pricing card");
     expect(asked.find((a) => a.action === "draft")).toMatchObject({
-      description: "a pricing card",
-      details: "How many plans should the pricing card show? Three to compare",
+      description: "A pricing card with three plans",
+      details: "a pricing card\nthree plans\nKeep it as a draft",
     });
+    await chat.getByRole("button", { name: "Fold the conversation" }).click();
 
     const card = page.getByRole("article", { name: "Draft PricingCard" });
     await expect(card).toContainText("Pro plan pricing card");
@@ -612,33 +615,51 @@ test.describe("Canvas", () => {
     await expect(review).toHaveCount(0);
     await expect(card).toBeVisible();
 
-    // A description that says where it goes isn't asked about: it's drafted and goes to review there.
-    await page.getByRole("button", { name: "New component" }).click();
-    await composer.getByRole("textbox", { name: "Describe it" }).fill("a pricing card with three plans below the stats");
-    await composer.getByRole("button", { name: "Draft it" }).click();
+    // The conversation goes on with the draft: place it, then change it while the diff is open.
+    await say("put it below the stats");
     await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
-    expect(asked.filter((a) => a.action === "draft").at(-1)).toMatchObject({ near: "src/components/Stats.tsx" });
-    expect(asked.at(-1)).toMatchObject({
-      action: "place",
-      source: { draftId: "d1" },
-      target: { file: "src/components/Stats.tsx", component: "Stats" },
-      position: "after",
-    });
-    // Asked for in the command bar, on the live page with nothing selected, it's the same panel.
+    expect(asked.find((a) => a.action === "chat" && a.draftId === "d1")).toBeTruthy();
+    const placed = { action: "place", source: { draftId: "d1" }, target: { component: "Stats" }, position: "after" };
+    expect(asked.at(-1)).toMatchObject(placed);
+    const places = () => asked.filter((a) => a.action === "place").length;
+    const before = places();
+    // The diff makes way for the answer, and opens again with the new code.
+    await say("make it denser");
+    await expect(review).toHaveCount(0);
+    await expect(log).toContainText("Tightening it up.");
+    release();
+    await expect(log).toContainText("Changed PricingCard: Denser pricing card");
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    expect(places()).toBe(before + 1);
+    expect(asked.at(-1)).toMatchObject(placed);
+
+    // It's still there after a look at the live page and a reload, and a message that failed can be sent again.
     await review.getByRole("button", { name: "Keep as draft" }).click();
     await page.getByRole("button", { name: "Live page", exact: true }).click();
-    const bar2 = page.getByRole("combobox", { name: "Command bar" });
-    await bar2.fill("make it bigger");
-    await bar2.press("Enter");
+    await expect(chat).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "Canvas", exact: true }).click();
+    await expect(log).toContainText("Changed PricingCard");
+    await say("break");
+    await expect(log).toContainText("Rate limit reached.");
+    const chats = () => asked.filter((a) => a.action === "chat").length;
+    const tried = chats();
+    await chat.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(chats).toBe(tried + 1);
+    await chat.getByRole("button", { name: "Close" }).click();
+
+    // From the live page, with nothing selected: asking for something new starts a conversation, a change needs a selection.
+    await page.getByRole("button", { name: "Live page", exact: true }).click();
+    await say("make it bigger");
     await expect(page.getByRole("status").filter({ hasText: "Select what to change first" })).toBeVisible();
-    await bar2.fill("Create me a new component");
-    await bar2.press("Enter");
-    await expect(composer.getByRole("group", { name: "Where should the pricing card go?" })).toBeVisible();
-    expect(asked.filter((a) => a.action === "ask").at(-1)).toMatchObject({ description: "Create me a new component" });
-    await composer.getByRole("button", { name: "Close" }).click();
-    await bar2.fill("/create a pricing card below the stats");
-    await bar2.press("Enter");
+    await say("Create me a new component");
+    await expect(log).toContainText("How many plans should it show?");
+    // Said all at once, nothing is asked.
+    await say("/create a pricing card with three plans below the stats");
     await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    await expect(log).not.toContainText("How many plans");
+    expect(asked.filter((a) => a.action === "draft").at(-1)).toMatchObject({ near: "src/components/Stats.tsx" });
+    expect(asked.at(-1)).toMatchObject(placed);
 
     // Not there after all: pick the place by clicking a card.
     await review.getByRole("button", { name: "Somewhere else" }).click();

@@ -101,25 +101,27 @@ export type ComposeSpot = {
   /** The start of what it shows. */
   text?: string;
   places: PlacePosition[];
-  selected?: boolean;
+  /** Where its code is. */
+  file?: string;
 };
 /** Around one of the spots that were sent, by index. */
 export type ComposePlace = { spot: number; position: PlacePosition };
-export type ComposeQuestion = {
-  question: string;
-  /** Where it goes: each option has a `place`. Else it's about the component, and any words will do for an answer. */
-  about?: "place";
-  options: { label: string; place?: ComposePlace | "draft" | "pick" }[];
-};
+/** One message of the conversation about a new component. `on` is the label of what was selected when it was sent. */
+export type ComposeLine = { role: "user" | "assistant"; text: string; on?: string };
+/** What the AI decided to do, once it knew enough. "pick": they'll point at the place. */
+export type ComposeStep =
+  | { do: "draft"; brief: string; name?: string; place: ComposePlace | "draft" | "pick" }
+  | { do: "revise"; request: string }
+  | { do: "place"; place: ComposePlace | "draft" | "pick" };
 
 export type ComposeRequest =
-  /** What a description leaves open, to ask before drafting. Where it goes is asked unless the description says. */
-  | { action: "ask"; description: string; spots: ComposeSpot[] }
+  /** The next turn of a conversation about a new component: the AI asks what it still needs, or says what to do. */
+  | { action: "chat"; lines: ComposeLine[]; spots: ComposeSpot[]; draftId?: string }
   | {
       action: "draft";
       description: string;
       name?: string;
-      /** Answers to what was asked first, and where it will sit. */
+      /** What the person said themselves, when the description was summed up from a conversation. */
       details?: string;
       /** A component file to keep the new one next to and match in style. */
       near?: string;
@@ -179,8 +181,8 @@ export type ComposeRequest =
   | { action: "tidy"; target: ComposeEnd; problems?: string[] };
 
 export type ComposeResponse =
-  /** `place` is null when it's one of the questions. */
-  | { ok: true; action: "ask"; place: ComposePlace | "draft" | null; questions: ComposeQuestion[] }
+  /** `step` is null when the AI asks something; `replies` are answers to offer. */
+  | { ok: true; action: "chat"; say: string; replies: string[]; step: ComposeStep | null }
   | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }

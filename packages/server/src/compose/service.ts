@@ -24,9 +24,10 @@ import { suggestCodeChange } from "../codeChange.js";
 import { unifiedDiff } from "../diff.js";
 import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "../handler.js";
 import { compileUtilities } from "../tailwind.js";
-import { askFirst } from "./ask.js";
+import { converse } from "./chat.js";
 import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, isElementSpec } from "./elements.js";
 import { jsxAt, moveJsx, type Spot } from "./move.js";
+import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, previewUrl } from "./store.js";
@@ -107,6 +108,7 @@ function readAnswer(content: string): { name: string; summary: string; code: str
 export function createComposeService(root: string, config: ProviderConfig, apply: ReturnType<typeof createApplyService>) {
   const drafts = new Map<string, State>();
   const store = createDraftStore(root);
+  const pageContext = createPageContext(root, () => projectComponents(root, `${folderFor().folder}/New.tsx`));
   const all = () => [...drafts.values()].map((s) => s.draft);
   const save = () => {
     for (const d of all()) {
@@ -900,9 +902,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       switch (request?.action) {
         case "draft":
           return await newDraft(request.description, request.name, request.near, request.details);
-        case "ask":
-          if (!request.description?.trim()) return { ok: false, error: "Describe the component first." };
-          return await askFirst(config, request.description, request.spots);
+        case "chat": {
+          const draft = request.draftId ? (drafts.get(request.draftId)?.draft ?? "gone") : null;
+          return await converse(config, pageContext, request, draft);
+        }
         case "revise":
           return await revise(request.draftId, request.request);
         case "list":
