@@ -4,6 +4,7 @@ import { POINT_EDIT, runtimeConfig } from "../config";
 import { teamLabel } from "@point-edit/core";
 import { isTyping } from "../inspect/events";
 import { useSpeech } from "./useSpeech";
+import { creates } from "./creates";
 
 export type BarCommand = {
   /** Typed after the slash, e.g. "diagnose". */
@@ -23,6 +24,8 @@ type Props = {
   componentNames: string[];
   /** A plain request for the AI. */
   onPrompt: (text: string) => void;
+  /** A request for something new on the page. */
+  onCreate: (text: string) => void;
   /** Increment to focus the input (Cmd/Ctrl+K, Ask AI). */
   focusSignal: number;
   frozen: boolean;
@@ -60,6 +63,7 @@ export default function CommandBar({
   commands,
   componentNames,
   onPrompt,
+  onCreate,
   focusSignal,
   frozen,
   message,
@@ -138,11 +142,12 @@ export default function CommandBar({
         setError("Still working on the last request.");
         return;
       }
-      if (!target) {
-        setError("Select an element or pick one from the page map first.");
+      const isNew = creates(text, target !== null);
+      if (!target && !isNew) {
+        setError("Select what to change first. For something new, say e.g. “create a pricing card”.");
         return;
       }
-      onPrompt(text);
+      (isNew ? onCreate : onPrompt)(text);
       setValue("");
       // Hand the keyboard back so the preview's K / B / X work straight away. Cmd+K returns here.
       input.current?.blur();
@@ -194,7 +199,7 @@ export default function CommandBar({
 
   const team = runtimeConfig().team;
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
-  const placeholder = target ? `Describe a change, or type / for commands` : "Select something, or type / for commands";
+  const placeholder = target ? `Describe a change, or type / for commands` : "Select something, describe something new, or type /";
 
   return (
     <div

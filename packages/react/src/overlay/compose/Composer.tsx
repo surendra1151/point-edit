@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Loader2, Sparkles, SquareDashed, X } from "lucide-react";
 import type { ComposePlace, ComposeQuestion, ComposeResponse, ComposeSpot, Draft } from "@point-edit/core";
 import { Checklist } from "../CodeChangeCard";
@@ -14,6 +14,8 @@ import { button, compose } from "./Compose";
 export type Destination = ComposePlace | "pick" | "draft";
 
 type ComposerProps = {
+  /** Described already (in the command bar): what's unclear is asked right away. */
+  start?: string;
   /** Set for "Add element": the draft is meant to go inside this component. */
   near?: string;
   /** Component and draft names already in use. */
@@ -50,8 +52,8 @@ export function detailsOf({ questions, answers }: Asked): string {
     .join("\n");
 }
 
-export function ComposerPanel({ near, taken, spots, neighbourAt, onDrafted, onClose }: ComposerProps) {
-  const [description, setDescription] = useState("");
+export function ComposerPanel({ start = "", near, taken, spots, neighbourAt, onDrafted, onClose }: ComposerProps) {
+  const [description, setDescription] = useState(start);
   const [name, setName] = useState("");
   const issue = nameIssue(name.trim(), taken);
   const [busy, setBusy] = useState<string | null>(null);
@@ -88,6 +90,14 @@ export function ComposerPanel({ near, taken, spots, neighbourAt, onDrafted, onCl
     } else if (!r.ok) setResult(r);
     setBusy(null);
   };
+  const started = useRef(false);
+  useEffect(() => {
+    if (!start || started.current) return;
+    started.current = true;
+    void submit();
+    // Once, when the panel opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [known, setKnown] = useState<Destination | null>(null);
   const placeAt = asked?.questions.findIndex((q) => q.about === "place") ?? -1;
   const chosen = asked?.answers[placeAt]?.choice;

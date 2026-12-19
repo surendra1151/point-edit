@@ -21,6 +21,7 @@ PLACE
 
 QUESTIONS
 - "questions": at most 2 about what the component shows or does, only where different answers would give a clearly different component and the description and page don't answer it. Make them specific to this component and this page, never generic.
+- When they don't say what the component is at all ("create a new component"), the first question is what it should be, with kinds this page is missing as options.
 - Each has 2 to 4 short, concrete, different options.
 - When the description lists what it shows ("with plan name, price and a button"), it's settled: ask nothing, [].
 - Never ask which sample values, example names, wording or default item to show: the developer fills those in later.

@@ -187,6 +187,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   // A plan from the canvas (placing or wiring a draft). Kept here so its Undo outlives the canvas.
   const [composeJob, setComposeJob] = useState<{ job: CodeJob; ids: string[]; written: boolean; key: number } | null>(null);
   const [draftsVersion, setDraftsVersion] = useState(0);
+  /** Asked for in the command bar; the canvas's New component panel takes it from there. */
+  const [creating, setCreating] = useState<string | null>(null);
   // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
@@ -644,6 +646,15 @@ export default function PointEditOverlay({ onExit }: Props) {
       else void askAI(text);
     },
     [selection, answer, askAI],
+  );
+
+  const create = useCallback(
+    (text: string) => {
+      if (!runtimeConfig().composeEndpoint) return notify("New components need the dev server with AI on.");
+      setOnCanvas(true);
+      setCreating(text);
+    },
+    [notify, setOnCanvas],
   );
 
   // Leaving Dev Mode always unfreezes the page.
@@ -1104,6 +1115,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             );
         },
       },
+      { name: "create", hint: "A new component; asks what's unclear first", arg: "text", run: create },
       { name: "parent", hint: "Select the parent element", needsSelection: true, run: goToParent },
       {
         name: "all",
@@ -1156,6 +1168,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       frozen,
       voiceOut,
       toggleVoice,
+      create,
       onCanvas,
       setOnCanvas,
       goToComponent,
@@ -1202,6 +1215,8 @@ export default function PointEditOverlay({ onExit }: Props) {
             onReview={(job, ids) => setComposeJob({ job, ids, written: false, key: Date.now() })}
             hiddenDrafts={composeJob?.written ? composeJob.ids : []}
             draftsVersion={draftsVersion}
+            creating={creating}
+            onCreating={() => setCreating(null)}
           />
         </Suspense>
       ) : (
@@ -1340,6 +1355,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         commands={commands}
         componentNames={componentNames}
         onPrompt={prompt}
+        onCreate={create}
         voiceOut={voiceOut}
         onToggleVoice={toggleVoice}
         busy={thinking !== null}

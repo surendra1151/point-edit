@@ -116,6 +116,7 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 | `Esc` | Deselect |
 | `K` / `B` / `X` | Keep / before-after / discard the AI preview |
 | `/select <name>` | Select a component by name |
+| `/create <description>` | New component. Plain words work too: "create a pricing card below the stats" |
 | `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
 | `/agent <request>` | Ask your connected coding agent (MCP) to make a change to the selected part |
 | Hold `V` | Talk (fills the command bar; nothing is sent until you press Enter) |

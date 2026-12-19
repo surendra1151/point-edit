@@ -624,6 +624,22 @@ test.describe("Canvas", () => {
       target: { file: "src/components/Stats.tsx", component: "Stats" },
       position: "after",
     });
+    // Asked for in the command bar, on the live page with nothing selected, it's the same panel.
+    await review.getByRole("button", { name: "Keep as draft" }).click();
+    await page.getByRole("button", { name: "Live page", exact: true }).click();
+    const bar2 = page.getByRole("combobox", { name: "Command bar" });
+    await bar2.fill("make it bigger");
+    await bar2.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "Select what to change first" })).toBeVisible();
+    await bar2.fill("Create me a new component");
+    await bar2.press("Enter");
+    await expect(composer.getByRole("group", { name: "Where should the pricing card go?" })).toBeVisible();
+    expect(asked.filter((a) => a.action === "ask").at(-1)).toMatchObject({ description: "Create me a new component" });
+    await composer.getByRole("button", { name: "Close" }).click();
+    await bar2.fill("/create a pricing card below the stats");
+    await bar2.press("Enter");
+    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+
     // Not there after all: pick the place by clicking a card.
     await review.getByRole("button", { name: "Somewhere else" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Click the card PricingCard goes next to or into" })).toBeVisible();

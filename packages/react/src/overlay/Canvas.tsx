@@ -75,6 +75,9 @@ type Props = {
   hiddenDrafts: string[];
   /** Bumps when drafts changed outside the canvas (a review closed). */
   draftsVersion: number;
+  /** A new component asked for in the command bar; `onCreating` says the panel has it. */
+  creating: string | null;
+  onCreating: () => void;
 };
 
 type View = { x: number; y: number; k: number };
@@ -286,6 +289,8 @@ export default function Canvas({
   onReview,
   hiddenDrafts,
   draftsVersion,
+  creating,
+  onCreating,
 }: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
@@ -367,7 +372,7 @@ export default function Canvas({
   const composeOn = Boolean(runtimeConfig().composeEndpoint);
   const { drafts, upsert, forget } = useDrafts(draftsVersion);
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
-  const [composer, setComposer] = useState<{ near?: string } | null>(null);
+  const [composer, setComposer] = useState<{ near?: string; start?: string } | null>(null);
   const [linkMenu, setLinkMenu] = useState<{
     source: End;
     target: End;
@@ -424,6 +429,16 @@ export default function Canvas({
     const node = selectedKey ? byKey.get(selectedKey)?.node : undefined;
     return { ...end, label: node?.label ?? end.label, element: node ? node.kind !== "component" : true };
   }, [selected, selectedKey, byKey, endOf]);
+
+  const nearSelected = selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined;
+  useEffect(() => {
+    if (!creating) return;
+    onCreating();
+    if (mode === "design") setMode("components");
+    setComposer({ near: nearSelected, start: creating });
+    // Once for each request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creating]);
 
   const endForCard = useCallback(
     (key: string): End | null => {
@@ -1574,7 +1589,7 @@ export default function Canvas({
             </button>
             <button
               type="button"
-              onClick={() => setComposer({ near: selectedEnd && "file" in selectedEnd ? selectedEnd.file : undefined })}
+              onClick={() => setComposer({ near: nearSelected })}
               title="Describe a new component; the AI drafts it on the canvas"
               className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
             >
@@ -1586,6 +1601,8 @@ export default function Canvas({
 
       {composer && (
         <ComposerPanel
+          key={composer.start}
+          start={composer.start}
           near={composer.near}
           taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
           spots={readSpots}
