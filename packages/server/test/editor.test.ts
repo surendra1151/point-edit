@@ -26,7 +26,7 @@ const CARD = [
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pe-editor-")));
   fs.mkdirSync(at("src/components"), { recursive: true });
-  fs.writeFileSync(at("package.json"), JSON.stringify({ dependencies: { react: "18" } }));
+  fs.writeFileSync(at("package.json"), JSON.stringify({ dependencies: { react: "18", tailwindcss: "4" } }));
   fs.writeFileSync(at("src/components/Card.tsx"), CARD);
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));

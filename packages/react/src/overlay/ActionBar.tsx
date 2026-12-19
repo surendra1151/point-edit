@@ -54,7 +54,11 @@ export default function ActionBar({ element, label, canGoUp, onParent, minLeft, 
   );
 
   const tag = (
-    <span className="w-max max-w-[min(420px,calc(100vw-16px))] truncate rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-black shadow">
+    <span
+      // Cut off at the side panel rather than drawn over it.
+      style={fits ? { maxWidth: Math.min(420, maxRight - left) } : undefined}
+      className="w-max max-w-[min(420px,calc(100vw-16px))] truncate rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-black shadow"
+    >
       {label}
     </span>
   );

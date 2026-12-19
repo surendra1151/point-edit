@@ -23,3 +23,10 @@ for (const { name, file, kb: budget } of BUDGETS) {
   console.log(`${name}: ${kb.toFixed(1)} KB min+gzip (budget ${budget} KB)`);
   if (kb > budget) process.exitCode = 1;
 }
+
+// React stays the app's own: a copy bundled here is this repo's version, and breaks in an app on another one.
+for (const file of fs.readdirSync(dist).filter((f) => f.endsWith(".js"))) {
+  if (!/__SECRET_INTERNALS|__CLIENT_INTERNALS/.test(fs.readFileSync(path.join(dist, file), "utf8"))) continue;
+  console.error(`${file} has React bundled in. Add the entry point it imports to \`external\` in packages/react/vite.config.ts.`);
+  process.exitCode = 1;
+}

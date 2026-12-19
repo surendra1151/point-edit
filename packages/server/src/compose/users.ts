@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Draft } from "@point-edit/core";
 import { parseCode } from "../code/checks.js";
+import { countUses } from "./place.js";
 
 /**
  * Whether a component's file can go with it. It stays when anything else
@@ -29,23 +30,46 @@ export function names(spec: string, from: string, file: string): boolean {
 const imports = (code: string, from: string, file: string) =>
   [...code.matchAll(SPECIFIER)].some((m) => names(m[2], from, file));
 
-/** Files that import `file`. `changed` is code about to be written. */
+/** Every code file of the project, as a path from its root. */
+function* codeFiles(root: string, dir = root): Generator<string> {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || SKIP.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* codeFiles(root, full);
+    else if (entry.isFile() && CODE.test(entry.name)) yield path.relative(root, full).split(path.sep).join("/");
+  }
+}
+
+/** A file that imports `file`. `changed` is code about to be written. */
 function usersOf(root: string, file: string, changed: { file: string; code: string }): string | undefined {
-  const visit = (dir: string): string | undefined => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith(".") || SKIP.has(entry.name)) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        const hit = visit(full);
-        if (hit) return hit;
-      } else if (entry.isFile() && CODE.test(entry.name)) {
-        const own = path.relative(root, full).split(path.sep).join("/");
-        if (own === file) continue;
-        if (imports(own === changed.file ? changed.code : fs.readFileSync(full, "utf8"), own, file)) return own;
-      }
+  for (const own of codeFiles(root)) {
+    if (own === file) continue;
+    if (imports(own === changed.file ? changed.code : fs.readFileSync(path.join(root, own), "utf8"), own, file)) return own;
+  }
+}
+
+const NOT_APP = /(?:\.(?:test|spec|stories|story)\.|(?:^|\/)__(?:tests|mocks|stories)__\/)/;
+
+/**
+ * The files that render `<Name />`, one entry per use, for a component whose
+ * parent puts no HTML of its own on the page (so nothing there names it).
+ * Tests and stories aren't the app.
+ */
+export function rendersOf(root: string, component: { file: string; name: string }): string[] {
+  const { file, name } = component;
+  const tag = new RegExp(`<${name.replace(/\W/g, "\\$&")}(?![\\w.$-])`);
+  const out: string[] = [];
+  for (const own of codeFiles(root)) {
+    if (!/\.[jt]sx$/.test(own) || NOT_APP.test(own)) continue;
+    const code = fs.readFileSync(path.join(root, own), "utf8");
+    if (!tag.test(code) || (own !== file && !imports(code, own, file))) continue;
+    try {
+      out.push(...Array<string>(countUses(parseCode(code, own), name)).fill(own));
+    } catch {
+      // Doesn't parse right now.
     }
-  };
-  return visit(root);
+  }
+  return out;
 }
 
 /** Something other than `component` that the file exports (types aside). */

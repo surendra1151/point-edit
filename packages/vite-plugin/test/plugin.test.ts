@@ -56,6 +56,42 @@ describe("Babel tagging", () => {
     expect(out).toContain('data-pe-id="kept"');
   });
 
+  it("tags styled HTML elements, however they're written", async () => {
+    const styledAs = async (definition: string) =>
+      (await tag(`import { styled } from '@linaria/react';\n${definition}\nexport const Card = () => <X>hi</X>;`)).includes("data-pe-id");
+    for (const html of [
+      "const X = styled.div`color: red;`;",
+      "const X = styled.div<{ open: boolean }>`color: red;`;",
+      "const X = styled('div')({ color: 'red' });",
+      "const X = styled.button.attrs({ type: 'button' })`color: red;`;",
+      "const X = styled.div.withConfig({ displayName: 'x' })`color: red;`;",
+      "const X = styled(motion.div)`color: red;`;",
+      "const Base = styled.div`a: b;`;\nconst X = styled(Base)`color: red;`;",
+    ])
+      expect(await styledAs(html), html).toBe(true);
+    for (const other of [
+      "const X = styled(Button)`color: red;`;",
+      "const X = styled(Card.Content)`color: red;`;",
+      "const X = styled.mesh`color: red;`;",
+      "const X = styled(X)`color: red;`;",
+      "const X = memo(() => null);",
+      "import X from './X';",
+    ])
+      expect(await styledAs(other), other).toBe(false);
+  });
+
+  it("knows styled by another name, and names the component that uses it", async () => {
+    const out = await tag(
+      `import { styled as css } from '@linaria/react';\nexport const Card = () => {\n  return <Box />;\n};\nconst Box = css.div\`a: b;\`;`,
+    );
+    expect(out).toContain('data-pe-id="src/Card.tsx:3:10:Card"');
+  });
+
+  it("tags motion elements, and no other member expression", async () => {
+    const out = await tag(`const A = () => <motion.div><m.span /><Menu.Item /><Ctx.Provider /><motion.mesh /></motion.div>;`);
+    expect(out.match(/data-pe-id/g)).toHaveLength(2);
+  });
+
   it("skips files outside the project root", async () => {
     const out = await tag(`function A() { return <div />; }`, "/elsewhere/packages/ui/A.tsx");
     expect(out).not.toContain("data-pe-id");

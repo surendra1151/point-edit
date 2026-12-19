@@ -13,7 +13,9 @@ export default defineConfig({
       fileName: "index",
     },
     rollupOptions: {
-      external: ["react", "react-dom", "react/jsx-runtime", "lucide-react"],
+      // Every entry point of React, react-dom/client included: a bundled copy is this repo's
+      // version, and it breaks in an app on another one.
+      external: [/^react(-dom)?(\/|$)/, "lucide-react"],
     },
     sourcemap: true,
   },

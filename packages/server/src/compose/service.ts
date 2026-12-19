@@ -18,7 +18,7 @@ import {
 } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "../apply.js";
 import { failed, parseCode, runChecks } from "../code/checks.js";
-import { gatherCodeContext } from "../code/context.js";
+import { gatherCodeContext, NEEDS_TAILWIND, usesTailwind } from "../code/context.js";
 import { reviewChange } from "../code/review.js";
 import { suggestCodeChange } from "../codeChange.js";
 import { unifiedDiff } from "../diff.js";
@@ -31,6 +31,7 @@ import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, previewUrl } from "./store.js";
+import { rendersOf } from "./users.js";
 
 /**
  * Compose: the AI drafts a new component from a description. The draft is
@@ -549,6 +550,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         return { error: `${file} doesn't parse right now.` };
       }
     }
+    // Its parent may only render other components, with no HTML on the page to point to it. Then the one place that renders it is it.
+    const uses = rendersOf(root, { file: target.file, name: component });
+    if (uses.length === 1) {
+      const [file] = uses;
+      const code = fs.readFileSync(path.resolve(root, file), "utf8");
+      const use = findUsage(parseCode(code, file), component, 0);
+      if ("error" in use) return { error: use.error };
+      const { line, column } = use.element.loc!.start;
+      return { file, code, at: { usage: component, nth: 0 }, line, column: column + 1 };
+    }
+    if (uses.length > 1)
+      return { error: `${component} is used in ${uses.length} places, and it isn't clear which one this is. Pick the element around it instead.` };
     return { error: problem || `Couldn't find where ${component} is used.` };
   }
   const fileName = (file: string) => file.split("/").pop();
@@ -562,6 +575,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const src = sourceOf(source);
     if ("error" in src) return { ok: false, error: src.error ?? "Can't link that." };
     const classes = cleanPosition(free?.classes);
+    if (classes && !usesTailwind(root)) return { ok: false, error: NEEDS_TAILWIND };
     // A component may not take a className, so its position goes on a wrapper.
     const jsx = classes ? `<div className="${classes}"><${src.name} /></div>` : `<${src.name} />`;
 
@@ -674,7 +688,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const taken =
       fs.existsSync(path.resolve(root, file)) || [...drafts.values()].some((s) => s.draft.name === name || s.draft.file === file);
     if (taken) return { ok: false, error: `${name} already exists. Pick another name.` };
-    const code = blankComponent(name);
+    const code = blankComponent(name, usesTailwind(root));
     const checks = await runChecks({
       root,
       file,
@@ -741,6 +755,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
 
   async function move(request: Extract<ComposeRequest, { action: "move" }>): Promise<ComposeResponse> {
     const copy = Boolean(request.copy);
+    if (request.free && !usesTailwind(root)) return { ok: false, error: NEEDS_TAILWIND };
     // "replace": a component's outer element means its use in the parent, which is what moves.
     const from = spotIn(request.source, "replace");
     if ("error" in from) return { ok: false, error: from.error };
@@ -807,6 +822,11 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   ): Promise<ComposeResponse> {
     if (!isElementSpec(spec)) return { ok: false, error: "Unknown element." };
     const classes = cleanPosition(free?.classes);
+    if (!usesTailwind(root)) {
+      if (classes) return { ok: false, error: NEEDS_TAILWIND };
+      // Our default looks are Tailwind classes, so here it starts with the page's plain styles.
+      spec = { ...spec, className: spec.className ?? "" };
+    }
     if (classes) spec = { ...spec, className: atPosition(spec.className ?? ELEMENT_TEMPLATES[spec.kind].className, classes) };
     const freely = classes
       ? ` Give it exactly these position classes: ${classes}.${free?.relative ? " Add the class relative to the element that holds it." : ""}`

@@ -52,6 +52,15 @@ const jsxNameOf = (el: t.JSXElement) => {
   return n.type === "JSXIdentifier" ? n.name : n.type === "JSXMemberExpression" ? n.property.name : "";
 };
 
+/** How many times the file renders `<name>`. */
+export function countUses(ast: t.File, name: string): number {
+  let n = 0;
+  walk(ast.program, (node) => {
+    if (node.type === "JSXElement" && jsxNameOf(node as t.JSXElement) === name) n++;
+  });
+  return n;
+}
+
 /**
  * Where `<Name />` is used in a file (its `nth` use, in source order): the
  * element, and the child of the surrounding JSX that holds it (the element

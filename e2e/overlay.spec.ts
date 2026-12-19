@@ -77,6 +77,32 @@ test.describe("Dev Mode", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a menu that stops clicks outside itself doesn't stop the overlay's", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() =>
+      document.addEventListener(
+        "click",
+        (e) => {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        },
+        true,
+      ),
+    );
+    await page.getByRole("button", { name: "Canvas", exact: true }).click();
+    await expect(canvas(page)).toBeVisible();
+  });
+
+  test("when Dev Mode fails, it closes with a note and the app stays", async ({ page }) => {
+    await page.route(/PointEditOverlay/, (route) => route.abort());
+    await page.goto("/?pointedit");
+    const note = page.getByRole("alert").filter({ hasText: "Dev Mode hit a problem" });
+    await expect(note).toBeVisible();
+    await expect(page.locator("#root > *").first()).toBeVisible();
+    await note.getByRole("button", { name: "Dismiss" }).click();
+    await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
+  });
+
   test("/apply with nothing kept says what to do first", async ({ page }) => {
     await open(page);
     await page.getByRole("combobox", { name: "Command bar" }).or(page.getByLabel("Command bar")).first().fill("/apply");

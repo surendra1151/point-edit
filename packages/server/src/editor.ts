@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type { CodeCheck, Draft, EditFailure, EditRequest, EditResponse, LineRange } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "./apply.js";
 import { failed, runChecks } from "./code/checks.js";
-import { gatherCodeContext } from "./code/context.js";
+import { gatherCodeContext, NEEDS_TAILWIND, usesTailwind } from "./code/context.js";
 import { writeCodeChange } from "./codeChange.js";
 import type { createComposeService } from "./compose/service.js";
 import { draftIdFrom } from "./compose/store.js";
@@ -153,6 +153,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
    */
   async function part({ target, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
     if (!compose) return error("Editing on the preview needs AI on in the Vite plugin options.");
+    if (edit.do === "size" && !usesTailwind(root)) return error(NEEDS_TAILWIND);
     if ("draftId" in target) {
       const draft = await compose.codeOf(target.draftId);
       if (edit.do === "delete" && draft && !target.line) {
