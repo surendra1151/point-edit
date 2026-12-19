@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
@@ -22,13 +22,14 @@ import {
   setEditorChoice,
   type EditorChoice,
 } from "../inspect/openSource";
+import { MORPH_MS } from "../patch/apply";
 import type { ChangeRecord } from "../patch/changes";
 import type { ApplyActions } from "./ChangesPanel";
 import { isCanvas } from "./describe";
 import { canvasDetail } from "../inspect/canvas";
 import { diagnose, type Fix } from "../inspect/diagnose";
-import Diagnose from "./Diagnose";
 
+const Diagnose = lazy(() => import("./Diagnose"));
 // The code view loads only once something with source is selected.
 const CodeView = lazy(() => import("./CodeView"));
 // The change lists load with the first change worth listing.
@@ -213,6 +214,12 @@ function ElementDock({
   busy,
   apply,
 }: Props & { selected: Element }) {
+  // A preview eases in and out, so measure once more when it has come to rest.
+  const [settled, setSettled] = useState(0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettled((n) => n + 1), MORPH_MS + 100);
+    return () => window.clearTimeout(timer);
+  }, [changes]);
   const info = useMemo(() => {
     const { source, own } = nearestSource(selected);
     const rect = selected.getBoundingClientRect();
@@ -231,11 +238,11 @@ function ElementDock({
     };
     // Re-read after AI changes so classes and contrast reflect the page as it is now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, changes]);
+  }, [selected, changes, settled]);
 
   // Re-run after changes too: a kept fix should drop off the list.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const diagnosis = useMemo(() => diagnose(selected), [selected, changes]);
+  const diagnosis = useMemo(() => diagnose(selected), [selected, changes, settled]);
   const problems = diagnosis.findings.filter((f) => f.severity !== "info").length;
 
   const kept = changes.filter((c) => c.status === "kept");
@@ -323,7 +330,9 @@ function ElementDock({
 
       <div className="flex-1 overflow-y-auto pb-2">
         {tab === "diagnose" && (
-          <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
+          <Suspense fallback={null}>
+            <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
+          </Suspense>
         )}
         {tab === "changes" && (
           <Suspense fallback={null}>

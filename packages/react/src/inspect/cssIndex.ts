@@ -1,3 +1,4 @@
+import { POINT_EDIT } from "../config";
 /**
  * A flat index of the page's CSS rules, so the CSS Detective can ask which
  * rules match an element, which layer each lives in, and whether a class has
@@ -146,7 +147,8 @@ export function cssIndex(): CssIndex {
   };
 
   for (const sheet of Array.from(document.styleSheets)) {
-    if (sheet.disabled) continue;
+    // Dev Mode's own styles on the page (its cursor, Freeze) aren't the app's.
+    if (sheet.disabled || (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute(POINT_EDIT.styleAttr))) continue;
     try {
       visit(sheet.cssRules, null, false, false);
     } catch {
@@ -156,6 +158,23 @@ export function cssIndex(): CssIndex {
 
   cache = { key, index };
   return index;
+}
+
+/**
+ * Which layer's normal styles win: above 0 when it's `a`. Styles outside any
+ * layer beat them all, and styles directly in a layer beat its sublayers.
+ */
+export function compareLayers(a: string | null, b: string | null, rank: Map<string, number>): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const [x, y] = [a.split("."), b.split(".")];
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  if (i === x.length) return 1;
+  if (i === y.length) return -1;
+  const at = (parts: string[]) => rank.get(parts.slice(0, i + 1).join(".")) ?? -1;
+  return at(x) - at(y);
 }
 
 /** Rough selector specificity as [ids, classes, types], for the part of a selector list that matches. */

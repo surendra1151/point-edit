@@ -148,6 +148,22 @@ describe("editSource: the element a change was kept for", () => {
 });
 
 describe("editSource: text", () => {
+  it("says where shown words come from, so only ones written right there are typed over", () => {
+    const code = `const A = ({ n, t }) => <><h1>\n  Hello &amp;\n  you\n</h1><h2>{t}</h2><h3>{n} items</h3><h4>{/* note */}Plain</h4><h5><Trans>Hi</Trans></h5></>;\n`;
+    const from = (marker: string, text: string) => {
+      const { id, line, column } = at(code, marker, []);
+      return lookUp(code, "src/Card.tsx", [{ id, line, column, text }])[0].textFrom;
+    };
+    expect(from("<h1", "Hello & you")).toBeUndefined();
+    expect(from("<h2", "Title")).toBe("expression");
+    // The number isn't the word "items", which is what a change would replace.
+    expect(from("<h3", "3")).toBe("expression");
+    expect(from("<h3", "items")).toBeUndefined();
+    expect(from("<h4", "Plain")).toBeUndefined();
+    expect(from("<h4", "Changed by the app")).toBe("elsewhere");
+    expect(from("<h5", "Hi")).toBe("component");
+  });
+
   it("replaces the element's own text and keeps the surrounding whitespace", () => {
     const code = `const A = () => (\n  <h2 className="x">\n    Projects\n    <span>3</span>\n  </h2>\n);`;
     expect(edit(code, "<h2", { op: "setText", text: "Recent work" }).code).toBe(code.replace("Projects", "Recent work"));

@@ -37,7 +37,7 @@ export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, 
           </p>
           <p className="mt-0.5 truncate text-[11px] text-white/50">
             “{change.request}” · {change.target}
-            {change.model === DEMO_MODEL && " · demo answer (no API key)"}
+            {change.model === DEMO_MODEL ? " · demo answer (no API key)" : ` · by ${change.model}`}
           </p>
         </div>
         <span
@@ -61,6 +61,11 @@ export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, 
       )}
 
       {patch.note && <p className="mt-2 text-xs text-amber-200">{patch.note}</p>}
+      {change.writeIssue && (
+        <p role="note" className="mt-2 text-xs text-amber-200">
+          This can't be written straight to your code: {change.writeIssue} Keep it to send it to your editor or agent.
+        </p>
+      )}
       {change.missingCss.length > 0 && (
         <p className="mt-2 text-[11px] text-white/50">
           No CSS on this page yet for {change.missingCss.join(", ")}; it will render once the change is written to source.

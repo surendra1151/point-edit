@@ -1,14 +1,16 @@
 /**
  * Apply to code: kept changes become edits to the JSX that rendered the
  * element. Only edits that can be made exactly are written (class names in
- * string literals, template strings and cn()/clsx() calls, plain text); the
- * rest go to an editor or coding agent as a prompt.
+ * string literals, template strings and cn()/clsx() calls, plain text, and
+ * declarations of a styled component in the same file); the rest go to an
+ * editor or coding agent as a prompt.
  */
 
-/** Ops that can be written to source. setStyle is not one: it goes to the agent prompt. */
+/** Ops that can be written to source. setStyle only where the element's styles are CSS text in the same file. */
 export type SourceOp =
   | { op: "addClass"; classes: string[] }
   | { op: "removeClass"; classes: string[] }
+  | { op: "setStyle"; property: string; value: string }
   | { op: "setText"; text: string };
 
 /** One kept change, aimed at the JSX element that `data-pe-id` points to. */
@@ -29,7 +31,7 @@ export type SourceEdit = {
 };
 
 /** Where a kept change's element is, and how it looked then. */
-export type LookAt = { id: string; file: string; line: number; column: number; expect?: string };
+export type LookAt = { id: string; file: string; line: number; column: number; expect?: string; /** Also say whether style changes can be written. */ styles?: boolean; /** Also say whether these words, as shown on the page, are written right there. */ text?: string };
 
 /**
  * How that element looks in the code now. `look` is its opening tag with
@@ -44,9 +46,14 @@ export type ElementLook = {
   line?: number;
   column?: number;
   look?: string;
+  /** Why a style change (setStyle) can't be written for it. Left out when it can. */
+  noStyles?: string;
+  /** Where its words come from, when they aren't written in the element itself. */
+  textFrom?: "expression" | "component" | "elsewhere";
 };
 
-export type EditOutcome = { id: string; ok: true } | { id: string; ok: false; reason: string };
+/** `note`: what else the edit changes, for the review. */
+export type EditOutcome = { id: string; ok: true; note?: string } | { id: string; ok: false; reason: string };
 
 export type PlannedFile = {
   file: string;
@@ -59,7 +66,8 @@ export type PlannedFile = {
 export type ApplyPlan = { planId: string; files: PlannedFile[]; outcomes: EditOutcome[] };
 
 export type ApplyRequest =
-  | { action: "plan"; edits: SourceEdit[] }
+  /** `dry` only says what could be written; the plan isn't kept. */
+  | { action: "plan"; edits: SourceEdit[]; dry?: boolean }
   | { action: "write"; planId: string }
   | { action: "undo"; applyId: string }
   | { action: "look"; at: LookAt[] };

@@ -45,8 +45,8 @@ export function createDesignService(
     });
   }
 
-  function read() {
-    const found = scan();
+  /** `found`: a scan just made, when only approvals changed since. */
+  function read(found = scan()) {
     const approvals = stored();
     const approval = (entry: Stored, is: string): Approval => ({ by: entry.by, at: entry.at, changed: entry.is !== is });
     const theme = readAppTheme(root);
@@ -111,7 +111,16 @@ export function createDesignService(
     };
   }
 
-  async function handle(request: DesignRequest): Promise<DesignAnswer> {
+  /** Approvals are saved in the order they were asked for, so taking one straight back isn't overtaken by it. */
+  let saving: Promise<unknown> = Promise.resolve();
+  function handle(request: DesignRequest): Promise<DesignAnswer> {
+    if (request.action !== "approve") return answer(request);
+    const next = saving.then(() => answer(request));
+    saving = next.catch(() => {});
+    return next;
+  }
+
+  async function answer(request: DesignRequest): Promise<DesignAnswer> {
     if (request.action === "read") return { ok: true, system: read().system };
     if (request.action === "plan") return plan(request.change);
     if (request.action === "write" || request.action === "undo") {
@@ -142,7 +151,7 @@ export function createDesignService(
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(fileOf(kind, name, entry.file), `${JSON.stringify(entry, null, 2)}\n`);
     }
-    return { ok: true, system: read().system };
+    return { ok: true, system: read(found).system };
   }
 
   return { handle };

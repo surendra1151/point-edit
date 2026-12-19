@@ -10,15 +10,19 @@ type Props = {
   children: ReactNode;
 };
 
+const FOCUSABLE = "button:not(:disabled), a[href], input, select, textarea";
+
 export const dialogButton = "rounded-md px-2.5 py-1.5 font-semibold";
 
-/** A popup over everything. The element marked `data-first` has the focus; Tab stays inside and Escape closes. */
+/** A popup over everything. The element marked `data-first` has the focus, else the first control; Tab stays inside and Escape closes. */
 export function Dialog({ title, role = "dialog", border, onClose, children }: Props) {
   const box = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const root = box.current?.getRootNode() as Document | ShadowRoot | undefined;
     const before = root?.activeElement as HTMLElement | null | undefined;
-    box.current?.querySelector<HTMLElement>("[data-first]")?.focus();
+    // Without one, the first control that works: with the focus left outside, Escape wouldn't reach the dialog.
+    const first = box.current?.querySelector<HTMLElement>("[data-first]:not(:disabled)") ?? box.current?.querySelector<HTMLElement>(FOCUSABLE);
+    first?.focus();
     return () => before?.focus?.();
   }, []);
   return (
@@ -40,7 +44,7 @@ export function Dialog({ title, role = "dialog", border, onClose, children }: Pr
           e.stopPropagation();
           if (e.key === "Escape") onClose();
           if (e.key !== "Tab") return;
-          const all = [...box.current!.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input, select, textarea")];
+          const all = [...box.current!.querySelectorAll<HTMLElement>(FOCUSABLE)];
           const root = box.current!.getRootNode() as Document | ShadowRoot;
           const i = all.indexOf(root.activeElement as HTMLElement);
           e.preventDefault();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Plus, TriangleAlert } from "lucide-react";
 import type { DesignChange, DesignComponent, DesignRequest, DesignStyle, DesignSystem, StyleKind } from "@point-edit/core";
@@ -33,9 +33,20 @@ type Props = {
   /** Shows a planned change: its files and diff, before anything is written. */
   onReview: (job: CodeJob) => void;
   onNewComponent?: () => void;
+  /** Says what an action did, or why it didn't. */
+  say: (message: string) => void;
 };
 
-export default function DesignView({ query, onPage, version, background, top, right, onShow, onReview, onNewComponent }: Props) {
+/** The new list, with what didn't change kept as it was, so only cards that did are drawn again: there can be thousands. */
+function keepSame<T extends Item>(before: T[], after: T[]): T[] {
+  const old = new Map(before.map((i) => [keyOf(i), i]));
+  return after.map((i) => {
+    const was = old.get(keyOf(i));
+    return was && JSON.stringify(was) === JSON.stringify(i) ? was : i;
+  });
+}
+
+export default function DesignView({ query, onPage, version, background, top, right, onShow, onReview, onNewComponent, say }: Props) {
   const [system, setSystem] = useState<DesignSystem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [show, setShow] = useState<Show>("all");
@@ -47,9 +58,14 @@ export default function DesignView({ query, onPage, version, background, top, ri
   const ask = useCallback(async (body: DesignRequest) => {
     const turn = ++latest.current;
     const r = await design(body);
-    if (turn !== latest.current) return;
-    if (r.ok && "system" in r) setSystem(r.system);
-    setError(r.ok ? null : r.error);
+    if (turn === latest.current) {
+      if (r.ok && "system" in r) {
+        const { components, styles } = r.system;
+        setSystem((now) => (now ? { components: keepSame(now.components, components), styles: keepSame(now.styles, styles) } : r.system));
+      }
+      setError(r.ok ? null : r.error);
+    }
+    return r;
   }, []);
 
   // Read again after a change was written, and on coming back from an editor or a `git pull`.
@@ -65,14 +81,22 @@ export default function DesignView({ query, onPage, version, background, top, ri
     };
   }, [ask]);
 
-  const approve = (item: Item) =>
-    void ask({
-      action: "approve",
-      kind: kindOf(item),
-      name: item.name,
-      file: isStyle(item) ? undefined : item.file,
-      approved: !item.approved || item.approved.changed,
-    });
+  /** Shows at once; the project's answer follows, and puts it back if it couldn't be saved. */
+  const approve = useCallback(async (item: Item) => {
+    const approved = !item.approved || item.approved.changed;
+    const name = isStyle(item) ? label(item) : item.name;
+    const mark = (to: Item["approved"]) => {
+      const set = <T extends Item>(list: T[]) => list.map((i) => (keyOf(i) === keyOf(item) ? { ...i, approved: to } : i));
+      setSystem((now) => now && { components: set(now.components), styles: set(now.styles) });
+    };
+    mark(approved ? { at: "today", changed: false } : undefined);
+    say(approved ? `Approved ${name}.` : `Took back the approval of ${name}.`);
+    const r = await ask({ action: "approve", kind: kindOf(item), name: item.name, file: isStyle(item) ? undefined : item.file, approved });
+    if (r.ok) return;
+    mark(item.approved);
+    say(`${approved ? `${name} wasn't approved` : `${name} is still approved`}: ${r.error}`);
+  }, [ask, say]);
+  const openItem = useCallback((item: Item) => setOpen(keyOf(item)), []);
 
   const [adding, setAdding] = useState<StyleKind | null>(null);
   /** Plans a change and hands it to the review card. Stays open with the reason when it can't be done. */
@@ -148,11 +172,12 @@ export default function DesignView({ query, onPage, version, background, top, ri
         <Section title="Components" count={components.length} add="New component" onAdd={can("canvas") ? onNewComponent : undefined}>
           <div className="flex flex-wrap gap-4">
             {components.map((c) => (
-              <Card key={keyOf(c)} item={c} name={c.name} onOpen={() => setOpen(keyOf(c))} onApprove={() => approve(c)} width={CARD_W}
+              <Card key={keyOf(c)} item={c} name={c.name} onOpen={openItem} onApprove={approve} width={CARD_W}
                 detail={`${times(c.count)} · ${c.file}`}
-              >
-                <ComponentPicture component={c} el={onPage.get(`${c.file}#${c.name}`)?.el} version={version} background={background} />
-              </Card>
+                el={onPage.get(`${c.file}#${c.name}`)?.el}
+                version={version}
+                background={background}
+              />
             ))}
           </div>
         </Section>
@@ -165,11 +190,9 @@ export default function DesignView({ query, onPage, version, background, top, ri
           <Section key={kind} title={title} count={list.length} add={`New ${NEW[kind]}`} onAdd={can("design") ? () => setAdding(kind) : undefined}>
             <div className="flex flex-wrap gap-3">
               {list.map((s) => (
-                <Card key={keyOf(s)} item={s} name={label(s)} onOpen={() => setOpen(keyOf(s))} onApprove={() => approve(s)} width={kind === "font" ? 260 : 168}
+                <Card key={keyOf(s)} item={s} name={label(s)} onOpen={openItem} onApprove={approve} width={kind === "font" ? 260 : 168}
                   detail={kind === "color" || kind === "font" || kind === "weight" ? times(s.count) : `${size(s)} · ${times(s.count).toLowerCase()}`}
-                >
-                  <Sample style={s} />
-                </Card>
+                />
               ))}
             </div>
           </Section>
@@ -186,7 +209,7 @@ export default function DesignView({ query, onPage, version, background, top, ri
               item={opened}
               styles={system!.styles}
               el={isStyle(opened) ? undefined : onPage.get(`${opened.file}#${opened.name}`)?.el}
-              onApprove={() => approve(opened)}
+              onApprove={() => void approve(opened)}
               onChange={change}
               onShow={onShow}
               onClose={() => setOpen(null)}
@@ -231,12 +254,15 @@ type CardProps = {
   name: string;
   detail: string;
   width: number;
-  onOpen: () => void;
-  onApprove: () => void;
-  children: ReactNode;
+  onOpen: (item: Item) => void;
+  onApprove: (item: Item) => void;
+  /** For a component: what it looks like on the page now, and what to draw it on. */
+  el?: Element;
+  version?: number;
+  background?: string;
 };
 
-function Card({ item, name, detail, width, onOpen, onApprove, children }: CardProps) {
+const Card = memo(function Card({ item, name, detail, width, onOpen, onApprove, el, version = 0, background = "" }: CardProps) {
   const { approved } = item;
   const like = isStyle(item) ? likeLabel(item) : undefined;
   return (
@@ -246,11 +272,11 @@ function Card({ item, name, detail, width, onOpen, onApprove, children }: CardPr
       className={`flex flex-col overflow-hidden rounded-lg border bg-neutral-950 ${approved && !approved.changed ? "border-emerald-500/60" : like ? "border-amber-400/60" : "border-white/15"}`}
     >
       {/* The name below does the same for the keyboard. */}
-      <div onClick={onOpen} className="cursor-pointer">
-        {children}
+      <div onClick={() => onOpen(item)} className="cursor-pointer">
+        {isStyle(item) ? <Sample style={item} /> : <ComponentPicture component={item} el={el} version={version} background={background} />}
       </div>
       <div className="flex flex-1 flex-col gap-1 p-2">
-        <button type="button" onClick={onOpen} title="See where it's used" className="truncate text-left font-mono text-[11px] font-semibold hover:underline">
+        <button type="button" onClick={() => onOpen(item)} title="See where it's used" className="truncate text-left font-mono text-[11px] font-semibold hover:underline">
           {name}
         </button>
         <p className="truncate text-[11px] text-white/50" title={detail}>
@@ -261,11 +287,11 @@ function Card({ item, name, detail, width, onOpen, onApprove, children }: CardPr
             <TriangleAlert size={11} className="shrink-0" /> Nearly {like}
           </p>
         )}
-        <ApproveButton item={item} name={name} onApprove={onApprove} />
+        <ApproveButton item={item} name={name} onApprove={() => onApprove(item)} />
       </div>
     </article>
   );
-}
+});
 
 /** A copy from the page when it's there, else the component rendered on its own. */
 function ComponentPicture({ component: c, el, version, background }: { component: DesignComponent; el?: Element; version: number; background: string }) {

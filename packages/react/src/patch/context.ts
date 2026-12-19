@@ -1,6 +1,8 @@
 import type { ElementContext } from "@point-edit/core";
 import { componentChain, nearestSource } from "../inspect/componentInfo";
 import { contrastOf } from "../inspect/contrast";
+import { runtimeConfig } from "../config";
+import { atRest } from "./apply";
 
 const STYLE_KEYS = [
   "color",
@@ -51,13 +53,15 @@ export function buildContext(
   instanceCount: number,
 ): ElementContext {
   const { source } = nearestSource(el);
-  const computed = getComputedStyle(el);
   const styles: Record<string, string> = {};
-  for (const key of STYLE_KEYS) {
-    const value = computed.getPropertyValue(key).trim();
-    if (!BORING.has(value)) styles[key] = value;
-  }
-  const rect = el.getBoundingClientRect();
+  const rect = atRest(el, () => {
+    const computed = getComputedStyle(el);
+    for (const key of STYLE_KEYS) {
+      const value = computed.getPropertyValue(key).trim();
+      if (!BORING.has(value)) styles[key] = value;
+    }
+    return el.getBoundingClientRect();
+  });
   const classes = classList(el);
   const parentClasses = classList(el.parentElement);
   const text = ownText(el);
@@ -80,6 +84,6 @@ export function buildContext(
       ? { ratio: Number(contrast.ratio.toFixed(2)), passesAA: contrast.passesAA, foreground: contrast.fg, background: contrast.bg }
       : undefined,
     parentClasses,
-    tailwind: [...classes, ...parentClasses].some((c) => TAILWIND_HINT.test(c)),
+    tailwind: runtimeConfig().tailwind !== false && [...classes, ...parentClasses].some((c) => TAILWIND_HINT.test(c)),
   };
 }

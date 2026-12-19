@@ -1,5 +1,5 @@
 import { cleanPosition, type ElementKind } from "@point-edit/core";
-import { POINT_EDIT } from "../../config";
+import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
 import { LEAF, contains, flowsAcross, insertionAt, tagged, usagesOf, type Gaps, type Insertion, type Rect } from "./elements";
 
@@ -209,7 +209,8 @@ export function dropAt(
     return { ...flow, within, gaps: gapsOf(flow.line, within, scale) };
   };
   const what = moving ? sizeOf(moving) : size;
-  if (!what) return joined();
+  // Free positions are written as Tailwind classes. Without it, a drop goes to the nearest place in the layout.
+  if (!what || runtimeConfig().tailwind === false) return joined();
   const free = flow ? !onFlow(flow, x, y, rectOf, moving) : true;
   if (free === Boolean(flip)) return joined();
 

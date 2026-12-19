@@ -13,6 +13,10 @@ export const STYLE_KINDS = ["color", "text", "weight", "font", "spacing", "radiu
 export type StyleKind = (typeof STYLE_KINDS)[number];
 export type DesignKind = "component" | StyleKind;
 
+/** Names a new value can have, checked as it's typed and again before it's planned. */
+export const STYLE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const STYLE_NAME_RULE = "Use lowercase letters, numbers and dashes for the name, like brand or brand-600.";
+
 /** A place in the source. Lines start at 1, columns at 0. */
 export type DesignUse = { file: string; line: number; column: number };
 

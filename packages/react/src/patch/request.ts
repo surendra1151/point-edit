@@ -6,7 +6,7 @@ import { runtimeConfig } from "../config";
  * Sends the element context to the AI endpoint and validates the answer
  * again on this side: the page only ever applies a patch that passed the schema.
  */
-export async function requestPatch(context: ElementContext, signal?: AbortSignal): Promise<AiResponse> {
+export async function requestPatch(context: ElementContext, signal?: AbortSignal, again = false): Promise<AiResponse> {
   const endpoint = runtimeConfig().aiEndpoint;
   if (!endpoint) {
     return {
@@ -19,7 +19,7 @@ export async function requestPatch(context: ElementContext, signal?: AbortSignal
     res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ context }),
+      body: JSON.stringify({ context, ...(again && { again }) }),
       signal,
     });
   } catch (err) {

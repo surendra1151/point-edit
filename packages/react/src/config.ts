@@ -6,6 +6,8 @@ export const POINT_EDIT = {
   attr: "data-pe-id",
   /** Marks the overlay's own DOM (the shadow host) so the picker ignores it. */
   overlayAttr: "data-pe-overlay",
+  /** Marks styles Dev Mode puts on the page itself, so Diagnose doesn't blame the app for them. */
+  styleAttr: "data-pe-style",
   /** Above anything a host app is likely to render. */
   zIndex: 2147483000,
 } as const;
@@ -21,6 +23,10 @@ export type RuntimeConfig = {
   branch: string;
   /** Where AI requests go: the Vite plugin's dev endpoint, or your own function in production. */
   aiEndpoint?: string;
+  /** Dev only: who answers it, the model or the built-in demo answers (no API key). */
+  ai?: { model: string; demo?: boolean };
+  /** Dev only: false when classes like `p-4` mean nothing in this project. */
+  tailwind?: boolean;
   /** Dev only: compiles CSS for utilities the app's stylesheet lacks. */
   cssEndpoint?: string;
   /** Dev only: Apply to code (plan, write, undo). */
@@ -86,6 +92,8 @@ export function runtimeConfig(): RuntimeConfig {
     repoUrl: overrides.repoUrl ?? injected.repoUrl,
     branch: overrides.branch ?? injected.branch ?? "main",
     aiEndpoint: allows(injected, "preview") ? (overrides.aiEndpoint ?? injected.aiEndpoint) : undefined,
+    ai: allows(injected, "preview") ? injected.ai : undefined,
+    tailwind: injected.tailwind,
     cssEndpoint: overrides.cssEndpoint ?? injected.cssEndpoint,
     applyEndpoint: overrides.applyEndpoint ?? injected.applyEndpoint,
     agentEndpoint: allows(injected, "agent") ? (overrides.agentEndpoint ?? injected.agentEndpoint) : undefined,

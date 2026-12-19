@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { DesignChange, StyleKind } from "@point-edit/core";
+import { STYLE_NAME, STYLE_NAME_RULE, type DesignChange, type StyleKind } from "@point-edit/core";
 import { parseCode } from "../code/checks.js";
 import { whyKeep } from "../compose/users.js";
 import { createScanner, readFacts, styleOfVariable } from "./scan.js";
@@ -257,7 +257,7 @@ function plan(root: string, change: DesignChange): Planned {
 
   if (change.do === "create") {
     const value = checkValue(kind, change.value);
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) refuse("Use lowercase letters, numbers and dashes for the name, like brand or brand-600.");
+    if (!STYLE_NAME.test(name)) refuse(STYLE_NAME_RULE);
     const twin = { color: "text", text: "color", weight: "font", font: "weight" }[kind as string] as StyleKind | undefined;
     if (TAKEN[kind]?.test(name) || (twin && theme.values.has(variableOf(twin, name)))) refuse(`${name} already means something else to Tailwind. Pick another name.`);
     if (theme.values.has(variable)) refuse(`There's already a ${CALLED[kind]} called ${name}. Edit that one, or pick another name.`);

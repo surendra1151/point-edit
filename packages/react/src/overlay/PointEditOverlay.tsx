@@ -13,11 +13,13 @@ import {
   queryTagged,
   sourceOf,
 } from "../inspect/componentInfo";
-import { isTyping } from "../inspect/events";
+import { isTyping, onKeyDown } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
 import { readSaved, save } from "../inspect/storage";
 import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
+import { holdKeys } from "../inspect/shield";
+import { originalOf, replacementFor } from "../inspect/twins";
 import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
 import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
@@ -25,7 +27,8 @@ import type { Patch, PointEditEventType } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
-import { forgetWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import type { TextSpot } from "./LiveText";
+import { forgetWrite, lastWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import {
   handoffPrompt,
   lookUp,
@@ -36,19 +39,19 @@ import {
   verifyApplied,
   waitForChecks,
   writeApply,
+  styleIssueOf,
+  styleLimitOf,
   writeIssueOf,
 } from "../patch/applyToCode";
 import { agentAvailable, pollTasks, reportCheck, shareTasks, taskOf, withdrawTask } from "../patch/agent";
 import type { ApplyStage } from "./ChangesPanel";
 import { buildContext } from "../patch/context";
 import { ensureCss } from "../patch/css";
-import { requestPatch } from "../patch/request";
 import ActionBar from "./ActionBar";
 import { describe } from "./describe";
 import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
 import CommandBar, { type BarCommand } from "./CommandBar";
-import PreviewCard from "./PreviewCard";
 import type { CodeJob, CodeOffer } from "./CodeChangeCard";
 import { editorWidth, unsavedEdit, type EditTarget } from "./editing";
 import { usePageRoom } from "./pageRoom";
@@ -60,7 +63,10 @@ const Canvas = lazy(() => import("./Canvas"));
 // The warning and diff review for changes styling can't make; loads the first time one is needed.
 
 const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
+// Shown once a change is previewed.
+const PreviewCard = lazy(() => import("./PreviewCard"));
 // Offered after a kept change, when other elements looked the same.
+const LiveText = lazy(() => import("./LiveText"));
 const TwinCard = lazy(() => import("./TwinCard"));
 // The code editor (CodeMirror) loads the first time you press Edit.
 const CodeEditor = lazy(() => import("./CodeEditor"));
@@ -86,6 +92,14 @@ const PAGE_STYLE = `html[${ACTIVE_ATTR}] body *:not([${POINT_EDIT.overlayAttr}])
 const VOICE_KEY = "point-edit:voice";
 /** Lets the page follow along (see PointEditEventType). */
 const emit = (type: PointEditEventType) => window.dispatchEvent(new CustomEvent("point-edit", { detail: { type } }));
+/** A click on an icon means the icon, not the one path under the pointer. Charts keep their parts. */
+const ICON_MAX = 48;
+function wholeIcon(el: Element): Element {
+  let svg = el instanceof SVGElement ? (el.ownerSVGElement ?? el) : null;
+  while (svg instanceof SVGElement && svg.ownerSVGElement) svg = svg.ownerSVGElement;
+  const box = svg?.getBoundingClientRect();
+  return svg && box && box.width <= ICON_MAX && box.height <= ICON_MAX ? svg : el;
+}
 /** A question about the selection rather than a change request. */
 const QUESTION =
   /^(why\b|what'?s wrong|what is wrong|how come|is (this|it|something) (broken|wrong|overflowing|clipped|hidden))/i;
@@ -195,6 +209,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
   const [twins, setTwins] = useState<{ change: ChangeRecord; groups: Element[][] } | null>(null);
+  /** Words on the live page being typed over. */
+  const [typing, setTyping] = useState<(TextSpot & { key: number }) | null>(null);
   const [applyState, setApplyState] = useState<ApplyStage>({ stage: "idle" });
   // Speak answers and preview summaries aloud. Off by default: no surprise audio.
   const [voiceOut, setVoiceOut] = useState(() => readSaved(VOICE_KEY) === "on");
@@ -211,13 +227,22 @@ export default function PointEditOverlay({ onExit }: Props) {
   const select = useCallback((el: Element | null, opts: { group?: Element[]; scope?: Scope } = {}) => {
     if (!el) {
       setSelection(null);
+      setHovered(null);
+      setAnnouncement((now) => (now.startsWith("Selected ") ? "" : now));
       return;
     }
+    // Something new starts on Inspect; Diagnose stays, for checking one part after another.
+    setTab((now) => (now === "diagnose" ? now : "inspect"));
     const group = opts.group && opts.group.includes(el) ? opts.group : groupOf(el);
     const next: Selection = { el, group, scope: opts.scope ?? "instance" };
     setSelection(next);
-    setAnnouncement(`Selected ${selectionLabel(next)}`);
+    const selected = `Selected ${selectionLabel(next)}`;
+    setAnnouncement(selected);
     emit("select");
+    // Without Tailwind, say up front when a style change here can only go to the editor.
+    const { tailwind, applyEndpoint } = runtimeConfig();
+    if (tailwind === false && applyEndpoint && can("code"))
+      void styleLimitOf(el).then((why) => why && setAnnouncement((now) => (now === selected ? `${selected}. Style changes here go to your editor or agent: ${why}` : now)));
   }, []);
 
   const pickFromMap = useCallback(
@@ -238,6 +263,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     document.documentElement.setAttribute(ACTIVE_ATTR, "");
     const style = document.createElement("style");
     style.textContent = PAGE_STYLE;
+    style.setAttribute(POINT_EDIT.styleAttr, "");
     document.head.appendChild(style);
 
     let frame = 0;
@@ -247,7 +273,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       if (frame) return;
       frame = nextFrame(() => {
         frame = 0;
-        const target = pending instanceof Element && !isOverlayNode(pending) ? pending : null;
+        const target = pending instanceof Element && !isOverlayNode(pending) ? wholeIcon(pending) : null;
         setHovered((prev) => (prev === target ? prev : target));
       });
     };
@@ -261,7 +287,16 @@ export default function PointEditOverlay({ onExit }: Props) {
     const onClick = (e: MouseEvent) => {
       if (isOverlayNode(e.target)) return;
       block(e);
-      if (e.target instanceof Element) select(e.target);
+      setTyping(null);
+      if (e.target instanceof Element) select(originalOf(wholeIcon(e.target), document.elementsFromPoint(e.clientX, e.clientY)));
+    };
+    // The clicks before it selected the element; now its words can be typed over.
+    const onDoubleClick = (e: MouseEvent) => {
+      if (isOverlayNode(e.target)) return;
+      block(e);
+      if (!(e.target instanceof Element)) return;
+      const el = originalOf(e.target, document.elementsFromPoint(e.clientX, e.clientY));
+      setTyping({ el, x: e.clientX, y: e.clientY, key: Date.now() });
     };
     const onLeave = () => setHovered(null);
 
@@ -269,15 +304,19 @@ export default function PointEditOverlay({ onExit }: Props) {
     window.addEventListener("pointermove", onMove, { capture: true, passive: true });
     blocked.forEach((type) => window.addEventListener(type, block, { capture: true }));
     window.addEventListener("click", onClick, { capture: true });
+    window.addEventListener("dblclick", onDoubleClick, { capture: true });
     document.documentElement.addEventListener("pointerleave", onLeave);
+    const releaseKeys = holdKeys();
 
     return () => {
       cancelFrame(frame);
+      releaseKeys();
       document.documentElement.removeAttribute(ACTIVE_ATTR);
       style.remove();
       window.removeEventListener("pointermove", onMove, { capture: true });
       blocked.forEach((type) => window.removeEventListener(type, block, { capture: true }));
       window.removeEventListener("click", onClick, { capture: true });
+      window.removeEventListener("dblclick", onDoubleClick, { capture: true });
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
   }, [select]);
@@ -310,12 +349,17 @@ export default function PointEditOverlay({ onExit }: Props) {
   // Drop a selection whose element was unmounted (route change, conditional render).
   useEffect(() => {
     if (!selected) return;
+    let last = selected.getBoundingClientRect();
     const timer = window.setInterval(() => {
-      if (selected.isConnected) return;
-      // A saved change can rebuild it: the same line's element takes its place.
-      const { group = [], scope } = selection ?? {};
-      const again = instancesOf(selected.getAttribute(POINT_EDIT.attr) ?? "");
-      select(again[Math.max(0, group.indexOf(selected))] ?? null, { scope });
+      if (selected.isConnected) {
+        last = selected.getBoundingClientRect();
+        return;
+      }
+      // A saved change or a re-render can rebuild it: the same line's element takes its place.
+      const id = nearestSource(selected).source?.id;
+      const again = id ? replacementFor(selected, last, instancesOf(id)) : null;
+      if (again) setSelection((s) => s && { ...s, el: again, group: groupOf(again) });
+      else select(null);
     }, 500);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -385,6 +429,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     current.applied.revert();
     setStatus(current.id, "discarded");
     setShowingBefore(false);
+    setAnnouncement("Preview discarded.");
   }, [setStatus]);
 
   const keepPreview = useCallback(() => {
@@ -472,6 +517,61 @@ export default function PointEditOverlay({ onExit }: Props) {
     };
   }, []);
 
+  const asWritten = useCallback((peId: string, read: () => string) => {
+    const on = changesRef.current.filter((c) => c.peId === peId && c.applied.applied && c.patch.ops.some((op) => op.op === "setText"));
+    [...on].reverse().forEach((c) => c.applied.revert());
+    const text = read();
+    on.forEach((c) => c.applied.reapply());
+    return text;
+  }, []);
+
+  /** Text typed on the page, newest last, each with the newest write at the time, so Cmd/Ctrl+Z goes in order. */
+  const typed = useRef<{ id: string; after?: string }[]>([]);
+  const undoTyped = useCallback(() => {
+    const last = typed.current.filter((t) => changesRef.current.some((c) => c.id === t.id && c.status === "kept")).pop();
+    if (!last || last.after !== lastWrite()?.applyId) return false;
+    undoChange(last.id);
+    notify("Undone: the text change.");
+    return true;
+  }, [undoChange, notify]);
+
+  /** Words typed over on the live page: what was typed is the decision, so it's kept at once. */
+  const retype = useCallback(
+    async (el: Element, text: string | null, scope: Scope = "instance") => {
+      setTyping(null);
+      if (text === null) return;
+      if (!text) return notify("The text can't be empty, so nothing changed.");
+      if (previewRef.current?.patch.ops.some((op) => op.op === "setText")) discardPreview();
+      const patch: Patch = { summary: `Text: “${text}”`, note: "", ops: [{ op: "setText", text }] };
+      const record = await recordFor(`Change the text to “${text}”`, patch, { el, group: groupOf(el), scope }, "typed");
+      typed.current.push({ id: record.id, after: lastWrite()?.applyId });
+      setChanges((list) => [...list, { ...record, status: "kept" }]);
+      emit("keep");
+      const n = record.instances;
+      // The code has these words once for every copy, so changing one alone can't be written.
+      if (scope === "instance" && n > 1)
+        notify(`Kept on this one only. All ${n} share this text in your code, so it can't be written for one alone.`, false, {
+          label: `Change all ${n}`,
+          run: () => {
+            undoChange(record.id);
+            void retype(el, text, "component");
+          },
+        });
+      else notify(`Kept: ${patch.summary}`, false, { label: "Undo", run: () => undoChange(record.id) });
+    },
+    [recordFor, discardPreview, undoChange, notify],
+  );
+
+  const refuseText = useCallback(
+    (why: string, el: Element) => {
+      setTyping(null);
+      const { source } = nearestSource(el);
+      const open = async () => notify((await openInEditor(source!)) ?? `Opened ${fileName(source!.file)}:${source!.line}`);
+      notify(why, false, source && can("code") ? { label: "Open in editor", run: () => void open() } : null);
+    },
+    [notify],
+  );
+
   /** Applies a patch as a preview on the selection: keep, compare or discard it. */
   const startPreview = useCallback(async (request: string, patch: Patch, sel: Selection, model: string) => {
     const record = await recordFor(request, patch, sel, model);
@@ -481,6 +581,8 @@ export default function PointEditOverlay({ onExit }: Props) {
     setAnnouncement(`Preview: ${patch.summary}. K to keep, B for before and after, X to discard.`);
     if (voiceRef.current) say(patch.summary);
     emit("preview");
+    const issue = await styleIssueOf(record);
+    if (issue) setChanges((list) => list.map((c) => (c.id === record.id ? { ...c, writeIssue: issue } : c)));
   }, []);
 
   /** A change only code can make, in a draft: the AI rewrites the draft itself (your files don't change). */
@@ -503,7 +605,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   );
 
   const askAI = useCallback(
-    async (request: string, sel: Selection | null = selection) => {
+    async (request: string, sel: Selection | null = selection, again = false) => {
       if (!sel) return;
       if (isCanvas(sel.el)) {
         notify("The AI can't change what a canvas draws. Select its container (↑) to resize or move it, or use /agent.", true);
@@ -519,7 +621,9 @@ export default function PointEditOverlay({ onExit }: Props) {
       setThinking(targets);
       setAnnouncement("Thinking…");
 
-      const result = await requestPatch(context, controller.signal);
+      // Checking the AI's answer takes a library nothing else here needs.
+      const { requestPatch } = await import("../patch/request");
+      const result = await requestPatch(context, controller.signal, again);
       if (controller.signal.aborted) return;
       inFlight.current = null;
       setThinking(null);
@@ -564,7 +668,7 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   const retry = useCallback(() => {
     const current = previewRef.current;
-    if (current) void askAI(current.request);
+    if (current) void askAI(current.request, undefined, true);
   }, [askAI]);
 
   // Preview keys: K keep, B before/after, X discard (not while typing).
@@ -832,6 +936,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       if (mod && !e.shiftKey && key === "z") {
         if (previewRef.current) return; // A preview has its own Discard (X).
         e.preventDefault();
+        if (undoTyped()) return;
         void undoLastWrite().then((r) =>
           notify(!r ? "Nothing to undo." : r.ok ? `Undone: ${r.entry.what}.` : `Couldn't undo “${r.entry.what}”: ${r.error}`),
         );
@@ -842,9 +947,8 @@ export default function PointEditOverlay({ onExit }: Props) {
         );
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCanvas, selected, notify]);
+    return onKeyDown(onKey);
+  }, [onCanvas, selected, notify, undoTyped]);
 
   const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
 
@@ -977,6 +1081,20 @@ export default function PointEditOverlay({ onExit }: Props) {
     );
   }, [patchChanges, notify]);
 
+  const withdrawChange = useCallback(
+    async (change: ChangeRecord) => {
+      await withdrawTask(change.id);
+      notify("Taken back. Your agent won't get it.");
+      if (change.kind === "request") {
+        patchChanges((c) => (c.id === change.id ? { status: "discarded", agent: undefined } : null));
+        return;
+      }
+      change.applied.reapply();
+      patchChanges((c) => (c.id === change.id ? { status: "kept", agent: undefined } : null));
+    },
+    [patchChanges, notify],
+  );
+
   /** "/agent make this a modal": a free-form request about the selection, for changes a patch can't make. */
   const askAgent = useCallback(
     async (request: string) => {
@@ -1014,22 +1132,14 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       setChanges((list) => [...list, record]);
-      notify(`Sent to your agent: "${request}". Ask it to "apply the Point-and-Edit changes".`);
+      // The list says how it's going until the agent is done.
+      openChanges();
+      notify(`Waiting for your agent: "${request}". Ask it to "apply the Point-and-Edit changes".`, false, {
+        label: "Cancel",
+        run: () => void withdrawChange(record),
+      });
     },
-    [selection, notify],
-  );
-
-  const withdrawChange = useCallback(
-    async (change: ChangeRecord) => {
-      await withdrawTask(change.id);
-      if (change.kind === "request") {
-        patchChanges((c) => (c.id === change.id ? { status: "discarded", agent: undefined } : null));
-        return;
-      }
-      change.applied.reapply();
-      patchChanges((c) => (c.id === change.id ? { status: "kept", agent: undefined } : null));
-    },
-    [patchChanges],
+    [selection, notify, openChanges, withdrawChange],
   );
 
   // While anything is with an agent, poll the dev server; check the page when an agent says it's done.
@@ -1234,7 +1344,13 @@ export default function PointEditOverlay({ onExit }: Props) {
         </>
       )}
 
-      {selection && !onCanvas && (
+      {typing && !onCanvas && (
+        <Suspense fallback={null}>
+          <LiveText key={typing.key} spot={typing} asWritten={asWritten} onRefuse={refuseText} onDone={(el, text) => void retype(el, text)} />
+        </Suspense>
+      )}
+
+      {selection && !onCanvas && !typing && (
         <ActionBar
           element={selection.el}
           label={selectionLabel(selection)}
@@ -1289,14 +1405,16 @@ export default function PointEditOverlay({ onExit }: Props) {
       )}
 
       {preview && (
-        <PreviewCard
-          change={preview}
-          showingBefore={showingBefore}
-          onKeep={keepPreview}
-          onDiscard={discardPreview}
-          onToggleBefore={toggleBefore}
-          onRetry={retry}
-        />
+        <Suspense fallback={null}>
+          <PreviewCard
+            change={preview}
+            showingBefore={showingBefore}
+            onKeep={keepPreview}
+            onDiscard={discardPreview}
+            onToggleBefore={toggleBefore}
+            onRetry={retry}
+          />
+        </Suspense>
       )}
 
       {twins && !preview && (

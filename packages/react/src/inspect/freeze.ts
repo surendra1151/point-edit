@@ -1,3 +1,4 @@
+import { POINT_EDIT } from "../config";
 /**
  * Freeze: stop the page moving so moving elements can be selected and compared.
  *
@@ -66,6 +67,7 @@ export function setFrozen(frozen: boolean): void {
   if (frozen === isFrozen()) return;
   if (frozen) {
     const style = document.createElement("style");
+    style.setAttribute(POINT_EDIT.styleAttr, "");
     style.id = STYLE_ID;
     style.textContent = FREEZE_CSS;
     document.head.appendChild(style);

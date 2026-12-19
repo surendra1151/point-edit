@@ -103,6 +103,9 @@ const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: str
   box: { tag: "div", className: "min-h-16 rounded-lg border border-dashed border-slate-300 p-4", text: "New box" },
 };
 
+/** Without Tailwind these classes mean nothing, so a new element starts with the page's own styles for its tag. */
+const defaultClass = (kind: ElementKind) => (runtimeConfig().tailwind === false ? "" : DEFAULTS[kind].className);
+
 const SIMILAR: Record<ElementKind, string[]> = {
   heading: ["h2", "h3", "h4", "h1", "h5", "h6"],
   text: ["p"],
@@ -144,7 +147,7 @@ function standIn(spec: ElementSpec): HTMLElement {
   const d = DEFAULTS[spec.kind];
   const tag = spec.kind === "heading" && /^h[1-6]$/.test(spec.tag ?? "") ? spec.tag! : d.tag;
   const el = document.createElement(tag);
-  el.className = spec.className ?? d.className;
+  el.className = spec.className ?? defaultClass(spec.kind);
   if (spec.kind === "list") el.innerHTML = "<li>First item</li><li>Second item</li>";
   else if (d.text) el.textContent = spec.text ?? d.text;
   if (spec.kind === "image") {
@@ -157,7 +160,7 @@ function standIn(spec: ElementSpec): HTMLElement {
   el.setAttribute("data-pe-standin", "");
   return el;
 }
-export const classesOf = (spec: ElementSpec) => (spec.className ?? DEFAULTS[spec.kind].className).split(/\s+/).filter(Boolean);
+export const classesOf = (spec: ElementSpec) => (spec.className ?? defaultClass(spec.kind)).split(/\s+/).filter(Boolean);
 
 // ── Where a drop goes ─────────────────────────────────────────────────────────
 

@@ -174,6 +174,7 @@ export default function CommandBar({
     }
     if (command.arg && !arg) {
       setValue(`/${command.name} `);
+      setError(`/${command.name} needs ${command.arg === "component" ? "a component's name" : "some text"}: type it after the command.`);
       return;
     }
     command.run(arg);
@@ -205,7 +206,7 @@ export default function CommandBar({
     }
   };
 
-  const team = runtimeConfig().team;
+  const { team, ai } = runtimeConfig();
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
   const placeholder = chatting ? "Answer the AI" : target ? `Describe a change, or type / for commands` : "Select something, or say what to add";
 
@@ -243,7 +244,15 @@ export default function CommandBar({
         </ul>
       )}
 
-      <div className="rounded-xl border border-amber-400/40 bg-neutral-950/95 px-3 py-2 text-white shadow-2xl backdrop-blur">
+      <div
+        className="rounded-xl border border-amber-400/40 bg-neutral-950/95 px-3 py-2 text-white shadow-2xl backdrop-blur"
+        // Anywhere on the bar that isn't a control of its own is the field.
+        onMouseDown={(e) => {
+          if ((e.target as Element).closest("button, input, textarea, a, select, [role=log]")) return;
+          e.preventDefault();
+          input.current?.focus();
+        }}
+      >
         <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <MousePointerClick size={12} className="shrink-0 text-amber-300" />
@@ -272,6 +281,14 @@ export default function CommandBar({
             <span className="truncate text-white/50">{chatting ? "New component" : target ? `Editing: ${target}` : "Nothing selected"}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-2">
+            {ai && (
+              <span
+                title={ai.demo ? "No API key: a few built-in demo answers work. Add a key to .env.local for real ones." : `Answers come from ${ai.model}`}
+                className="hidden max-w-36 truncate text-white/40 sm:inline"
+              >
+                {ai.demo ? "Demo AI" : ai.model}
+              </span>
+            )}
             {canSpeak && (
               <button
                 type="button"

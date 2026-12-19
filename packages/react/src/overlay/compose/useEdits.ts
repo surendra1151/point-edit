@@ -67,6 +67,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     else window.dispatchEvent(new Event("pe:written"));
   };
 
+  /** Undone, and only waiting for the page to show it. */
+  const settling = useRef(false);
   const undoNow = async () => {
     const updated = nextUpdate(document.body);
     const r = await undoLastWrite();
@@ -78,7 +80,9 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       say(`Undone: ${r.entry.what}.`);
     }
     setUndoable(null);
+    settling.current = true;
     await updated(Boolean(r?.ok));
+    settling.current = false;
   };
 
   const run = (el: Element, edit: PartEdit, what: string, note: (copies: number) => string) =>
@@ -180,7 +184,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
   return {
     undoable,
     canUndo: () => lastWrite() !== undefined,
-    undo: () => enqueue(undoNow),
+    // With nothing left there's no need to wait for the page first.
+    undo: () => (settling.current && !lastWrite() ? say("Nothing to undo.") : enqueue(undoNow)),
     removeDraft: (draft: Pick<Draft, "id" | "name">) =>
       enqueue(async () => {
         const target = { draftId: draft.id };

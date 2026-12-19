@@ -5,7 +5,7 @@ import css from "./styles.css?inline";
 import { DEV_SESSION_ENDPOINT } from "@point-edit/core";
 import { POINT_EDIT, configure, onDevServer, runtimeConfig, setAccessToken } from "./config";
 import { reopensForEdit, rememberOpen } from "./overlay/editing";
-import { isTyping } from "./inspect/events";
+import { isTyping, onKeyDown } from "./inspect/events";
 import { shieldEvents } from "./inspect/shield";
 import { save } from "./inspect/storage";
 
@@ -200,8 +200,7 @@ export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, en
         toggle();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return onKeyDown(onKey);
   }, [enabled, toggle]);
 
   if (!enabled || !mount) return null;

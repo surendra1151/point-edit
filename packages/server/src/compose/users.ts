@@ -27,6 +27,32 @@ export function names(spec: string, from: string, file: string): boolean {
   return [whole, tail].some((t) => t && (target === t || target.endsWith(`/${t}`)));
 }
 
+/**
+ * The same answer as asking `names` about each of `files` in turn, looked up
+ * instead: a big project has thousands of both.
+ */
+export function createFinder(files: string[]): (spec: string, from: string) => string | undefined {
+  const whole = new Map<string, number>();
+  const ends = new Map<string, number>();
+  files.forEach((file, i) => {
+    const target = bare(file);
+    if (!whole.has(target)) whole.set(target, i);
+    for (let at = 0; at >= 0; at = target.indexOf("/", at) + 1 || -1) {
+      const end = target.slice(at);
+      if (!ends.has(end)) ends.set(end, i);
+    }
+  });
+  return (spec, from) => {
+    const clean = spec.replace(/[?#].*$/, "");
+    if (clean.startsWith(".")) return files[whole.get(bare(path.posix.join(path.posix.dirname(from), clean))) ?? -1];
+    if (clean.startsWith("/")) return files[whole.get(bare(clean.slice(1))) ?? -1];
+    const name = bare(clean);
+    const tail = name.includes("/") ? name.slice(name.indexOf("/") + 1) : "";
+    const first = Math.min(...[name, tail].map((t) => (t ? (ends.get(t) ?? Infinity) : Infinity)));
+    return files[first === Infinity ? -1 : first];
+  };
+}
+
 const imports = (code: string, from: string, file: string) =>
   [...code.matchAll(SPECIFIER)].some((m) => names(m[2], from, file));
 

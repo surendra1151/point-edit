@@ -14,6 +14,7 @@ import {
   Type,
   X,
 } from "lucide-react";
+import { runtimeConfig } from "../../config";
 import type { ElementKind, PlacePosition } from "@point-edit/core";
 import { PALETTE, kindLabel, type Insertion, type Rect } from "./elements";
 
@@ -77,6 +78,8 @@ type PaletteProps = {
 };
 
 export function ElementPalette({ request, onRequest, components, onStartDrag, onPick, onClose }: PaletteProps) {
+  // Free places and our looks are Tailwind classes.
+  const plain = runtimeConfig().tailwind === false;
   return (
     <section
       aria-label="Elements"
@@ -94,8 +97,9 @@ export function ElementPalette({ request, onRequest, components, onStartDrag, on
         </button>
       </div>
       <p className="mt-0.5 text-[11px] text-white/50">
-        Open a card full size and drag in: between items to join the layout, or in empty space to place it exactly there. Hold
-        Alt/Option to switch.
+        {plain
+          ? "Open a card full size and drag in: it joins the layout at the nearest place."
+          : "Open a card full size and drag in: between items to join the layout, or in empty space to place it exactly there. Hold Alt/Option to switch."}
       </p>
       <ul className="mt-2 grid grid-cols-2 gap-1.5">
         {PALETTE.map(({ kind }) => (
@@ -118,7 +122,9 @@ export function ElementPalette({ request, onRequest, components, onStartDrag, on
       <p className="mt-1 text-[10px] text-white/40">
         {request.trim()
           ? "Next drop: the AI writes it (checked like any code change)."
-          : "No AI: copies the look of a similar element on the page."}
+          : plain
+            ? "No AI: starts with the page's plain look. Describe it to have it styled like the rest of your app."
+            : "No AI: copies the look of a similar element on the page."}
       </p>
       {components.length > 0 && (
         <>

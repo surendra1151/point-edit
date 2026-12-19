@@ -20,7 +20,14 @@ export type AppliedPatch = {
   readonly applied: boolean;
 };
 
-const MORPH_MS = 300;
+/** Inline properties a preview put on an element. The app's code has none of them. */
+const ours = new WeakMap<Element, Set<string>>();
+const NONE: ReadonlySet<string> = new Set();
+export const previewed = (el: Element): ReadonlySet<string> => ours.get(el) ?? NONE;
+
+const inlineOf = (el: HTMLElement) => Array.from({ length: el.style.length }, (_, i) => el.style.item(i));
+
+export const MORPH_MS = 300;
 
 const prefersReducedMotion = () =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -104,11 +111,27 @@ function morph(targets: HTMLElement[]) {
   }
 }
 
+/** Reads an element as it will come to rest: straight after a preview or Discard it's still moving there. */
+export function atRest<T>(el: Element, read: () => T): T {
+  if (!(el instanceof HTMLElement)) return read();
+  const value = el.style.getPropertyValue("transition");
+  const priority = el.style.getPropertyPriority("transition");
+  el.style.setProperty("transition", "none", "important");
+  try {
+    return read();
+  } finally {
+    if (value) el.style.setProperty("transition", value, priority);
+    else el.style.removeProperty("transition");
+    if (!el.getAttribute("style")) el.removeAttribute("style");
+  }
+}
+
 export function applyPatch(patch: Patch, targets: Element[]): AppliedPatch {
   const elements = targets.filter((t): t is HTMLElement => t instanceof HTMLElement && t.isConnected);
   let undos: Undo[] = [];
 
   const run = () => {
+    const before = elements.map((el) => new Set(inlineOf(el)));
     morph(elements);
     undos = [];
     for (const el of elements) {
@@ -117,6 +140,10 @@ export function applyPatch(patch: Patch, targets: Element[]): AppliedPatch {
         if (undo) undos.push(undo);
       }
     }
+    elements.forEach((el, i) => {
+      const added = inlineOf(el).filter((p) => !before[i].has(p) || previewed(el).has(p));
+      ours.set(el, new Set(added));
+    });
   };
 
   run();

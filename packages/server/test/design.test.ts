@@ -177,6 +177,11 @@ describe("approvals", () => {
     expect(style(s, "radius", "md")!.like).toBeUndefined();
     const after = await ask(service, { action: "approve", kind: "radius", name: "md", approved: false });
     expect(style(after, "radius", "md")!.approved).toBeUndefined();
+
+    // Taken back before the first is saved: the last one asked for stands.
+    const [, last] = await Promise.all([true, false].map((approved) => ask(service, { action: "approve", kind: "radius", name: "md", approved })));
+    expect(style(last, "radius", "md")!.approved).toBeUndefined();
+    expect(style(await ask(service, { action: "read" }), "radius", "md")!.approved).toBeUndefined();
     expect(files()).toHaveLength(1);
   });
 

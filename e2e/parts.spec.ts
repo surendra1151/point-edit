@@ -425,7 +425,8 @@ test("the Design system lists what the code uses, and approving is saved in the 
 
     await card.getByRole("button", { name: "Approve ProjectCard" }).click();
     await expect(card.getByRole("button", { name: /is approved/ })).toHaveAttribute("aria-pressed", "true");
-    expect(mine()).toHaveLength(1);
+    // Shown at once, saved a moment later.
+    await expect.poll(mine).toHaveLength(1);
     expect(JSON.parse(fs.readFileSync(path.join(dir, mine()[0]), "utf8"))).toMatchObject({ kind: "component", name: "ProjectCard" });
 
     await view.getByRole("button", { name: /^Nearly the same/ }).click();

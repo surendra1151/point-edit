@@ -2,8 +2,10 @@ import type { Patch } from "@point-edit/core";
 import { POINT_EDIT } from "../config";
 import { describe } from "../overlay/describe";
 import { fileName, isOverlayNode, nearestSource } from "./componentInfo";
+import { previewed } from "../patch/apply";
 import { contrastOf } from "./contrast";
-import { compareSpec, cssIndex, ruleOrigin, specificity, type CssIndex, type IndexedRule } from "./cssIndex";
+import { coveredByCopy } from "./twins";
+import { compareLayers, compareSpec, cssIndex, ruleOrigin, specificity, type CssIndex, type IndexedRule } from "./cssIndex";
 import { parseUtility, type Utility } from "./utilities";
 
 /**
@@ -147,10 +149,8 @@ function safeMatches(el: Element, selector: string): boolean {
 /** Does `other` beat `utility` for a property? Importance, then layer, then specificity, then order. */
 function beats(el: Element, other: IndexedRule, otherImportant: boolean, utility: IndexedRule, utilityImportant: boolean, index: CssIndex) {
   if (otherImportant !== utilityImportant) return otherImportant;
-  const rank = (layer: string | null) => (layer === null ? Infinity : (index.layerRank.get(layer) ?? -1));
-  const a = rank(other.layer);
-  const b = rank(utility.layer);
-  if (a !== b) return otherImportant ? a < b : a > b; // !important reverses layer order.
+  const order = compareLayers(other.layer, utility.layer, index.layerRank);
+  if (order !== 0) return otherImportant ? order < 0 : order > 0; // !important reverses layer order.
   const spec = compareSpec(specificity(el, other.rule.selectorText), specificity(el, utility.rule.selectorText));
   if (spec !== 0) return spec > 0;
   return other.order > utility.order;
@@ -160,6 +160,7 @@ function overridden(el: Element, index: CssIndex): Finding[] {
   const own = new Set(classList(el));
   const matching = index.rules.filter((r) => !r.inactive && safeMatches(el, r.rule.selectorText));
   const inline = (el as HTMLElement).style;
+  const ours = previewed(el);
   const reports = new Map<string, { by: string; why: string; classes: Set<string>; props: Set<string> }>();
 
   const report = (key: string, by: string, why: string, cls: string, prop: string) => {
@@ -179,6 +180,7 @@ function overridden(el: Element, index: CssIndex): Finding[] {
       const important = style.getPropertyPriority(prop) === "important";
 
       if (inline?.getPropertyValue(prop) && !important) {
+        if (ours.has(prop)) continue; // The preview of a change, not something in the code.
         report("inline", "the element's inline style", "Inline styles beat every class.", cls, prop);
         continue;
       }
@@ -186,6 +188,8 @@ function overridden(el: Element, index: CssIndex): Finding[] {
         if (other === utility || !other.rule.style.getPropertyValue(prop)) continue;
         // Two of the element's own utilities fighting is the "conflicts" check.
         if (other.onlyClass && own.has(other.onlyClass) && other.layer === utility.layer) continue;
+        // The same value from another rule changes nothing.
+        if (other.rule.style.getPropertyValue(prop) === style.getPropertyValue(prop)) continue;
         const otherImportant = other.rule.style.getPropertyPriority(prop) === "important";
         if (!beats(el, other, otherImportant, utility, important, index)) continue;
         const selector = other.rule.selectorText.length > 60 ? `${other.rule.selectorText.slice(0, 59)}…` : other.rule.selectorText;
@@ -322,6 +326,15 @@ export function stackingReason(el: Element): string | null {
   return null;
 }
 
+/** Put on the page by something else, such as a browser extension: nothing from the app's code in it, around it or beside it. */
+function isForeign(el: Element): boolean {
+  let top = el;
+  while (top.parentElement && top.parentElement !== document.body && top.parentElement !== document.documentElement) top = top.parentElement;
+  if (top === document.body || top === document.documentElement) return false;
+  const tagged = `[${POINT_EDIT.attr}]`;
+  return !top.matches(tagged) && !top.querySelector(tagged);
+}
+
 function stacking(el: Element): Finding[] {
   const style = getComputedStyle(el);
   const zSet = style.zIndex !== "auto";
@@ -342,10 +355,10 @@ function stacking(el: Element): Finding[] {
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
   if (r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && style.pointerEvents !== "none") {
-    const stack = document.elementsFromPoint(x, y).filter((n) => !isOverlayNode(n));
+    const stack = document.elementsFromPoint(x, y).filter((n) => !isOverlayNode(n) && (n === el || !isForeign(n)));
     if (stack.includes(el)) {
       const top = stack[0];
-      if (top && top !== el && !el.contains(top) && !top.contains(el)) cover = top;
+      if (top && top !== el && !el.contains(top) && !top.contains(el) && !coveredByCopy(el, stack)) cover = top;
     }
   }
 

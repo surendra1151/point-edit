@@ -231,6 +231,13 @@ function Review({ plan, ids, onWrite, onCancel }: { plan: ApplyPlan; ids: string
         written until you confirm.
         {failed > 0 && ` ${failed} can't be written exactly and stay for Send to editor.`}
       </p>
+      {plan.outcomes.map((o) =>
+        o.ok && o.note ? (
+          <p key={o.id} role="note" className="mb-2 text-[11px] text-amber-200">
+            {o.note}
+          </p>
+        ) : null,
+      )}
       <ul className="space-y-2">
         {plan.files.map((f) => {
           const expanded = open.has(f.file);
@@ -378,6 +385,12 @@ export default function ChangesPanel({
 
       {kept.length > 0 && state.stage !== "review" && (
         <div className="flex flex-wrap gap-2 border-t border-white/10 px-4 py-3">
+          {apply.writable === 0 && (
+            <p className="w-full text-[11px] text-amber-200">
+              {kept.length === 1 ? "This change can't" : "None of these changes can"} be written straight to your code; the reason is above. Send{" "}
+              {kept.length === 1 ? "it" : "them"} to your editor or agent instead.
+            </p>
+          )}
           <button
             type="button"
             onClick={apply.onPlan}
