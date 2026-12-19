@@ -46,7 +46,7 @@ import {
   type LinkChoice,
   placesFor,
 } from "./compose/Compose";
-import { ChatPanel } from "./compose/Chat";
+import { Conversation } from "./compose/Chat";
 import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, type Page } from "./compose/chatStore";
 
 /**
@@ -72,17 +72,17 @@ type Props = {
   rightInset: number;
   /** Shows a plan (placing, wiring or creating a draft) in the overlay's review card. `ids` fill in with the drafts it writes. */
   onReview: (job: CodeJob | null, ids: string[]) => void;
-  /** The open review wrote its drafts; they're not shown. */
-  written?: boolean;
+  /** The review that's open: the drafts in it, which aren't shown once it wrote them. */
+  open: { ids: string[]; written: boolean } | null;
   /** Bumps when drafts changed outside the canvas (a review closed). */
   draftsVersion: number;
-  /** Drafts in the review that's open. */
-  reviewed: string[];
   /** A message from the command bar about a new component; `onCreating` says it was taken. */
   creating: { text: string; fresh?: boolean } | null;
   onCreating: () => void;
   /** Whether a conversation is open: what's typed in the command bar goes to it. */
   onChat: (state: "open" | "busy" | null) => void;
+  /** Where in the command bar the conversation shows. */
+  chatSlot: HTMLElement | null;
   /** Reads an answer aloud, when voice is on. */
   onSay: (text: string) => void;
 };
@@ -296,12 +296,12 @@ export default function Canvas({
   onShowPage,
   rightInset,
   onReview,
-  written,
+  open,
   draftsVersion,
-  reviewed,
   creating,
   onCreating,
   onChat,
+  chatSlot,
   onSay,
 }: Props) {
   const { nodes, tagged } = usePageTree();
@@ -320,7 +320,6 @@ export default function Canvas({
     setEntered(null);
     if (next === "design") {
       setPalette(false);
-      setFolded(true);
     }
     save(MODE_KEY, next);
   };
@@ -383,7 +382,7 @@ export default function Canvas({
   // ── Compose: drafts on the canvas and links between cards ──────────────────
   const composeOn = Boolean(runtimeConfig().composeEndpoint);
   const { drafts, upsert, forget } = useDrafts(draftsVersion);
-  const hiddenDrafts = written ? reviewed : [];
+  const hiddenDrafts = open?.written ? open.ids : [];
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
   const chat = useChat();
   const [folded, setFolded] = useState(false);
@@ -909,12 +908,15 @@ export default function Canvas({
   const reopen = useRef<typeof lastPlace.current>(null);
   const tell = (text: string | null) => {
     // An open diff would hide the answer, and has the old code if this changes the draft.
-    if (reviewed.length && !written) {
-      if (lastPlace.current && reviewed.includes(lastPlace.current.id)) reopen.current = lastPlace.current;
+    if (open?.ids.length && !open.written) {
+      if (lastPlace.current && open.ids.includes(lastPlace.current.id)) reopen.current = lastPlace.current;
       onReview(null, []);
     }
+    setFolded(false);
     void sendLine(text, readPage());
   };
+  /** What needs the room more than the conversation: an open diff, or the cards to pick from. */
+  const roomNeeded = open !== null || picking !== null;
   useEffect(() => {
     if (!todo) return;
     chatDone();
@@ -925,9 +927,8 @@ export default function Canvas({
     const to = (todo.to as Destination<Spot> | undefined) ?? (reopen.current?.id === draft.id ? reopen.current.to : undefined);
     reopen.current = null;
     if (to) lastPlace.current = { id: draft.id, to };
-    // Picking needs the page's cards in view, not the draft or the conversation.
-    if (to === "pick") setFolded(true);
-    else setReveal(draft.id);
+    // Picking needs the page's cards in view, not the draft.
+    if (to !== "pick") setReveal(draft.id);
     if (to) placeDrafted(draft, to);
     // Once for each thing to do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1673,25 +1674,29 @@ export default function Canvas({
         )}
       </div>
 
-      {chat && mode !== "design" && (
-        <ChatPanel
-          chat={chat}
-          taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
-          folded={folded}
-          onFold={setFolded}
-          onSend={tell}
-          onBlank={(draft) => {
-            closeChat();
-            upsert(draft);
-            setFocus(null);
-            setReveal(draft.id);
-            setNote(`Started ${draft.name}. Open it full size and drag elements in from Add element.`);
-            setPalette(true);
-          }}
-          onClose={closeChat}
-        />
-      )}
-      {palette && (!chat || folded) && (
+      {chat &&
+        chatSlot &&
+        mode !== "design" &&
+        createPortal(
+          <Conversation
+            chat={chat}
+            taken={[...componentNamesOf(nodes), ...drafts.map((d) => d.name)]}
+            folded={folded || roomNeeded}
+            onFold={roomNeeded ? undefined : setFolded}
+            onSend={tell}
+            onBlank={(draft) => {
+              closeChat();
+              upsert(draft);
+              setFocus(null);
+              setReveal(draft.id);
+              setNote(`Started ${draft.name}. Open it full size and drag elements in from Add element.`);
+              setPalette(true);
+            }}
+            onClose={closeChat}
+          />,
+          chatSlot,
+        )}
+      {palette && (
         <ElementPalette
           request={elementRequest}
           onRequest={setElementRequest}

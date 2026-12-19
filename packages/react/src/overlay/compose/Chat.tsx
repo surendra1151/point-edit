@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Loader2, Sparkles, SquareDashed, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, SquareDashed } from "lucide-react";
 import type { Draft } from "@point-edit/core";
 import { Checklist } from "../CodeChangeCard";
 import { button, compose } from "./Compose";
 import type { useChat } from "./chatStore";
 
 /**
- * "New component": a conversation with the AI, right above the command bar
- * where you type. It asks what it still needs, then drafts and places.
+ * The conversation about a new component, shown inside the command bar, right
+ * above where you type. The AI asks what it still needs, then drafts and places.
  */
 
 /** What's wrong with a component name, said before anything is asked. The dev server checks again. */
@@ -24,60 +24,55 @@ type Props = {
   chat: NonNullable<ReturnType<typeof useChat>>;
   /** Component and draft names already in use. */
   taken: string[];
-  /** Folded to its title, so the cards behind it can be clicked. */
+  /** Folded to the AI's last line. Without `onFold` it stays that way: a diff or a pick needs the room. */
   folded: boolean;
-  onFold: (folded: boolean) => void;
+  onFold?: (folded: boolean) => void;
   /** Sends a message; null sends the last one again. */
   onSend: (text: string | null) => void;
   onBlank: (draft: Draft) => void;
   onClose: () => void;
 };
 
-export function ChatPanel({ chat, taken, folded, onFold, onSend, onBlank, onClose }: Props) {
+export function Conversation({ chat, taken, folded, onFold, onSend, onBlank, onClose }: Props) {
   const { lines, replies, busy, failed, checks, near } = chat;
   const end = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     // "nearest", so only the conversation scrolls, never the page. (It returns a promise in newer browsers.)
     void end.current?.scrollIntoView({ block: "nearest" });
   }, [lines.length, busy, failed, folded]);
+  const last = busy ?? lines.filter((l) => l.role === "assistant").at(-1)?.text;
 
   return (
-    <section
-      aria-label="New component"
-      className="absolute bottom-36 left-1/2 flex max-h-[min(26rem,calc(100%-15rem))] w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 flex-col rounded-xl border border-white/15 bg-neutral-950 text-xs text-white shadow-2xl"
-    >
-      <div className="flex shrink-0 items-center gap-2 px-3 py-2">
-        <Sparkles size={14} className="text-amber-300" />
-        <h2 className="flex-1 text-sm font-semibold">New component</h2>
-        <button
-          type="button"
-          onClick={() => onFold(!folded)}
-          aria-expanded={!folded}
-          aria-label={folded ? "Show the conversation" : "Fold the conversation"}
-          className="rounded p-1 text-white/50 hover:bg-white/10"
-        >
-          {folded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-        </button>
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-white/50 hover:bg-white/10">
-          <X size={13} />
+    <section aria-label="New component" className={`relative text-xs ${folded ? "" : "mb-1.5 mt-1 border-y border-white/10"}`}>
+      <div className={`absolute right-0 z-10 flex ${folded ? "-top-0.5" : "top-1"} rounded-md bg-neutral-950`}>
+        {onFold && (
+          <button
+            type="button"
+            onClick={() => onFold(!folded)}
+            aria-expanded={!folded}
+            aria-label={folded ? "Show the conversation" : "Fold the conversation"}
+            className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
+          >
+            {folded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+        )}
+        <button type="button" onClick={onClose} className="rounded px-1.5 py-0.5 text-[11px] text-white/50 hover:bg-white/10 hover:text-white">
+          End chat
         </button>
       </div>
-      {!folded && (
-        <div className="min-h-0 overflow-y-auto border-t border-white/10 px-3 py-2.5">
-          <div role="log" aria-label="Conversation" className="grid gap-2 leading-relaxed">
+      {folded ? (
+        <p className="truncate pr-24 leading-5 text-white/60">{last}</p>
+      ) : (
+        <div className="max-h-[min(16rem,40vh)] overflow-y-auto py-2">
+          <div role="log" aria-label="Conversation" className="grid gap-1.5 pr-24 leading-relaxed">
             {!lines.length && (
-              <p className="text-white/80">What should we add? Tell me below in your own words, and where it goes if you know.</p>
+              <p className="text-white/90">What should we add? Say it in your own words, and where it goes if you know.</p>
             )}
             {lines.map((l, i) => (
-              <p
-                key={i}
-                className={
-                  l.role === "user"
-                    ? "max-w-[85%] justify-self-end whitespace-pre-wrap break-words rounded-lg bg-white/10 px-2.5 py-1.5"
-                    : "max-w-[95%] break-words text-white/90"
-                }
-              >
-                <span className="sr-only">{l.role === "user" ? "You: " : "AI: "}</span>
+              <p key={i} className={`whitespace-pre-wrap break-words ${l.role === "user" ? "text-white/45" : "text-white/90"}`}>
+                <span className={`mr-1.5 font-semibold ${l.role === "user" ? "" : "text-amber-300"}`}>
+                  {l.role === "user" ? "You" : "AI"}
+                </span>
                 {l.text}
               </p>
             ))}
@@ -103,7 +98,7 @@ export function ChatPanel({ chat, taken, folded, onFold, onSend, onBlank, onClos
                   key={r}
                   type="button"
                   onClick={() => onSend(r)}
-                  className="rounded-full border border-amber-300/40 px-2.5 py-1 text-amber-100 hover:bg-amber-400/15"
+                  className="rounded-md border border-amber-300/40 px-2 py-0.5 text-amber-100 hover:bg-amber-400/15"
                 >
                   {r}
                 </button>
@@ -135,7 +130,7 @@ function Blank({ taken, near, onBlank }: { taken: string[]; near?: string; onBla
     else if (!r.ok) setError(r.error);
   };
   return (
-    <form onSubmit={(e) => void start(e)} className="mt-3 border-t border-white/10 pt-2.5">
+    <form onSubmit={(e) => void start(e)} className="mt-2">
       <div className="flex items-center gap-2 text-white/60">
         <span>Or build it yourself, no AI:</span>
         <input

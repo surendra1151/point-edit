@@ -569,8 +569,12 @@ test.describe("Canvas", () => {
     await expect(log).toContainText("How many plans should it show?");
     await expect(chat.getByRole("button", { name: "Three" })).toBeVisible();
     expect((asked.at(-1)!.spots as { label: string }[]).map((x) => x.label)).toContain("Stats");
-    const [barBox, chatBox] = [(await bar.boundingBox())!, (await chat.boundingBox())!];
-    expect(chatBox.y + chatBox.height).toBeLessThan(barBox.y);
+    // It's in the command bar: between its title and where you type, with nothing else open.
+    const frame = page.locator("div", { has: bar }).filter({ has: chat, hasText: "Dev Mode" }).last();
+    const [frameBox, barBox, chatBox] = [(await frame.boundingBox())!, (await bar.boundingBox())!, (await chat.boundingBox())!];
+    expect(frameBox.width).toBeLessThanOrEqual(600);
+    expect(chatBox.y).toBeGreaterThan(frameBox.y);
+    expect(chatBox.y + chatBox.height).toBeLessThanOrEqual(barBox.y);
     await expect(bar).toBeFocused();
     await say("three plans");
     await expect(log).toContainText("Place it there?");
@@ -618,6 +622,11 @@ test.describe("Canvas", () => {
     // The conversation goes on with the draft: place it, then change it while the diff is open.
     await say("put it below the stats");
     await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
+    // The diff gets the room: the conversation folds to its last line, and they don't overlap.
+    await expect(log).toHaveCount(0);
+    await expect(chat).toContainText("Placing it after Stats.");
+    const reviewBox = (await review.boundingBox())!;
+    expect(reviewBox.y + reviewBox.height).toBeLessThanOrEqual((await frame.boundingBox())!.y);
     expect(asked.find((a) => a.action === "chat" && a.draftId === "d1")).toBeTruthy();
     const placed = { action: "place", source: { draftId: "d1" }, target: { component: "Stats" }, position: "after" };
     expect(asked.at(-1)).toMatchObject(placed);
@@ -628,7 +637,7 @@ test.describe("Canvas", () => {
     await expect(review).toHaveCount(0);
     await expect(log).toContainText("Tightening it up.");
     release();
-    await expect(log).toContainText("Changed PricingCard: Denser pricing card");
+    await expect(chat).toContainText("Changed PricingCard: Denser pricing card");
     await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
     expect(places()).toBe(before + 1);
     expect(asked.at(-1)).toMatchObject(placed);
@@ -646,7 +655,7 @@ test.describe("Canvas", () => {
     const tried = chats();
     await chat.getByRole("button", { name: "Try again" }).click();
     await expect.poll(chats).toBe(tried + 1);
-    await chat.getByRole("button", { name: "Close" }).click();
+    await chat.getByRole("button", { name: "End chat" }).click();
 
     // From the live page, with nothing selected: asking for something new starts a conversation, a change needs a selection.
     await page.getByRole("button", { name: "Live page", exact: true }).click();
@@ -657,7 +666,7 @@ test.describe("Canvas", () => {
     // Said all at once, nothing is asked.
     await say("/create a pricing card with three plans below the stats");
     await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeVisible();
-    await expect(log).not.toContainText("How many plans");
+    await expect(chat).not.toContainText("How many plans");
     expect(asked.filter((a) => a.action === "draft").at(-1)).toMatchObject({ near: "src/components/Stats.tsx" });
     expect(asked.at(-1)).toMatchObject(placed);
 

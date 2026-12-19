@@ -28,6 +28,8 @@ type Props = {
   onCreate: (text: string) => void;
   /** The conversation about a new component, when one is open: plain text goes to it. */
   chat: "open" | "busy" | null;
+  /** The conversation is shown in here. */
+  chatSlot: (el: HTMLElement | null) => void;
   /** Increment to focus the input (Cmd/Ctrl+K, Ask AI). */
   focusSignal: number;
   frozen: boolean;
@@ -67,6 +69,7 @@ export default function CommandBar({
   onPrompt,
   onCreate,
   chat,
+  chatSlot,
   focusSignal,
   frozen,
   message,
@@ -148,7 +151,7 @@ export default function CommandBar({
       }
       const isNew = chatting || creates(text, target !== null);
       if (!target && !isNew) {
-        setError("Select what to change first, or ask for something new: “create a pricing card”.");
+        setError("Select what to change first, or ask for something new.");
         return;
       }
       (isNew ? onCreate : onPrompt)(text);
@@ -204,7 +207,7 @@ export default function CommandBar({
 
   const team = runtimeConfig().team;
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
-  const placeholder = chatting ? "Tell the AI what you want" : target ? `Describe a change, or type / for commands` : "Select something, describe something new, or type /";
+  const placeholder = chatting ? "Answer the AI" : target ? `Describe a change, or type / for commands` : "Select something, or say what to add";
 
   return (
     <div
@@ -266,7 +269,7 @@ export default function CommandBar({
                 </button>
               ))}
             </span>
-            <span className="truncate text-white/50">{target ? `Editing: ${target}` : "Nothing selected"}</span>
+            <span className="truncate text-white/50">{chatting ? "New component" : target ? `Editing: ${target}` : "Nothing selected"}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-2">
             {canSpeak && (
@@ -298,6 +301,7 @@ export default function CommandBar({
           </span>
         </div>
 
+        <div ref={chatSlot} />
         <div className="flex items-center gap-2">
           <CommandIcon size={15} className="shrink-0 text-white/40" />
           <input
@@ -354,6 +358,7 @@ export default function CommandBar({
               )}
             </p>
           ) : (
+            !chatting &&
             CHIPS.map((chip) => (
               <button
                 key={chip}

@@ -190,6 +190,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   /** Said in the command bar; the canvas's conversation takes it from there. */
   const [creating, setCreating] = useState<{ text: string; fresh?: boolean } | null>(null);
   const [chat, setChat] = useState<"open" | "busy" | null>(null);
+  const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null);
   // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
@@ -1214,12 +1215,12 @@ export default function PointEditOverlay({ onExit }: Props) {
             onShowPage={() => setOnCanvas(false)}
             rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
             onReview={(job, ids) => setComposeJob(job && { job, ids, written: false, key: Date.now() })}
-            written={composeJob?.written}
+            open={composeJob}
             draftsVersion={draftsVersion}
             creating={creating}
             onCreating={() => setCreating(null)}
-            reviewed={composeJob?.ids ?? []}
             onChat={setChat}
+            chatSlot={chatSlot}
             onSay={(text) => voiceRef.current && say(text)}
           />
         </Suspense>
@@ -1328,18 +1329,8 @@ export default function PointEditOverlay({ onExit }: Props) {
           <CodeChangeCard
             key={composeJob.key}
             job={composeJob.job}
+            spent={composeJob.written ? composeJob.ids : undefined}
             onClose={() => {
-              // Written drafts are real components now: drop them from the canvas.
-              const endpoint = runtimeConfig().composeEndpoint;
-              if (composeJob.written && endpoint) {
-                for (const draftId of composeJob.ids) {
-                  void fetch(endpoint, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "discard", draftId }),
-                  }).catch(() => {});
-                }
-              }
               setComposeJob(null);
               // Only a write changes which drafts exist.
               if (composeJob.written) setDraftsVersion((v) => v + 1);
@@ -1361,6 +1352,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         onPrompt={prompt}
         onCreate={create}
         chat={chat}
+        chatSlot={setChatSlot}
         voiceOut={voiceOut}
         onToggleVoice={toggleVoice}
         busy={thinking !== null}
