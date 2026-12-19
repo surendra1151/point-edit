@@ -146,7 +146,7 @@ The change is checked, then written at once; **Undo** or `Cmd/Ctrl+Z` takes it b
 
 ### Zooming the full-size view
 
-A card opens fitted to the screen. Scroll the mouse wheel to zoom at the pointer (10% to 800%), or use a pinch, `+` / `-`, or the buttons in the corner. To move around, drag the empty area, or drag anywhere with Space or the middle mouse button. `0` or **Fit** shows it all again, and the percentage goes to actual size. Selecting, dragging and dropping work at any zoom. While **Try it** is on in a draft, the wheel moves around instead, and Cmd/Ctrl + wheel zooms.
+A card opens fitted to the screen. Scroll the mouse wheel to zoom at the pointer (10% to 800%), or use a pinch, `+` / `-`, or the buttons in the corner. To move around, drag anywhere on it; a click still selects. While **Move** is on, dragging moves parts instead, so drag the empty area, or hold Space or use the middle mouse button. `0` or **Fit** shows it all again, and the percentage goes to actual size. Selecting, dragging and dropping work at any zoom. While **Try it** is on in a draft, the wheel moves around instead, and Cmd/Ctrl + wheel zooms.
 
 ### Editing the code
 

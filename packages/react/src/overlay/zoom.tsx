@@ -4,8 +4,9 @@ import { isTyping } from "../inspect/events";
 
 /**
  * Zooming and moving around a full-size preview. It starts fitted and stays
- * fitted until you zoom. The wheel (or a pinch) zooms at the pointer; drag
- * the empty area, or anything with Space or the middle button, to move.
+ * fitted until you zoom. The wheel (or a pinch) zooms at the pointer; drag to
+ * move. While parts are being moved (Move is on), drag the empty area, or
+ * anything with Space or the middle button.
  */
 
 export type Size = { width: number; height: number };
@@ -93,6 +94,7 @@ export function useZoom({ content, frame, pad, top, id, using }: Options) {
     [change],
   );
   const fit = useCallback(() => setOwn(null), []);
+  const pan = useCallback((dx: number, dy: number) => change((v) => ({ ...v, x: v.x + dx, y: v.y + dy })), [change]);
 
   const body = useRef<HTMLDivElement | null>(null);
   const over = useRef(false);
@@ -147,6 +149,7 @@ export function useZoom({ content, frame, pad, top, id, using }: Options) {
     fitted: own === null,
     by,
     fit,
+    pan,
     /** Spread on the frame around the content. Capturing, so Space + drag never picks up a part. */
     frameProps: {
       ref: body,
@@ -167,7 +170,7 @@ export function useZoom({ content, frame, pad, top, id, using }: Options) {
         const dx = e.clientX - from.x;
         const dy = e.clientY - from.y;
         grab.current = { x: e.clientX, y: e.clientY };
-        change((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+        pan(dx, dy);
       },
       onPointerUpCapture: (e: React.PointerEvent<HTMLDivElement>) => {
         if (!grab.current) return;

@@ -786,6 +786,15 @@ test.describe("Canvas", () => {
     const at = (await badge.boundingBox())!;
     expect(at.x + at.width).toBeGreaterThan(root.x + root.width - 90);
 
+    // A plain drag moves the view of a draft too.
+    const before = (await text.boundingBox())!;
+    await page.mouse.move(before.x + 10, before.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(before.x + 50, before.y + 35, { steps: 4 });
+    await page.mouse.up();
+    expect((await text.boundingBox())!.x).toBeCloseTo(before.x + 40, 0);
+    expect((await text.boundingBox())!.y).toBeCloseTo(before.y + 30, 0);
+
     // It's a file in the repo, so it's still there after a reload.
     await page.reload();
     await expect(card.getByText("New text. Say what this part is about.")).toBeVisible(saved);
@@ -838,14 +847,27 @@ test.describe("Canvas", () => {
       await page.mouse.down();
       await page.mouse.move(first.x + 6, first.y + first.height / 2, { steps: 10 });
     };
-    // Until Move is on, a drag only selects.
+    // Until Move is on, a drag moves the view and selects nothing.
     const move = full.getByRole("button", { name: "Move", exact: true });
     await expect(move).toHaveAttribute("aria-pressed", "false");
     await drag();
     await expect(full.locator("[data-insertion]")).toHaveCount(0);
     await page.mouse.up();
-    await expect(page.getByRole("status").filter({ hasText: "turn on Move" })).toBeVisible();
-    await expect(dock(page)).toContainText("Read the docs");
+    const panned = (await buttons.nth(1).boundingBox())!;
+    expect(panned.x - docs.x).toBeCloseTo(first.x + 6 - (docs.x + docs.width / 2), 0);
+    await expect(dock(page)).not.toContainText("<button>");
+    const hint = page.getByRole("status").filter({ hasText: "turn on Move" });
+    await expect(hint).toHaveCount(0);
+    await page.keyboard.press("0");
+    await expect.poll(async () => (await buttons.nth(1).boundingBox())!.x).toBeCloseTo(docs.x, 0);
+    // A click still selects. Dragging the selected part says how to move the part itself.
+    await page.mouse.click(docs.x + docs.width / 2, docs.y + docs.height / 2);
+    await expect(dock(page)).toContainText("<button>");
+    await drag();
+    await page.mouse.up();
+    await expect(hint).toBeVisible();
+    await page.keyboard.press("0");
+    await expect.poll(async () => (await buttons.nth(1).boundingBox())!.x).toBeCloseTo(docs.x, 0);
     // Nor does it select the tags' text, which the next drag would pick up instead of the part.
     expect(await page.evaluate(() => String(getSelection()))).toBe("");
     expect(asked.filter((a) => a.action === "move")).toHaveLength(0);

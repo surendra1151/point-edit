@@ -602,6 +602,7 @@ export function DraftFocus(props: DraftFocusProps) {
     resolve,
     onSelect: onSelectElement,
     onMove: tools && onMove,
+    onPan: zoom.pan,
     onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
@@ -687,9 +688,9 @@ export function DraftFocus(props: DraftFocusProps) {
               ref={layer}
               role={trying ? undefined : "application"}
               aria-label={
-                trying ? undefined : `Parts of ${draft.name}: click to select, ${parts.move?.on ? "drag to move, " : ""}double-click text to change it`
+                trying ? undefined : `Parts of ${draft.name}: click to select, ${parts.move?.on ? "drag to move it, " : "drag to move around, "}double-click text to change it`
               }
-              className={`absolute inset-0 select-none ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
+              className={`absolute inset-0 select-none ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag || parts.panning ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
               {...parts.handlers}
               onPointerMove={(e) => {
                 parts.handlers.onPointerMove(e);

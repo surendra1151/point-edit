@@ -189,6 +189,7 @@ export default function FocusView(props: Props) {
     resolve,
     onSelect: onSelectElement,
     onMove: tools && onMove,
+    onPan: zoom.pan,
     onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
@@ -264,10 +265,10 @@ export default function FocusView(props: Props) {
             {result === "ok" && (
               <div
                 role="application"
-                aria-label={`Parts of ${node.label}: hover to outline, click to select, ${parts.move?.on ? "drag to move, " : ""}double-click text to change it`}
+                aria-label={`Parts of ${node.label}: hover to outline, click to select, ${parts.move?.on ? "drag to move it, " : "drag to move around, "}double-click text to change it`}
                 data-screen=""
                 ref={screen}
-                className={`absolute inset-0 select-none ${zoom.cursor || (parts.drag ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
+                className={`absolute inset-0 select-none ${zoom.cursor || (parts.drag || parts.panning ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
                 {...parts.handlers}
                 onPointerMove={(e) => {
                   parts.handlers.onPointerMove(e);
