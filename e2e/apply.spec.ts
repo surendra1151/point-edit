@@ -271,3 +271,26 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
     if (fs.readFileSync(file, "utf8") !== before) fs.writeFileSync(file, before);
   }
 });
+
+test("a picked editor is opened by the dev server, and says when it isn't installed", async ({ page }) => {
+  // Nothing here may start a real editor.
+  const asked: unknown[] = [];
+  await page.route("**/__point-edit/open", (route) => {
+    const body = route.request().postDataJSON() as { editor: string };
+    asked.push(body);
+    return body.editor === "cursor"
+      ? route.fulfill({ json: { ok: true } })
+      : route.fulfill({ status: 422, json: { ok: false, error: "Windsurf isn't installed on this computer. Pick another editor." } });
+  });
+  await open(page);
+  await pick(page.getByRole("article").nth(1));
+  await dock(page).getByRole("combobox", { name: /^Editor/ }).selectOption("cursor");
+  await dock(page).getByRole("button", { name: "Open in editor" }).click();
+  await expect.poll(() => asked).toEqual([
+    { editor: "cursor", file: "src/components/ProjectGrid.tsx", line: expect.any(Number), column: expect.any(Number) },
+  ]);
+
+  await dock(page).getByRole("combobox", { name: /^Editor/ }).selectOption("windsurf");
+  await dock(page).getByRole("button", { name: "Open in editor" }).click();
+  await expect(dock(page)).toContainText("Windsurf isn't installed on this computer.");
+});

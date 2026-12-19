@@ -19,6 +19,8 @@ import {
   DEV_SESSION_ENDPOINT,
   DEV_REVIEW_ENDPOINT,
   type ReviewRequest,
+  DEV_OPEN_ENDPOINT,
+  type OpenRequest,
   ACCESS_PARAM,
   type AgentRequest,
   type AiResponse,
@@ -35,6 +37,7 @@ import {
   createReviewService,
   createMcpHandler,
   isInProject,
+  openInEditor,
   readSourceView,
   suggestCodeChange,
   createComposeService,
@@ -591,6 +594,19 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const body = await bodyFor<ReviewRequest>(DEV_REVIEW_ENDPOINT, req, res);
           if (!body) return;
           const result = await review.handle(body);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendError(res, err);
+        }
+      });
+
+      // "Open in editor" with a named editor: its own command, so the browser doesn't ask.
+      guarded(DEV_OPEN_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        try {
+          const body = await bodyFor<OpenRequest>(DEV_OPEN_ENDPOINT, req, res);
+          if (!body) return;
+          const result = await openInEditor(root, body);
           sendJson(res, result.ok ? 200 : 422, result);
         } catch (err) {
           sendError(res, err);

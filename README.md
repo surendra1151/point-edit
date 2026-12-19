@@ -223,7 +223,7 @@ The agent gets two tools: `list_changes` (each change with its file, line, compo
 
 ### Open in editor
 
-In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launches your running editor or the one in `LAUNCH_EDITOR`. The panel also offers VS Code, Cursor, Windsurf, or a custom URL template (for example `antigravity://file/{path}:{line}:{column}`). On a deployed site the same button opens the line on GitHub when `repoUrl` is set.
+In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launches your running editor or the one in `LAUNCH_EDITOR`. Pick VS Code, Cursor or Windsurf in the panel and the dev server opens that editor with its own command, so the browser doesn't ask first (where the command can't be found, such as on Windows or in a container, it uses the editor's link instead). Cursor's recent versions call themselves "Grok Build" on macOS; it's the same app. There's also a custom URL template (for example `antigravity://file/{path}:{line}:{column}`). On a deployed site the same button opens the line on GitHub when `repoUrl` is set.
 
 ### Notes
 
