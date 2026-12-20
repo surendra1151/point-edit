@@ -118,7 +118,7 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 | `/select <name>` | Select a component by name |
 | `/create <description>` | New component. Plain words work too: "create a pricing card below the stats" |
 | `/apply`, `/send` | Write kept changes to source (diff first), or hand them to your coding agent |
-| `/agent <request>` | Ask your connected coding agent (MCP) to make a change to the selected part |
+| `/agent <request>` | Ask a coding agent (Claude Code, Codex or your own over MCP) to make a change to the selected part |
 | Hold `V` | Talk (fills the command bar; nothing is sent until you press Enter) |
 | `F` | Freeze: pause CSS and Web Animations, transitions, videos and requestAnimationFrame loops (R3F `useFrame`, canvas charts) |
 | `/voice` | Read answers and preview summaries aloud (off by default; always shown as text too) |
@@ -210,7 +210,18 @@ Ask a question about the selection, typed or spoken, such as "why is this overfl
 
 Selecting a `<canvas>` says what it is (a three.js or React Three Fiber scene, a chart, or a plain canvas) and which component renders it. What it draws isn't made of page elements, so the AI won't patch it; edit its container, or send the request to your agent with `/agent`. Picking meshes inside 3D scenes is planned for v0.2.
 
-### Send to agent (MCP)
+### Send to agent
+
+**Send to agent** in **Changes**, or `/agent <request>` with a part selected, hands work to a coding agent. Once it's there, start **Claude Code** or **Codex** on it from the panel, or let your own agent pick it up over MCP (below).
+
+Starting one runs the `claude` or `codex` command that's installed on your computer, in your project, with your own login and plan. The panel shows what it's doing, with **Stop**. After, you see the diff of the files it edited, the page is checked for the change, and **Undo its edits** (or Cmd/Ctrl+Z) puts the files back, unless you've edited them since. Stopped half way, it leaves what it had changed there to review or undo. Tick **Start Claude Code whenever I send to agent** to skip the choice next time.
+
+- Claude Code can only read, search and edit files in the project: it can't run commands, use the web or open `.env` files, and your own Claude settings, hooks and MCP servers aren't loaded.
+- Codex works through a shell, so it runs in its own sandbox: it can write in the project only, without network. If it changes a file without saying so, the panel lists that file as not covered by Undo.
+- It stops after 10 minutes, one runs at a time, and it can only be started from the computer running the dev server by a team that has `agent`.
+- If the command is somewhere unusual, set `POINT_EDIT_CLAUDE` or `POINT_EDIT_CODEX` to its full path when you start the dev server.
+
+#### Your own agent, over MCP
 
 The Vite dev server also serves an MCP endpoint, printed at startup. Connect your agent once:
 
@@ -224,7 +235,7 @@ The agent gets two tools: `list_changes` (each change with its file, line, compo
 
 ### Open in editor
 
-In dev, "Open in editor" uses Vite's built-in `/__open-in-editor`, which launches your running editor or the one in `LAUNCH_EDITOR`. Pick VS Code, Cursor or Windsurf in the panel and the dev server opens that editor with its own command, so the browser doesn't ask first (where the command can't be found, such as on Windows or in a container, it uses the editor's link instead). Cursor's recent versions call themselves "Grok Build" on macOS; it's the same app. There's also a custom URL template (for example `antigravity://file/{path}:{line}:{column}`). On a deployed site the same button opens the line on GitHub when `repoUrl` is set.
+In dev, "Open in editor" opens the file at its line. **Auto** uses the editor in `LAUNCH_EDITOR` when that's set, else the one that's running, else one that's installed, and says so when it finds none. Or pick VS Code, Cursor or Antigravity in the panel. The dev server runs the editor's own command, so the browser doesn't ask first (where the command can't be found, such as on Windows or in a container, a picked editor is opened by its link instead). Cursor's recent versions call themselves "Grok Build" on macOS; it's the same app. There's also a custom URL template (for example `zed://file/{path}:{line}:{column}`). On a deployed site the same button opens the line on GitHub when `repoUrl` is set.
 
 ### Apps without Tailwind
 

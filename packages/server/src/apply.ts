@@ -13,7 +13,7 @@ import { editSource, lookUp } from "./sourceEdit.js";
  */
 
 /** `before` is null for a file the change creates (undo deletes it again), `after` for one it deletes. */
-type FileChange = { absolute: string; file: string; before: string | null; after: string | null };
+export type FileChange = { absolute: string; file: string; before: string | null; after: string | null };
 
 /** New files first, deleted ones last, so nothing ever imports a file that isn't there. */
 const inOrder = (changes: FileChange[], from: "before" | "after", to: "before" | "after") => {
@@ -70,6 +70,8 @@ function remember<T>(map: Map<string, T>, key: string, value: T) {
   map.set(key, value);
   while (map.size > MAX_KEPT) map.delete(map.keys().next().value as string);
 }
+
+export type ApplyService = ReturnType<typeof createApplyService>;
 
 /** `onWrite` hears of every file written or put back, e.g. to offer it for review. */
 export function createApplyService(root: string, onWrite?: (files: string[]) => void) {
@@ -193,6 +195,14 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
     return { applyId, files: planned.changes.filter((c) => c.after !== null).map((c) => c.file) };
   }
 
+  /** Changes something else already made (a coding agent), so they can be shown and undone like a write. */
+  function record(changes: FileChange[]): { applyId: string; files: PlannedFile[] } {
+    onWrite?.(changes.map((c) => c.absolute));
+    const applyId = randomUUID();
+    remember(applied, applyId, changes);
+    return { applyId, files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after ?? "") })) };
+  }
+
   function undo(applyId: string): { files: string[] } | { error: string } {
     const changes = applied.get(applyId);
     if (!changes) return { error: "Nothing to undo for that apply (the dev server may have restarted)." };
@@ -249,5 +259,5 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
     }
   }
 
-  return { plan, planRewrite, planFiles, planDesign, write, undo, look, handle };
+  return { plan, planRewrite, planFiles, planDesign, write, record, undo, look, handle };
 }

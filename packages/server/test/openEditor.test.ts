@@ -6,7 +6,9 @@ import type { OpenRequest } from "@point-edit/core";
 import { editorCommand, openInEditor } from "../src/openEditor";
 
 const CURSOR = "/Applications/Cursor.app/Contents/Resources/app/bin/cursor";
-const env = (runnable: string[], platform: NodeJS.Platform = "darwin") => ({
+const IDE = "/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide";
+const env = (runnable: string[], platform: NodeJS.Platform = "darwin", running: string[] = []) => ({
+  running: async () => running,
   platform,
   home: "/Users/me",
   path: "relative:/usr/local/bin",
@@ -35,11 +37,31 @@ describe("Open in editor", () => {
   });
 
   it("says when the editor isn't installed, and leaves the link for where it can't know", async () => {
-    const request: OpenRequest = { editor: "windsurf", file: "App.tsx", line: 1, column: 1 };
+    const request: OpenRequest = { editor: "antigravity", file: "App.tsx", line: 1, column: 1 };
     const mac = await openInEditor(root, request, { env: env([]) });
-    expect(mac).toEqual({ ok: false, error: expect.stringContaining("Windsurf isn't installed") });
+    expect(mac).toEqual({ ok: false, error: expect.stringContaining("Antigravity isn't installed") });
     expect(await openInEditor(root, request, { env: env([], "linux") })).toMatchObject({ ok: false, link: true });
     expect(await openInEditor(root, request, { env: env([], "win32") })).toMatchObject({ ok: false, link: true });
+  });
+
+  it("Auto opens the running editor, else an installed one, and leaves the rest to Vite or says there's none", async () => {
+    const start = vi.fn(async () => true);
+    const auto = (e: ReturnType<typeof env> & { launchEditor?: string }) =>
+      openInEditor(root, { editor: "auto", file: "App.tsx", line: 2, column: 3 }, { env: e, start });
+    const at = ["-g", `${root}/App.tsx:2:3`];
+    // Antigravity's agent app runs too, and isn't the editor.
+    const running = ["/Applications/Antigravity.app/Contents/MacOS/Antigravity", "/Applications/Antigravity IDE.app/Contents/MacOS/Electron"];
+    expect(await auto(env([CURSOR, IDE], "darwin", running))).toEqual({ ok: true });
+    expect(start).toHaveBeenLastCalledWith(IDE, at);
+    expect(await auto(env([CURSOR, IDE], "darwin"))).toEqual({ ok: true });
+    expect(start).toHaveBeenLastCalledWith(CURSOR, at);
+    expect(await auto(env(["/usr/local/bin/code", "/usr/local/bin/cursor"], "linux", ["cursor"]))).toEqual({ ok: true });
+    expect(start).toHaveBeenLastCalledWith("/usr/local/bin/cursor", at);
+    start.mockClear();
+    expect(await auto(env([CURSOR], "darwin", ["/Applications/WebStorm.app/Contents/MacOS/webstorm"]))).toMatchObject({ vite: true });
+    expect(await auto({ ...env([CURSOR]), launchEditor: "zed" })).toMatchObject({ vite: true });
+    expect(await auto(env([]))).toEqual({ ok: false, error: expect.stringContaining("No editor was found") });
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("runs nothing for another editor, or a file outside the project", async () => {

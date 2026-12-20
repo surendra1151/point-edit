@@ -28,7 +28,7 @@ import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import type { TextSpot } from "./LiveText";
-import { forgetWrite, lastWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import { forgetWrite, isRemembered, lastWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import {
   handoffPrompt,
   lookUp,
@@ -43,7 +43,21 @@ import {
   styleLimitOf,
   writeIssueOf,
 } from "../patch/applyToCode";
-import { agentAvailable, pollTasks, reportCheck, shareTasks, taskOf, withdrawTask } from "../patch/agent";
+import {
+  AGENT_LABELS,
+  agentAvailable,
+  autoAgent,
+  clearRun,
+  pollTasks,
+  reportCheck,
+  runAgent,
+  setAutoAgent,
+  shareTasks,
+  stopAgent,
+  taskOf,
+  withdrawTask,
+} from "../patch/agent";
+import type { AgentName, AgentPollResponse, AgentRun } from "@point-edit/core";
 import type { ApplyStage } from "./ChangesPanel";
 import { buildContext } from "../patch/context";
 import { ensureCss } from "../patch/css";
@@ -913,17 +927,80 @@ export default function PointEditOverlay({ onExit }: Props) {
     [patchChanges, notify],
   );
 
+  // An agent the dev server started: how it's going, then what it changed until that's been seen.
+  const [installed, setInstalled] = useState<AgentName[]>();
+  const [agentRun, setAgentRun] = useState<AgentRun>();
+  const [auto, setAuto] = useState(autoAgent);
+  const runRef = useRef<AgentRun | undefined>(undefined);
+  /** Runs closed here; an answer already on its way may still hold one. */
+  const closedRuns = useRef(new Set<string>());
+  const noteRun = useCallback(
+    (result: AgentPollResponse) => {
+      if (!result.ok) return;
+      setInstalled(result.agents);
+      const run = result.run && !closedRuns.current.has(result.run.id) ? result.run : undefined;
+      const was = runRef.current;
+      runRef.current = run;
+      setAgentRun(run);
+      if (!run || run.state === "running") return;
+      if (run.applyId && !isRemembered(run.applyId))
+        rememberWrite({ applyId: run.applyId, what: `what ${AGENT_LABELS[run.agent]} changed`, endpoint: runtimeConfig().applyEndpoint ?? "" });
+      if (was?.id === run.id && was.state === "running")
+        notify(
+          run.state !== "done"
+            ? (run.error ?? `${AGENT_LABELS[run.agent]} didn't finish.`)
+            : run.files.length
+              ? `${AGENT_LABELS[run.agent]} changed ${run.files.length} file${run.files.length === 1 ? "" : "s"}. Changes shows the diff.`
+              : `${AGENT_LABELS[run.agent]} changed nothing.`,
+        );
+    },
+    [notify],
+  );
+  /** Seen or undone. With an applyId, only the run that made that write. */
+  const closeRun = useCallback((applyId?: string) => {
+    const run = runRef.current;
+    if (!run || (applyId && run.applyId !== applyId)) return;
+    closedRuns.current.add(run.id);
+    runRef.current = undefined;
+    setAgentRun(undefined);
+    void clearRun();
+  }, []);
+  // A run goes on while the page reloads (its own edits can cause that).
+  useEffect(() => {
+    if (agentAvailable()) void pollTasks().then(noteRun);
+  }, [noteRun]);
+
+  const startAgent = useCallback(
+    async (agent: AgentName, ids: string[]) => {
+      const result = await runAgent(agent, ids);
+      if (!result.ok) {
+        notify(result.error);
+        return false;
+      }
+      noteRun(result);
+      patchChanges((c) => (ids.includes(c.id) ? { agent: { status: "working" } } : null));
+      notify(`${AGENT_LABELS[agent]} is on it. Changes shows what it's doing.`);
+      return true;
+    },
+    [notify, noteRun, patchChanges],
+  );
+  const chooseAuto = useCallback((agent: AgentName | null) => {
+    setAutoAgent(agent);
+    setAuto(agent);
+  }, []);
+
   // Undone with Cmd/Ctrl+Z: those changes are back to being undone, and the Apply result closes.
   useEffect(() => {
     const onUndone = (e: Event) => {
       const { applyId } = (e as CustomEvent<UndoneDetail>).detail;
+      closeRun(applyId);
       if (!changesRef.current.some((c) => c.applyId === applyId)) return;
       patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
       setApplyState((s) => (s.stage === "done" && s.applyId === applyId ? { stage: "idle" } : s));
     };
     window.addEventListener(UNDONE_EVENT, onUndone);
     return () => window.removeEventListener(UNDONE_EVENT, onUndone);
-  }, [patchChanges]);
+  }, [patchChanges, closeRun]);
 
   // On the live page: Cmd/Ctrl+Z undoes the newest write, whatever made it; Delete and Cmd/Ctrl+D
   // say where they work instead of doing nothing. (The canvas has its own keys.)
@@ -1028,11 +1105,12 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
+      closeRun(applyId);
       if (result.files.some((f) => draftIdOf(f))) setDraftsVersion((v) => v + 1);
       setApplyState({ stage: "idle" });
       notify(`Restored ${result.files.join(", ")}.`);
     },
-    [patchChanges, notify],
+    [patchChanges, notify, closeRun],
   );
 
   /** Copies a prompt for every kept change and opens the first one's file in the editor. */
@@ -1076,10 +1154,14 @@ export default function PointEditOverlay({ onExit }: Props) {
     const ids = new Set(kept.map((c) => c.id));
     patchChanges((c) => (ids.has(c.id) ? { status: "sent", agent: { status: "pending" } } : null));
     emit("send");
+    if (auto && installed?.includes(auto)) {
+      await startAgent(auto, [...ids]);
+      return;
+    }
     notify(
-      `Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. Ask it to "apply the Point-and-Edit changes".`,
+      `Sent ${kept.length} change${kept.length === 1 ? "" : "s"} to your agent. ${installed?.length ? "Start one in Changes, or ask your own" : "Ask it"} to "apply the Point-and-Edit changes".`,
     );
-  }, [patchChanges, notify]);
+  }, [patchChanges, notify, auto, installed, startAgent]);
 
   const withdrawChange = useCallback(
     async (change: ChangeRecord) => {
@@ -1134,33 +1216,39 @@ export default function PointEditOverlay({ onExit }: Props) {
       setChanges((list) => [...list, record]);
       // The list says how it's going until the agent is done.
       openChanges();
-      notify(`Waiting for your agent: "${request}". Ask it to "apply the Point-and-Edit changes".`, false, {
+      const started = auto && installed?.includes(auto) && (await startAgent(auto, [record.id]));
+      notify(started ? `${AGENT_LABELS[auto]} is on it: "${request}".` : `Waiting for your agent: "${request}". Ask it to "apply the Point-and-Edit changes".`, false, {
         label: "Cancel",
         run: () => void withdrawChange(record),
       });
     },
-    [selection, notify, openChanges, withdrawChange],
+    [selection, notify, openChanges, withdrawChange, auto, installed, startAgent],
   );
 
   // While anything is with an agent, poll the dev server; check the page when an agent says it's done.
   const hasSent = changes.some((c) => c.status === "sent");
+  const running = agentRun?.state === "running";
   const checking = useRef(new Set<string>());
   useEffect(() => {
-    if (!hasSent) return;
+    if (!hasSent && !running) return;
     let stopped = false;
     const tick = async () => {
       const result = await pollTasks();
       if (stopped || !result.ok) return;
+      noteRun(result);
+      const run = result.run;
       const byId = new Map(result.tasks.map((t) => [t.id, t]));
       patchChanges((c) => {
         const task = c.status === "sent" ? byId.get(c.id) : undefined;
         if (!task) return null;
         const agent = { status: task.status, summary: task.agentSummary, missing: task.check?.missing, extra: task.check?.extra };
+        // Undoing the run undoes its changes.
+        const applyId = run?.ids.includes(c.id) ? run.applyId : undefined;
         if (task.status === "verified") {
           emit("verified");
-          return { status: "applied", verified: true, agent };
+          return { status: "applied", verified: true, agent, applyId };
         }
-        if (task.status === "done") return { status: "applied", agent };
+        if (task.status === "done") return { status: "applied", agent, applyId };
         return { agent };
       });
       const sent = changesRef.current.filter((c) => c.status === "sent");
@@ -1182,7 +1270,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [hasSent, patchChanges, notify]);
+  }, [hasSent, running, patchChanges, notify, noteRun]);
 
   const openChange = useCallback(
     async (change: ChangeRecord) => {
@@ -1396,6 +1484,21 @@ export default function PointEditOverlay({ onExit }: Props) {
             onUndoApply: (id) => void undoApplied(id),
             onSend: () => void sendChanges(),
             onSendAgent: agentAvailable() ? () => void sendToAgent() : undefined,
+            agent: agentAvailable()
+              ? {
+                  installed,
+                  run: agentRun,
+                  auto: auto && installed?.includes(auto) ? auto : null,
+                  onAuto: chooseAuto,
+                  onStart: (name) => {
+                    const waiting = changesRef.current.filter((c) => c.status === "sent" && c.agent?.status !== "checking").map((c) => c.id);
+                    void startAgent(name, waiting);
+                  },
+                  onStop: () => void stopAgent().then(noteRun),
+                  onClose: () => closeRun(),
+                  onUndo: (id) => void undoApplied(id),
+                }
+              : undefined,
             onReview: canReview ? () => setReviewing(true) : undefined,
             onWithdraw: (c) => void withdrawChange(c),
             onOpen: (c) => void openChange(c),

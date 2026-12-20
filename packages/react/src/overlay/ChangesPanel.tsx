@@ -1,10 +1,13 @@
 import { useState } from "react";
-import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Copy, ExternalLink, FileCode2, GitPullRequest, Loader2, Send, Undo2 } from "lucide-react";
+import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, FileCode2, GitPullRequest, Loader2, Send, Undo2 } from "lucide-react";
 import { DEV_MCP_ENDPOINT } from "@point-edit/core";
 import type { ApplyPlan } from "@point-edit/core";
 import { describeOp, type ChangeRecord } from "../patch/changes";
 import { writeIssueOf } from "../patch/applyToCode";
 import { accessTokenOf } from "../config";
+import { AGENT_LABELS } from "../patch/agent";
+import CopyButton from "./CopyButton";
+import { RunStatus, StartAgent, type AgentActions } from "./AgentRunView";
 
 export type ApplyStage =
   | { stage: "idle" }
@@ -23,6 +26,8 @@ export type ApplyActions = {
   onSend: () => void;
   /** Absent when no dev server agent endpoint exists (e.g. a production build). */
   onSendAgent?: () => void;
+  /** Starting an installed agent on what was sent. */
+  agent?: AgentActions;
   /** Send for review; absent when the team can't, or there's no dev server. */
   onReview?: () => void;
   onWithdraw: (change: ChangeRecord) => void;
@@ -123,7 +128,7 @@ export function ChangeItem({
         <p className="mt-1.5 text-[11px] text-amber-200/80">Written, but the reloaded page doesn't show it yet. Check the diff in your editor.</p>
       )}
       {change.agent && <AgentLine change={change} />}
-      {onUndo && !changed && (
+      {onUndo && !changed && change.agent?.status !== "working" && (
         <button type="button" onClick={onUndo} className="mt-2 rounded border border-white/20 px-2 py-0.5 text-[11px] hover:bg-white/10">
           {change.status === "sent" ? "Take back" : "Undo"}
         </button>
@@ -134,6 +139,7 @@ export function ChangeItem({
 
 const AGENT_TEXT: Record<NonNullable<ChangeRecord["agent"]>["status"], string> = {
   pending: "Waiting for your agent",
+  working: "Being worked on",
   checking: "Your agent edited the source; checking the page…",
   verified: "Verified on the page",
   failed: "Not on the page yet",
@@ -164,21 +170,13 @@ function ConnectAgent() {
   const token = accessTokenOf();
   const header = token ? `Authorization: Bearer ${token}` : "";
   const command = `claude mcp add --transport http point-edit ${url}${header ? ` --header "${header}"` : ""}`;
-  const [copied, setCopied] = useState(false);
   return (
     <details className="px-4 pb-3 text-[11px] text-white/55">
       <summary className="cursor-pointer select-none hover:text-white/80">Connect your agent (MCP)</summary>
       <p className="mt-1.5">Claude Code:</p>
       <div className="mt-1 flex items-start gap-1.5">
         <code className="min-w-0 flex-1 break-all rounded bg-black/40 px-2 py-1 font-mono text-[10px] text-sky-200">{command}</code>
-        <button
-          type="button"
-          aria-label="Copy command"
-          onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
-          className="rounded border border-white/20 p-1 hover:bg-white/10"
-        >
-          {copied ? <CheckCircle2 size={12} /> : <Copy size={12} />}
-        </button>
+        <CopyButton label="Copy command" text={() => command} className="rounded border border-white/20 p-1 hover:bg-white/10" />
       </div>
       <p className="mt-1.5">
         Cursor, Codex and others: add an HTTP MCP server with URL <code className="font-mono text-sky-200">{url}</code>
@@ -196,7 +194,13 @@ function ConnectAgent() {
 
 export function DiffView({ diff }: { diff: string }) {
   return (
-    <pre className="max-h-56 overflow-auto rounded bg-black/40 py-1 font-mono text-[10.5px] leading-[1.45]">
+    <div className="relative">
+      <CopyButton
+        label="Copy diff"
+        text={() => diff}
+        className="absolute right-1 top-1 z-[1] rounded bg-neutral-900 p-1 text-white/60 ring-1 ring-white/10 hover:text-white"
+      />
+      <pre className="max-h-56 overflow-auto rounded bg-black/40 py-1 font-mono text-[10.5px] leading-[1.45]">
       {diff
         .split("\n")
         .slice(2)
@@ -216,7 +220,8 @@ export function DiffView({ diff }: { diff: string }) {
             {line}
           </div>
         ))}
-    </pre>
+      </pre>
+    </div>
   );
 }
 
@@ -296,7 +301,9 @@ export default function ChangesPanel({
   const kept = changes.filter((c) => c.status === "kept");
   const applied = changes.filter((c) => c.status === "applied");
   const sent = changes.filter((c) => c.status === "sent");
-  const { state } = apply;
+  const { state, agent } = apply;
+  const run = agent?.run;
+  const waiting = sent.filter((c) => c.agent?.status === "pending" || c.agent?.status === "failed").length;
 
   const review = apply.onReview && (
     <button
@@ -308,7 +315,7 @@ export default function ChangesPanel({
       <GitPullRequest size={12} /> Send for review
     </button>
   );
-  if (kept.length === 0 && applied.length === 0 && sent.length === 0 && state.stage === "idle") {
+  if (kept.length === 0 && applied.length === 0 && sent.length === 0 && !run && state.stage === "idle") {
     return (
       <div className="px-4 py-6 text-xs text-white/60">
         <p className="mb-1 text-sm font-semibold text-white/85">No changes yet</p>
@@ -356,6 +363,8 @@ export default function ChangesPanel({
         </p>
       )}
 
+      {agent && run && <RunStatus key={run.id} agent={agent} run={run} />}
+
       {sent.length > 0 && (
         <>
           <h3 className="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wider text-violet-300/80">With your agent</h3>
@@ -364,6 +373,7 @@ export default function ChangesPanel({
               <ChangeItem key={c.id} change={c} onUndo={() => apply.onWithdraw(c)} onOpen={c.file ? () => apply.onOpen(c) : undefined} />
             ))}
           </ul>
+          {agent && run?.state !== "running" && waiting > 0 && <StartAgent agent={agent} waiting={waiting} />}
           <ConnectAgent />
         </>
       )}
@@ -405,10 +415,14 @@ export default function ChangesPanel({
               type="button"
               onClick={apply.onSendAgent}
               disabled={state.stage === "busy"}
-              title="Share with Claude Code, Cursor or Codex over MCP; the page checks their edit"
+              title={
+                agent?.auto
+                  ? `Starts ${AGENT_LABELS[agent.auto]} in your project; you see the diff after and can undo it`
+                  : "Start Claude Code or Codex on it, or share it with your own agent over MCP; the page checks the edit"
+              }
               className="inline-flex items-center gap-1.5 rounded border border-violet-300/40 px-2.5 py-1 text-xs text-violet-100 hover:bg-violet-400/10 disabled:opacity-40"
             >
-              <Bot size={12} /> Send to agent
+              <Bot size={12} /> Send to {agent?.auto ? AGENT_LABELS[agent.auto] : "agent"}
             </button>
           )}
           <button

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,13 +10,18 @@ import { isInProject } from "./apply.js";
  * A browser link (cursor://…) would do it too, but the browser asks first and shows whatever
  * name the app gives itself, and it does nothing at all when the editor isn't installed.
  */
-const EDITORS: Record<OpenRequest["editor"], { label: string; app: string; bin: string }> = {
-  vscode: { label: "VS Code", app: "Visual Studio Code", bin: "code" },
-  cursor: { label: "Cursor", app: "Cursor", bin: "cursor" },
-  windsurf: { label: "Windsurf", app: "Windsurf", bin: "windsurf" },
+type Editor = Exclude<OpenRequest["editor"], "auto">;
+const EDITORS: Record<Editor, { label: string; apps: { app: string; bin: string }[] }> = {
+  vscode: { label: "VS Code", apps: [{ app: "Visual Studio Code", bin: "code" }] },
+  cursor: { label: "Cursor", apps: [{ app: "Cursor", bin: "cursor" }] },
+  // The editor was called just Antigravity before that became the name of its agent app, which has no command.
+  antigravity: { label: "Antigravity", apps: [{ app: "Antigravity IDE", bin: "antigravity-ide" }, { app: "Antigravity", bin: "antigravity" }] },
 };
+/** Others that Vite's own endpoint can open when they're running. */
+const VITE_KNOWS =
+  /^(?:code - insiders|vscodium|codium|trae|zed|zed-editor|sublime_text|sublime text|atom|brackets|notepad\+\+|webstorm|phpstorm|pycharm|rubymine|goland|rider|clion|appcode|idea|intellij idea|emacs|vim|nvim|mvim|gvim|macvim)$/i;
 
-type Env = { platform: NodeJS.Platform; home: string; path: string; runnable: (file: string) => boolean };
+type Env = { platform: NodeJS.Platform; home: string; path: string; runnable: (file: string) => boolean; running: () => Promise<string[]>; launchEditor?: string; fallbackEditor?: string };
 const here = (): Env => ({
   platform: process.platform,
   home: os.homedir(),
@@ -29,19 +34,36 @@ const here = (): Env => ({
       return false;
     }
   },
+  running: () => new Promise((resolve) => execFile("ps", ["-axo", "comm="], { maxBuffer: 1 << 24 }, (_, out) => resolve((out ?? "").split("\n").filter(Boolean)))),
+  launchEditor: process.env.LAUNCH_EDITOR,
+  fallbackEditor: process.env.VISUAL || process.env.EDITOR,
 });
 
 /** The editor's command. The app's own copy comes first: another editor can own the name on the PATH. */
-export function editorCommand(editor: OpenRequest["editor"], env: Env = here()): string | null {
-  const { app, bin } = EDITORS[editor];
+export function editorCommand(editor: Editor, env: Pick<Env, "platform" | "home" | "path" | "runnable"> = here()): string | null {
   // Windows commands are .cmd files that need a shell; the browser link is used there instead.
   if (env.platform === "win32") return null;
-  const apps =
+  const { apps } = EDITORS[editor];
+  const own =
     env.platform === "darwin"
-      ? ["/Applications", path.join(env.home, "Applications")].map((dir) => `${dir}/${app}.app/Contents/Resources/app/bin/${bin}`)
+      ? apps.flatMap(({ app, bin }) => ["/Applications", path.join(env.home, "Applications")].map((dir) => `${dir}/${app}.app/Contents/Resources/app/bin/${bin}`))
       : [];
-  const onPath = env.path.split(":").filter((dir) => path.isAbsolute(dir)).map((dir) => path.join(dir, bin));
-  return [...apps, ...onPath].find(env.runnable) ?? null;
+  const dirs = env.path.split(":").filter((dir) => path.isAbsolute(dir));
+  const onPath = apps.flatMap(({ bin }) => dirs.map((dir) => path.join(dir, bin)));
+  return [...own, ...onPath].find(env.runnable) ?? null;
+}
+
+/** The editor to open when none was picked: one that's running, else one that's installed. */
+async function autoEditor(env: Env): Promise<Editor | "vite" | null> {
+  if (env.launchEditor || env.platform === "win32") return "vite";
+  const processes = await env.running();
+  const installed = (Object.keys(EDITORS) as Editor[]).filter((e) => editorCommand(e, env));
+  const isRunning = (e: Editor) =>
+    EDITORS[e].apps.some(({ app, bin }) => processes.some((p) => p.includes(`/${app}.app/Contents/MacOS/`) || path.basename(p) === bin));
+  const running = installed.find(isRunning);
+  if (running) return running;
+  if (processes.some((p) => VITE_KNOWS.test(path.basename(p)))) return "vite";
+  return installed[0] ?? (env.fallbackEditor ? "vite" : null);
 }
 
 const run = (command: string, args: string[]) =>
@@ -63,18 +85,22 @@ export async function openInEditor(
   request: OpenRequest,
   { env = here(), start = run }: { env?: Env; start?: typeof run } = {},
 ): Promise<OpenResponse> {
-  const editor = Object.hasOwn(EDITORS, String(request?.editor)) ? EDITORS[request.editor] : null;
-  if (!editor) return { ok: false, error: "Pick an editor first." };
+  const asked = String(request?.editor);
+  if (asked !== "auto" && !Object.hasOwn(EDITORS, asked)) return { ok: false, error: "Pick an editor first." };
   const file = path.resolve(root, String(request.file));
   if (!isInProject(root, file)) return { ok: false, error: "That file isn't in this project." };
   if (!fs.existsSync(file)) return { ok: false, error: `${request.file} doesn't exist any more.` };
 
-  const command = editorCommand(request.editor, env);
+  const picked = asked === "auto" ? await autoEditor(env) : (asked as Editor);
+  if (picked === null) return { ok: false, error: "No editor was found on this computer. Pick yours, or set LAUNCH_EDITOR where you start the dev server." };
+  if (picked === "vite") return { ok: false, error: "Vite opens this one.", vite: true };
+  const editor = EDITORS[picked];
+  const command = editorCommand(picked, env);
   if (!command)
     return env.platform === "darwin"
       ? { ok: false, error: `${editor.label} isn't installed on this computer. Pick another editor.` }
       : // The editor may be where the browser is (Windows, WSL, a container), so its link can still work.
-        { ok: false, error: `Couldn't find the ${editor.bin} command.`, link: true };
+        { ok: false, error: `Couldn't find the ${editor.apps[0].bin} command.`, link: true };
   const at = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 ? (n as number) : 1);
   return (await start(command, ["-g", `${file}:${at(request.line)}:${at(request.column)}`]))
     ? { ok: true }

@@ -16,6 +16,7 @@ vi.mock("@point-edit/server", async (original) => ({
   createReviewService: () => ({ handle: async () => ({ ok: false, error: "mocked" }), noteWrites() {} }),
   openInEditor: async () => ({ ok: false, error: "mocked" }),
   createAgentHub: () => ({ handle: () => ({ ok: true, tasks: [] }) }),
+  createAgentRunner: () => ({ handle: () => ({ ok: true, tasks: [] }), close() {} }),
   createMcpHandler: () => async () => {},
   readSourceView: () => ({ ok: false, error: "mocked" }),
   createEditor: () => ({ handle: async () => ({ ok: false, reason: "error", error: "mocked" }) }),

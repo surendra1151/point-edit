@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { AgentCheck, AgentRequest, AgentTask } from "@point-edit/core";
+import type { AgentCheck, AgentRequest, AgentTask, AgentTaskStatus } from "@point-edit/core";
 import { resolveProjectFile } from "./apply.js";
 
 /**
@@ -129,5 +129,11 @@ export function createAgentHub(root: string, options: { checkTimeoutMs?: number 
     }
   }
 
-  return { handle, list, complete, snippet, overlayConnected, get: (id: string) => tasks.get(id) };
+  /** An agent the dev server started took it on, or gave it back. */
+  function mark(id: string, status: AgentTaskStatus, summary?: string) {
+    const task = tasks.get(id);
+    if (task) Object.assign(task, { status, check: undefined, agentSummary: summary });
+  }
+
+  return { handle, list, mark, complete, snippet, overlayConnected, get: (id: string) => tasks.get(id) };
 }

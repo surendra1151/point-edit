@@ -23,7 +23,7 @@ function elementName(task: AgentTask): string {
   return task.target.startsWith(component) ? task.target : `${component} (${task.target})`;
 }
 
-function describeTask(task: AgentTask, snippet?: string): string {
+export function describeTask(task: AgentTask, snippet?: string): string {
   const where = task.file ? `${task.file}:${task.line}${task.column ? `:${task.column}` : ""}` : "unknown file";
   const lines = [
     `## ${task.id}: ${task.summary}`,

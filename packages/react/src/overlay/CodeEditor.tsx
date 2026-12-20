@@ -20,6 +20,7 @@ import {
   type Problem,
 } from "./codeMirror";
 import { ask, editorWidth, keepUnsaved, pageBroke, unsavedEdit, type EditTarget } from "./editing";
+import CopyButton from "./CopyButton";
 import { forgetWrite, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 
 /**
@@ -458,6 +459,17 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
           ))}
         </div>
         <span aria-hidden className="mx-0.5 h-5 w-px bg-white/10" />
+        {/* What's shown, with edits not saved yet. */}
+        <CopyButton
+          label={whole ? "Copy file" : "Copy component"}
+          size={14}
+          className={icon}
+          text={() => {
+            const state = view.current?.state;
+            const part = state?.field(shown);
+            return state?.sliceDoc(part?.from, part?.to) ?? "";
+          }}
+        />
         <button
           type="button"
           aria-pressed={full}
