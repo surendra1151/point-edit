@@ -10,6 +10,7 @@ import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./compose/EditLayer";
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
+import { INERT } from "./inert";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
 export type DropResolver = (x: number, y: number, options?: DropOptions) => (Insertion & { scope: Element }) | null;
@@ -260,7 +261,7 @@ export default function FocusView(props: Props) {
                 transformOrigin: "top left",
               }}
             >
-              <div ref={host} aria-hidden="true" {...{ inert: "" }} />
+              <div ref={host} aria-hidden="true" {...INERT} />
             </div>
             {result === "ok" && (
               <div

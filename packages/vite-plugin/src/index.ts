@@ -92,6 +92,7 @@ export type PointEditOptions = {
    * Ship Dev Mode in production builds too, for a staging or review build.
    * Default: false. A build can't write files: it inspects and previews, and
    * anyone who can load the page can open it, so keep such builds private.
+   * Without it, a build has none of Dev Mode's code.
    */
   production?: boolean;
   /**
@@ -461,6 +462,20 @@ var timer=setInterval(function(){
   note.textContent="Loading your app\u2026 "+Math.round((now-from)/1000)+" s. Dev Mode opens when it's ready.";
 },100)}catch(e){}})();`;
 
+/**
+ * What a build gets in place of @point-edit/react while Dev Mode is off there, so visitors
+ * download none of it and the build has none of its files.
+ */
+const REACT_PACKAGE = "@point-edit/react";
+const LEFT_OUT_ID = "\0point-edit:left-out";
+const LEFT_OUT = `export function PointEdit(props) {
+  if (props && props.enabled) console.warn("Point-and-Edit isn't in this build. To ship it, set production: true in its Vite plugin options.");
+  return null;
+}
+PointEdit.open = PointEdit.close = PointEdit.toggle = () => {};
+export default PointEdit;
+`;
+
 export default function pointEdit(options: PointEditOptions = {}): Plugin {
   const { repoUrl, branch = "main", tagInProduction = false, network = false, ai = {}, aiEndpoint } = options;
   const { enabled = true, production = false, teams } = options;
@@ -471,6 +486,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     return team;
   };
   let config: ResolvedConfig;
+  const isOn = () => enabled && !("off" in team) && (config.command === "serve" || production);
+  const leftOut = () => config.command === "build" && !isOn();
   /** Shown in Dev Mode, so it's clear who answers. Never the key. */
   let answeredBy: PointEditRuntimeConfig["ai"];
 
@@ -760,6 +777,13 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       },
     },
 
+    resolveId(id) {
+      if (id === REACT_PACKAGE && leftOut()) return LEFT_OUT_ID;
+    },
+    load(id) {
+      if (id === LEFT_OUT_ID) return LEFT_OUT;
+    },
+
     async transform(code, id) {
       const file = id.split("?")[0];
       if (!JSX_FILE.test(file) || file.includes("/node_modules/")) return null;
@@ -779,7 +803,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     },
 
     transformIndexHtml() {
-      const on = enabled && !("off" in team) && (config.command === "serve" || production);
+      if (leftOut()) return [];
+      const on = isOn();
       const runtime: PointEditRuntimeConfig = {
         enabled: on,
         team: team.name,

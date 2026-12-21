@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CARD_W, THUMB_H } from "../inspect/board";
+import { INERT } from "./inert";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 
 /** A picture of an element of the page, as a card shows it. */
@@ -24,7 +25,7 @@ export function Thumbnail({ el, version, background }: { el: Element; version: n
 
   return (
     <div className="flex items-center justify-center overflow-hidden" style={{ background, height: THUMB_H }}>
-      <div ref={host} aria-hidden="true" {...{ inert: "" }} />
+      <div ref={host} aria-hidden="true" {...INERT} />
       {result !== "ok" && (
         <span className="text-[11px] text-slate-500">
           {result === "hidden" ? "Not visible right now" : "Too large to preview"}
