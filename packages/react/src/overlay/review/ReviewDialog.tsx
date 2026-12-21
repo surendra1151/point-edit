@@ -114,10 +114,10 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
                           }}
                         />
                         <span className="font-mono">{f.file}</span>
-                        <span className="text-white/45">{f.status}</span>
+                        <span className="text-white/55">{f.status}</span>
                       </label>
                       <details className="ml-5">
-                        <summary className="cursor-pointer text-white/45 hover:text-white/70">Diff</summary>
+                        <summary className="cursor-pointer text-white/55 hover:text-white/70">Diff</summary>
                         <DiffView diff={f.diff} />
                       </details>
                     </li>
@@ -149,7 +149,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
                 className="mt-1 w-full resize-none rounded-md border border-white/15 bg-white/5 px-2 py-1 text-white outline-none"
               />
             </label>
-            <p className="text-white/45">This pushes a new branch and opens a {what}. Your own branch and files stay as they are.</p>
+            <p className="text-white/55">This pushes a new branch and opens a {what}. Your own branch and files stay as they are.</p>
           </>
         )}
       </div>

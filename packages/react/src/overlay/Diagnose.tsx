@@ -117,7 +117,7 @@ export default function Diagnose({ diagnosis, ...actions }: Props) {
           </ul>
         </div>
       )}
-      <p className="border-t border-white/10 px-4 py-2 text-[10px] text-white/35">
+      <p className="border-t border-white/10 px-4 py-2 text-[10px] text-white/55">
         Fixes open as a preview first: keep, compare or discard them like AI changes.
       </p>
     </div>

@@ -166,7 +166,7 @@ function SourceActions({ source }: { source: SourceLocation }) {
                 setCustomTemplate(e.target.value);
               }}
               placeholder="zed://file/{path}:{line}:{column}"
-              className="rounded border border-white/20 bg-neutral-900 px-2 py-1 font-mono text-[11px] text-white placeholder:text-white/30"
+              className="rounded border border-white/20 bg-neutral-900 px-2 py-1 font-mono text-[11px] text-white placeholder:text-white/55"
             />
           )}
         </div>
@@ -357,7 +357,7 @@ function ElementDock({
                 const current = i === info.chain.length - 1;
                 return (
                   <span key={`${entry.component}-${i}`} className="inline-flex items-center">
-                    {i > 0 && <ChevronRight size={12} className="text-white/30" />}
+                    {i > 0 && <ChevronRight size={12} className="text-white/55" />}
                     <button
                       type="button"
                       onClick={() => onSelect(entry.root)}
@@ -476,7 +476,7 @@ function ElementDock({
                   </div>
                 ))}
                 {propEntries.length > MAX_PROPS && (
-                  <p className="col-span-2 text-white/40">+{propEntries.length - MAX_PROPS} more</p>
+                  <p className="col-span-2 text-white/55">+{propEntries.length - MAX_PROPS} more</p>
                 )}
               </dl>
             )}

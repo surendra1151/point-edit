@@ -98,7 +98,7 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
               ? "bg-emerald-400/15 text-emerald-200"
               : c.status === "fail"
                 ? "bg-red-400/20 text-red-200"
-                : "bg-white/5 text-white/45"
+                : "bg-white/5 text-white/55"
           }`}
         >
           {c.label} {MARK[c.status]}
@@ -106,7 +106,7 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
       ))}
       {reviewed && (
         <li
-          className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/45"}`}
+          className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/55"}`}
         >
           AI review {reviewed === "approve" ? MARK.pass : MARK.skipped}
         </li>
@@ -320,7 +320,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
                 </ul>
               )}
               {state.plan.context.length > 0 && (
-                <p className="mt-1 text-[11px] text-white/40">Following: {state.plan.context.join(" · ")}</p>
+                <p className="mt-1 text-[11px] text-white/55">Following: {state.plan.context.join(" · ")}</p>
               )}
               <div className="mt-2 max-h-[38vh] overflow-auto">
                 {state.plan.files.map((f) => (

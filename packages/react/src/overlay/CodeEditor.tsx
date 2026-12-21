@@ -426,7 +426,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
               <span role="img" aria-label="Unsaved" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
             )}
           </p>
-          <p className="truncate font-mono text-[10.5px] text-white/40" title={label}>
+          <p className="truncate font-mono text-[10.5px] text-white/55" title={label}>
             {label}
           </p>
         </div>
@@ -542,7 +542,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
                         {p.check}
                       </span>
                       <span className="min-w-0 flex-1 text-white/80">{p.message}</span>
-                      {p.line && <span className="shrink-0 text-white/45">line {p.line}</span>}
+                      {p.line && <span className="shrink-0 text-white/55">line {p.line}</span>}
                     </button>
                   </li>
                 ))}

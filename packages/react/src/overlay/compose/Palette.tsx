@@ -109,17 +109,17 @@ export function ElementPalette({ request, onRequest, components, onStartDrag, on
         ))}
       </ul>
       <label className="mt-2 flex items-start gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1.5">
-        <Sparkles size={12} className="mt-0.5 shrink-0 text-white/40" />
+        <Sparkles size={12} className="mt-0.5 shrink-0 text-white/55" />
         <textarea
           value={request}
           onChange={(e) => onRequest(e.target.value)}
           rows={2}
           aria-label="Describe the element (optional, uses AI)"
           placeholder="Optional: describe it and the AI writes it, e.g. “a Save button that submits the form”"
-          className="flex-1 resize-none bg-transparent text-[11px] text-white outline-none placeholder:text-white/30"
+          className="flex-1 resize-none bg-transparent text-[11px] text-white outline-none placeholder:text-white/55"
         />
       </label>
-      <p className="mt-1 text-[10px] text-white/40">
+      <p className="mt-1 text-[10px] text-white/55">
         {request.trim()
           ? "Next drop: the AI writes it (checked like any code change)."
           : plain

@@ -284,7 +284,7 @@ export default function CommandBar({
             {ai && (
               <span
                 title={ai.demo ? "No API key: a few built-in demo answers work. Add a key to .env.local for real ones." : `Answers come from ${ai.model}`}
-                className="hidden max-w-36 truncate text-white/40 sm:inline"
+                className="hidden max-w-36 truncate text-white/55 sm:inline"
               >
                 {ai.demo ? "Demo AI" : ai.model}
               </span>
@@ -320,7 +320,7 @@ export default function CommandBar({
 
         <div ref={chatSlot} />
         <div className="flex items-center gap-2">
-          <CommandIcon size={15} className="shrink-0 text-white/40" />
+          <CommandIcon size={15} className="shrink-0 text-white/55" />
           <input
             ref={input}
             value={value}
@@ -336,7 +336,7 @@ export default function CommandBar({
             role="combobox"
             aria-expanded={focused && suggestions.length > 0}
             aria-controls="pe-command-suggestions"
-            className="min-w-0 flex-1 bg-transparent py-1 text-sm text-white outline-none placeholder:text-white/35"
+            className="min-w-0 flex-1 bg-transparent py-1 text-sm text-white outline-none placeholder:text-white/55"
           />
           <kbd className="hidden shrink-0 rounded border border-white/20 px-1 font-mono text-[10px] text-white/50 sm:inline">
             ⌘K

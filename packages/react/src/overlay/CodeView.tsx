@@ -17,7 +17,7 @@ const TOKEN =
   /(\/\/.*$|\/\*.*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(<\/?[A-Za-z][\w.]*|\/?>)|\b(import|export|default|from|function|return|const|let|var|if|else|for|while|type|interface|extends|new|async|await|true|false|null|undefined|as)\b|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w-]*)(?==)/g;
 
 const COLORS = [
-  "text-white/35 italic",
+  "text-white/55 italic",
   "text-emerald-300",
   "text-sky-300",
   "text-fuchsia-300",
@@ -112,8 +112,11 @@ export default function CodeView({ source, onEdit }: { source: SourceLocation; o
       </figcaption>
       <div
         data-code-scroll
+        tabIndex={0}
+        role="group"
+        aria-label="Code"
         onDoubleClick={onEdit}
-        className="relative max-h-72 overflow-auto py-1 font-mono text-[11px] leading-[1.55]"
+        className="relative max-h-72 overflow-auto py-1 font-mono text-[11px] leading-[1.55] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400"
       >
         {view.lines.map((text, i) => {
           const n = view.start + i;
@@ -127,7 +130,7 @@ export default function CodeView({ source, onEdit }: { source: SourceLocation; o
               className={`flex w-max min-w-full pr-3 ${on ? "border-l-2 border-amber-400 bg-amber-400/10" : "border-l-2 border-transparent"}`}
             >
               <span
-                className="sticky left-0 shrink-0 select-none bg-neutral-950 px-2 text-right text-white/30"
+                className="sticky left-0 shrink-0 select-none bg-neutral-950 px-2 text-right text-white/55"
                 style={{ width: `${width + 2}ch` }}
               >
                 {n}

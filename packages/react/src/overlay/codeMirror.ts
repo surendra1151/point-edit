@@ -173,7 +173,7 @@ const theme = EditorView.theme(
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": {
       backgroundColor: "rgb(56 189 248 / 0.28)",
     },
-    ".cm-gutters": { backgroundColor: "#0a0a0a", color: "rgb(255 255 255 / 0.35)", border: "none" },
+    ".cm-gutters": { backgroundColor: "#0a0a0a", color: "rgb(255 255 255 / 0.55)", border: "none" },
     ".cm-activeLine": { backgroundColor: "rgb(255 255 255 / 0.05)" },
     ".cm-activeLineGutter": { backgroundColor: "transparent", color: "#fff" },
     ".cm-pe-element": { boxShadow: "inset 2px 0 0 #fbbf24", backgroundColor: "rgb(251 191 36 / 0.07)" },

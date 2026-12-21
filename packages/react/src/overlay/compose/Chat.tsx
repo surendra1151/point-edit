@@ -69,7 +69,7 @@ export function Conversation({ chat, taken, folded, onFold, onSend, onBlank, onC
               <p className="text-white/90">What should we add? Say it in your own words, and where it goes if you know.</p>
             )}
             {lines.map((l, i) => (
-              <p key={i} className={`whitespace-pre-wrap break-words ${l.role === "user" ? "text-white/45" : "text-white/90"}`}>
+              <p key={i} className={`whitespace-pre-wrap break-words ${l.role === "user" ? "text-white/55" : "text-white/90"}`}>
                 <span className={`mr-1.5 font-semibold ${l.role === "user" ? "" : "text-amber-300"}`}>
                   {l.role === "user" ? "You" : "AI"}
                 </span>
@@ -143,7 +143,7 @@ function Blank({ taken, near, onBlank }: { taken: string[]; near?: string; onBla
           placeholder="PricingCard"
           aria-invalid={issue ? true : undefined}
           aria-describedby={issue ? "pe-name-issue" : undefined}
-          className={`min-w-0 flex-1 rounded-md border bg-white/5 px-2 py-1 font-mono text-xs text-white outline-none placeholder:text-white/30 ${issue ? "border-red-400/70" : "border-white/15"}`}
+          className={`min-w-0 flex-1 rounded-md border bg-white/5 px-2 py-1 font-mono text-xs text-white outline-none placeholder:text-white/55 ${issue ? "border-red-400/70" : "border-white/15"}`}
         />
         <button
           type="submit"
