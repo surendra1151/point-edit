@@ -992,7 +992,8 @@ test.describe("Canvas", () => {
     await expect(full.locator("[data-insertion]")).toHaveCount(0);
     await page.mouse.up();
     const panned = (await buttons.nth(1).boundingBox())!;
-    expect(panned.x - docs.x).toBeCloseTo(first.x + 6 - (docs.x + docs.width / 2), 0);
+    // Firefox reports the mouse in whole pixels.
+    expect(Math.abs(panned.x - docs.x - (first.x + 6 - (docs.x + docs.width / 2)))).toBeLessThan(1);
     await expect(dock(page)).not.toContainText("<button>");
     const hint = page.getByRole("status").filter({ hasText: "turn on Move" });
     await expect(hint).toHaveCount(0);
