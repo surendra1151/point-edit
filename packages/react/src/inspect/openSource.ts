@@ -6,27 +6,28 @@ import type { SourceLocation } from "./componentInfo";
 /**
  * "Open in editor" (local dev) and "View on GitHub" (deployed site).
  *
- * - `vite`: Vite's built-in /__open-in-editor endpoint. It launches whichever
- *   editor is running, or the one named in the LAUNCH_EDITOR env var.
+ * - `vite` (Auto): the dev server opens the editor that's running, else one that's
+ *   installed. LAUNCH_EDITOR and editors only Vite knows go to its /__open-in-editor,
+ *   which answers the same whether or not anything opened.
  * - VS Code-based editors: the dev server runs the editor's own command, so the
  *   browser doesn't ask first. Their URL scheme is the fallback.
  * - `custom` covers others with a URL scheme
- *   (e.g. Antigravity) with a template such as `antigravity://file/{path}:{line}:{column}`.
+ *   with a template such as `zed://file/{path}:{line}:{column}`.
  */
-export type EditorChoice = "vite" | "vscode" | "cursor" | "windsurf" | "custom";
+export type EditorChoice = "vite" | "vscode" | "cursor" | "antigravity" | "custom";
 
 export const EDITOR_OPTIONS: { value: EditorChoice; label: string }[] = [
-  { value: "vite", label: "Auto (Vite)" },
+  { value: "vite", label: "Auto" },
   { value: "vscode", label: "VS Code" },
   { value: "cursor", label: "Cursor" },
-  { value: "windsurf", label: "Windsurf" },
+  { value: "antigravity", label: "Antigravity" },
   { value: "custom", label: "Custom URL…" },
 ];
 
 const SCHEMES: Record<Exclude<EditorChoice, "vite" | "custom">, string> = {
   vscode: "vscode://file/{path}:{line}:{column}",
   cursor: "cursor://file/{path}:{line}:{column}",
-  windsurf: "windsurf://file/{path}:{line}:{column}",
+  antigravity: "antigravity-ide://file/{path}:{line}:{column}",
 };
 
 const EDITOR_KEY = "pe:editor";
@@ -76,14 +77,8 @@ export async function openInEditor(loc: SourceLocation): Promise<string | null> 
   }
 
   const choice = getEditorChoice();
-  if (choice === "vite") {
-    const file = encodeURIComponent(`${loc.file}:${loc.line}:${loc.column}`);
-    const res = await fetch(`/__open-in-editor?file=${file}`).catch(() => null);
-    return res?.ok ? null : "Vite couldn't launch an editor. Set LAUNCH_EDITOR or pick an editor.";
-  }
-
   if (choice !== "custom") {
-    const body: OpenRequest = { editor: choice, file: loc.file, line: loc.line, column: loc.column };
+    const body: OpenRequest = { editor: choice === "vite" ? "auto" : choice, file: loc.file, line: loc.line, column: loc.column };
     const result = await fetch(DEV_OPEN_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -92,6 +87,13 @@ export async function openInEditor(loc: SourceLocation): Promise<string | null> 
       .then((res) => res.json() as Promise<OpenResponse>)
       .catch(() => null);
     if (result?.ok) return null;
+    if (result?.vite) {
+      // The whole path: Vite looks from the folder it was started in, which may not be the project.
+      const file = encodeURIComponent(`${runtimeConfig().root}/${loc.file}:${loc.line}:${loc.column}`);
+      const res = await fetch(`/__open-in-editor?file=${file}`).catch(() => null);
+      return res?.ok ? null : "Vite couldn't open an editor. Pick yours, or set LAUNCH_EDITOR.";
+    }
+    if (choice === "vite") return result?.error ?? "Couldn't reach the dev server.";
     if (result && !result.link) return result.error;
   }
 

@@ -233,6 +233,32 @@ test("the code editor goes full screen, and Exit full screen or Esc returns to t
   await expect.poll(async () => (await box()).width).toBe(side.width);
 });
 
+test("code copies from the inspector and the editor, unsaved edits included", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // Read past the page's own navigator.clipboard, which this test takes away at the end.
+  const copied = () =>
+    page.evaluate(() => (Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard")!.get!.call(navigator) as Clipboard).readText());
+  await editHeading(page);
+  await editor(page).getByRole("button", { name: "Back to inspector" }).click();
+  const code = page.getByRole("figure", { name: /^Code of/ });
+  await code.getByRole("button", { name: "Copy code" }).click();
+  await expect(code.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect((await copied()).trim()).toBe(original.trim());
+
+  await code.getByRole("button", { name: "Edit" }).click();
+  await expect(text(page)).toContainText("Overview");
+  await typeAfter(page, "Overview", " today");
+  await editor(page).getByRole("button", { name: "Copy component" }).click();
+  await expect.poll(copied).toContain("Overview today");
+  await editor(page).getByRole("radio", { name: "Whole file" }).click();
+
+  // A page opened over plain http from another computer has no clipboard API.
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await editor(page).getByRole("button", { name: "Copy file" }).click();
+  await expect.poll(copied).toBe(original.replace("Overview", "Overview today"));
+  expect(onDisk()).toBe(original);
+});
+
 test("Back returns from the code editor to the inspector, asking first about unsaved edits", async ({ page }) => {
   await editHeading(page);
   const inspector = page.getByRole("figure", { name: /^Code of/ });

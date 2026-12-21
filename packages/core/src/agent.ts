@@ -1,3 +1,4 @@
+import type { PlannedFile } from "./apply.js";
 import type { PatchOp } from "./patch.js";
 
 /**
@@ -9,6 +10,8 @@ import type { PatchOp } from "./patch.js";
 export type AgentTaskStatus =
   /** Shared, waiting for an agent. */
   | "pending"
+  /** An agent the dev server started is on it. */
+  | "working"
   /** The agent says it edited the source; the overlay is checking the page. */
   | "checking"
   /** The reloaded page shows the change. */
@@ -64,9 +67,36 @@ export type AgentRequest =
   | { action: "share"; tasks: Omit<AgentTask, "status" | "sharedAt">[] }
   | { action: "poll" }
   | { action: "checked"; id: string; check: Omit<AgentCheck, "checkedAt"> }
-  | { action: "withdraw"; id: string };
+  | { action: "withdraw"; id: string }
+  /** Start an installed agent on shared tasks. */
+  | { action: "run"; agent: AgentName; ids: string[] }
+  | { action: "stop" }
+  /** The finished run has been seen. */
+  | { action: "clear" };
 
-export type AgentPollResponse = { ok: true; tasks: AgentTask[] } | { ok: false; error: string };
+/** Agents the dev server can start itself. Others connect over MCP. */
+export type AgentName = "claude" | "codex";
+
+export type AgentRun = {
+  id: string;
+  agent: AgentName;
+  /** The tasks it was given. */
+  ids: string[];
+  state: "running" | "done" | "stopped" | "failed";
+  /** What it's doing, e.g. "Editing Card.tsx". */
+  step: string;
+  startedAt: number;
+  summary?: string;
+  error?: string;
+  /** Done, but something needs a look, such as a file that no longer builds. */
+  problem?: string;
+  files: PlannedFile[];
+  /** Undoes its edits, through the apply endpoint. */
+  applyId?: string;
+};
+
+/** `agents`: the installed ones; absent when this browser may not start any. */
+export type AgentPollResponse = { ok: true; tasks: AgentTask[]; run?: AgentRun; agents?: AgentName[] } | { ok: false; error: string };
 
 export const DEV_AGENT_ENDPOINT = "/__point-edit/agent";
 export const DEV_MCP_ENDPOINT = "/__point-edit/mcp";

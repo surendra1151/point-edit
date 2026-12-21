@@ -33,6 +33,7 @@ import {
 import {
   compileUtilities,
   createAgentHub,
+  createAgentRunner,
   createApplyService,
   createReviewService,
   createMcpHandler,
@@ -445,7 +446,7 @@ const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\
  * open in this tab, the page says what it's waiting for until Dev Mode is back. Runs before the app.
  */
 const LOADING_NOTE = `(function(){try{
-if(!new URLSearchParams(location.search).has("pointedit")&&sessionStorage.getItem("pe:open")!=="1")return;
+if(!new URLSearchParams(location.search).has("pointedit")&&!(sessionStorage.getItem("pe:open")==="1"&&(performance.getEntriesByType("navigation")[0]||{}).type==="reload"))return;
 var from=Date.now(),loaded=0,note=null;
 var timer=setInterval(function(){
   var now=Date.now(),page=document.documentElement;
@@ -699,11 +700,13 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
 
       // Coding agents: the overlay shares what the user sends; agents connect over MCP.
       const hub = createAgentHub(root);
+      const runner = createAgentRunner(root, hub, apply, { compile });
+      server.httpServer?.once("close", runner.close);
       guarded(DEV_AGENT_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
-          const result = hub.handle(JSON.parse(await readBody(req)) as AgentRequest);
+          const result = runner.handle(JSON.parse(await readBody(req)) as AgentRequest, isLocal(req));
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {
           sendError(res, err);

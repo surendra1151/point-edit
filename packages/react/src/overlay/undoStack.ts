@@ -54,6 +54,8 @@ export function forgetWrite(applyId: string) {
   if (entries.some((e) => e.applyId === applyId)) changed(entries.filter((e) => e.applyId !== applyId));
 }
 
+export const isRemembered = (applyId: string) => entries.some((e) => e.applyId === applyId);
+
 export const lastWrite = (): UndoEntry | undefined => entries[entries.length - 1];
 
 export function onWritesChange(fn: () => void): () => void {

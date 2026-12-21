@@ -3,6 +3,7 @@ import { Pencil } from "lucide-react";
 import type { SourceView } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import type { SourceLocation } from "../inspect/componentInfo";
+import CopyButton from "./CopyButton";
 
 /**
  * The code behind the selection, read from the project by the dev server:
@@ -93,11 +94,12 @@ export default function CodeView({ source, onEdit }: { source: SourceLocation; o
   return (
     <figure aria-label={`Code of ${source.component}`} className="overflow-hidden rounded-md border border-white/10 bg-black/40">
       <figcaption className="flex items-center justify-between gap-2 border-b border-white/10 px-2 py-1 font-mono text-[10px] text-white/50">
-        <span className="truncate">{view.file}</span>
+        <span className="min-w-0 flex-1 truncate">{view.file}</span>
         <span className="shrink-0">
           {view.element ? `lines ${view.element.start}–${view.element.end}` : `line ${source.line}`}
           {view.partial ? " · excerpt" : ""}
         </span>
+        <CopyButton label="Copy code" text={() => view.lines.join("\n")} />
         {onEdit && (
           <button
             type="button"

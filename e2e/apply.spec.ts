@@ -48,6 +48,9 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
 
   const review = page.getByRole("region", { name: "Review changes before writing" });
   await expect(review).toContainText("src/components/Settings.tsx");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await review.getByRole("button", { name: "Copy diff" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("+++ b/src/components/Settings.tsx");
   await expect(review).toContainText(
     `-        <button type="button" className="rounded-lg bg-slate-900 p-2 p-6 font-semibold text-white">`,
   );
@@ -133,7 +136,8 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
       configurable: true,
     });
   });
-  await page.route("**/__open-in-editor**", (route) => route.fulfill({ status: 200, body: "" }));
+  // Nothing here may start a real editor.
+  await page.route("**/__point-edit/open", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/__point-edit/ai", (route) =>
     route.fulfill({
       json: {
@@ -157,9 +161,9 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
   await expect(dock(page)).toContainText("For your editor: Only one of 6 instances should change");
   await expect(dock(page).getByRole("button", { name: "Apply to code" })).toBeDisabled();
 
-  const opened = page.waitForRequest("**/__open-in-editor**");
+  const opened = page.waitForRequest("**/__point-edit/open");
   await dock(page).getByRole("button", { name: "Send to editor" }).click();
-  expect(decodeURIComponent((await opened).url())).toContain("src/components/ProjectGrid.tsx:");
+  expect((await opened).postDataJSON()).toMatchObject({ editor: "auto", file: "src/components/ProjectGrid.tsx" });
   const prompt = await page.evaluate(() => (window as unknown as { __copied: string }).__copied);
   expect(prompt).toContain("1. Gold ring on this card");
   expect(prompt).toContain("Element: ProjectCard (2 of 6) at src/components/ProjectGrid.tsx:");
@@ -216,6 +220,69 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   await expect(dock(page)).toContainText("Verified on the page");
   await expect(dock(page)).toContainText("“Removed p-2 from the button”");
   await agent.close();
+});
+
+test.describe("starting Claude Code from the panel", () => {
+  // Only the config's own server has the stand-in; a dev server that's already running would start the real one.
+  test.skip(!process.env.CI, "needs the test's own dev server (CI=1)");
+  // After a failure it may still be working, and would edit the file under the next test.
+  test.afterEach(async ({ page }) => {
+    await page.request.post("/__point-edit/agent", { data: { action: "stop" } });
+  });
+  const agentPart = (page: Page) => dock(page).getByRole("region", { name: "Agent", exact: true });
+
+  test("it edits the source, the page is checked, and its edits undo", async ({ page }) => {
+    await open(page);
+    const button = page.getByRole("button", { name: "Save changes", exact: true });
+    await pick(button);
+    await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+    await dock(page).getByRole("button", { name: "Remove p-2" }).click();
+    await expect(page.getByLabel("AI preview")).toBeVisible();
+    await page.keyboard.press("k");
+    await dock(page).getByRole("tab", { name: /Changes/ }).click();
+    await dock(page).getByRole("button", { name: "Send to agent" }).click();
+
+    // Nothing starts by itself the first time.
+    await expect(dock(page)).toContainText("Waiting for your agent");
+    await expect(dock(page).getByRole("button", { name: "Codex (not installed)" })).toBeDisabled();
+    expect(fs.readFileSync(FILE, "utf8")).toBe(original);
+    await dock(page).getByRole("button", { name: "Claude Code", exact: true }).click();
+
+    await expect(agentPart(page).getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect(dock(page)).toContainText("Being worked on");
+    await expect(page.getByText("Claude Code is on it.").first()).toBeVisible();
+    await expect(agentPart(page)).toContainText("Claude Code changed 1 file", { timeout: 15_000 });
+    await expect(agentPart(page)).toContainText("“Removed p-2 from the button.”");
+    await expect(agentPart(page)).toContainText("src/components/Settings.tsx");
+    await expect(dock(page)).toContainText("Verified on the page", { timeout: 15_000 });
+    await expect(button).toHaveClass("rounded-lg bg-slate-900 p-6 font-semibold text-white");
+
+    // A reload keeps the result until it's been seen.
+    await page.reload();
+    await pick(button);
+    await dock(page).getByRole("tab", { name: /Changes/ }).click();
+    await agentPart(page).getByRole("button", { name: "Undo its edits" }).click();
+    await expect.poll(() => fs.readFileSync(FILE, "utf8")).toBe(original);
+    await expect(agentPart(page)).toHaveCount(0);
+  });
+
+  test("once chosen, /agent starts it; Stop ends it and keeps what it did for review", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("pe:agent", "claude"));
+    await open(page);
+    await pick(page.getByRole("button", { name: "Save changes", exact: true }));
+    const input = page.getByRole("combobox", { name: "Command bar" });
+    await input.fill("/agent take your time");
+    await input.press("Enter");
+    await expect.poll(() => fs.readFileSync(FILE, "utf8"), { timeout: 10_000 }).not.toBe(original);
+    await agentPart(page).getByRole("button", { name: "Stop" }).click();
+    await expect(agentPart(page)).toContainText("Claude Code was stopped.");
+    await expect(agentPart(page)).toContainText("Claude Code changed 1 file");
+    await expect(dock(page)).toContainText("Waiting for your agent");
+    // Like any other write, the newest one undoes from the keyboard.
+    await page.locator("body").press("ControlOrMeta+z");
+    await expect.poll(() => fs.readFileSync(FILE, "utf8")).toBe(original);
+    await expect(agentPart(page)).toHaveCount(0);
+  });
 });
 
 test("a part placed freely lands where the guides showed it, can be dragged on, and undoes", async ({ page }) => {
@@ -279,12 +346,14 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
 test("a picked editor is opened by the dev server, and says when it isn't installed", async ({ page }) => {
   // Nothing here may start a real editor.
   const asked: unknown[] = [];
+  let answer = "Antigravity isn't installed on this computer. Pick another editor.";
+  await page.route("**/__open-in-editor*", (route) => route.fulfill({ body: "" }));
   await page.route("**/__point-edit/open", (route) => {
     const body = route.request().postDataJSON() as { editor: string };
     asked.push(body);
     return body.editor === "cursor"
       ? route.fulfill({ json: { ok: true } })
-      : route.fulfill({ status: 422, json: { ok: false, error: "Windsurf isn't installed on this computer. Pick another editor." } });
+      : route.fulfill({ status: 422, json: { ok: false, error: answer } });
   });
   await open(page);
   await pick(page.getByRole("article").nth(1));
@@ -294,7 +363,14 @@ test("a picked editor is opened by the dev server, and says when it isn't instal
     { editor: "cursor", file: "src/components/ProjectGrid.tsx", line: expect.any(Number), column: expect.any(Number) },
   ]);
 
-  await dock(page).getByRole("combobox", { name: /^Editor/ }).selectOption("windsurf");
+  await dock(page).getByRole("combobox", { name: /^Editor/ }).selectOption("antigravity");
   await dock(page).getByRole("button", { name: "Open in editor" }).click();
-  await expect(dock(page)).toContainText("Windsurf isn't installed on this computer.");
+  await expect(dock(page)).toContainText("Antigravity isn't installed on this computer.");
+
+  // Auto says when nothing could be opened too.
+  answer = "No editor was found on this computer.";
+  await dock(page).getByRole("combobox", { name: /^Editor/ }).selectOption({ label: "Auto" });
+  await dock(page).getByRole("button", { name: "Open in editor" }).click();
+  await expect(dock(page)).toContainText(answer);
+  expect(asked.at(-1)).toMatchObject({ editor: "auto" });
 });

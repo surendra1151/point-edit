@@ -11,6 +11,7 @@ import {
   type SourceLocation,
 } from "../inspect/componentInfo";
 import { contrastOf } from "../inspect/contrast";
+import { copyText } from "./CopyButton";
 import {
   EDITOR_OPTIONS,
   canOpenLocally,
@@ -104,8 +105,7 @@ function SourceActions({ source }: { source: SourceLocation }) {
   };
 
   const copy = async () => {
-    await navigator.clipboard.writeText(path).catch(() => undefined);
-    setMessage("Copied path");
+    setMessage((await copyText(path)) ? "Copied path" : "Couldn't copy the path.");
   };
 
   return (
@@ -165,7 +165,7 @@ function SourceActions({ source }: { source: SourceLocation }) {
                 setTemplate(e.target.value);
                 setCustomTemplate(e.target.value);
               }}
-              placeholder="antigravity://file/{path}:{line}:{column}"
+              placeholder="zed://file/{path}:{line}:{column}"
               className="rounded border border-white/20 bg-neutral-900 px-2 py-1 font-mono text-[11px] text-white placeholder:text-white/30"
             />
           )}

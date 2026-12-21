@@ -359,8 +359,19 @@ test("while the app loads, the page says so, and Dev Mode comes back after a rel
   await expect(openBar).toBeVisible({ timeout: 15_000 });
   await expect(page.locator("#pe-loading")).toHaveCount(0);
 
-  // Closed stays closed.
+  // A visit that isn't a reload doesn't open Dev Mode, so the page doesn't say it will.
   slow = false;
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("pe:open", "1"));
+  await page.goto("/?visit");
+  await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
+  await page.waitForTimeout(1200); // the note comes after 0.8 s
+  await expect(page.locator("#pe-loading")).toHaveCount(0);
+  await page.keyboard.press("Shift+D");
+  await expect(openBar).toBeVisible();
+
+  // Closed stays closed.
   await page.getByRole("button", { name: /^(Exit|Close) Dev Mode/ }).first().click();
   await page.reload();
   await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();

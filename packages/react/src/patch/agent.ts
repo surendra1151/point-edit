@@ -1,12 +1,14 @@
-import type { AgentCheck, AgentPollResponse, AgentRequest, AgentTask } from "@point-edit/core";
+import type { AgentCheck, AgentName, AgentPollResponse, AgentRequest, AgentTask } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import type { ChangeRecord } from "./changes";
 import { writeIssueOf } from "./applyToCode";
+import { readSaved, save } from "../inspect/storage";
 
 /**
  * Send to agent: the overlay's side of the MCP handoff. Changes go to the dev
  * server only when the user sends them; while any are with an agent, the
- * overlay polls, and checks the page whenever an agent says it's done.
+ * overlay polls, and checks the page whenever an agent says it's done. The dev
+ * server can also start the person's own Claude Code or Codex on them.
  */
 
 export const agentAvailable = () => Boolean(runtimeConfig().agentEndpoint);
@@ -53,3 +55,17 @@ export const shareTasks = (tasks: Omit<AgentTask, "status" | "sharedAt">[]) => c
 export const pollTasks = () => call({ action: "poll" });
 export const reportCheck = (id: string, check: Omit<AgentCheck, "checkedAt">) => call({ action: "checked", id, check });
 export const withdrawTask = (id: string) => call({ action: "withdraw", id });
+
+export const AGENT_LABELS: Record<AgentName, string> = { claude: "Claude Code", codex: "Codex" };
+export const runAgent = (agent: AgentName, ids: string[]) => call({ action: "run", agent, ids });
+export const stopAgent = () => call({ action: "stop" });
+/** The finished run was seen, so a reload doesn't show it again. */
+export const clearRun = () => call({ action: "clear" });
+
+const AUTO_KEY = "pe:agent";
+/** The agent to start whenever something is sent, or null to let it wait for one connected over MCP. */
+export function autoAgent(): AgentName | null {
+  const saved = readSaved(AUTO_KEY);
+  return saved && Object.hasOwn(AGENT_LABELS, saved) ? (saved as AgentName) : null;
+}
+export const setAutoAgent = (agent: AgentName | null) => save(AUTO_KEY, agent ?? "");
