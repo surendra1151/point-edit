@@ -148,6 +148,22 @@ The Vite dev server reads it and calls the model; the key never reaches the brow
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
 
+**AI in a staging build.** A build that ships Dev Mode (`production: true`) has no dev server to ask, so AI is off there until you give it an endpoint of your own. [`@point-edit/server`](packages/server) makes one for any platform that takes a `Request` and returns a `Response`:
+
+```ts
+// a serverless function, e.g. at /api/point-edit
+import { createPointEditHandler } from "@point-edit/server";
+
+export default createPointEditHandler({ apiKey: process.env.GROQ_API_KEY });
+```
+
+```ts
+// vite.config.ts
+pointEdit({ production: true, aiEndpoint: "/api/point-edit" })
+```
+
+It has no sign-in or rate limit. Put your own in front of it, or anyone who finds the address can use your AI key.
+
 ### Editing on the full-size view
 
 Select a part in a full-size view, on the page or in a draft, and change it right there:
@@ -284,6 +300,8 @@ npm run size       # overlay chunk budget: 40 KB minified and gzipped
 ```
 
 CI runs all of these on every pull request. Browser tests mock the AI endpoint, so no API key is needed.
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md), how to publish one in [RELEASING.md](RELEASING.md), and how to report a security problem in [SECURITY.md](SECURITY.md).
 
 ## Status
 

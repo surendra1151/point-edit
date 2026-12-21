@@ -345,7 +345,7 @@ export default function ChangesPanel({
                 ? `The page reloaded from source and shows all ${state.ids.length} change${state.ids.length === 1 ? "" : "s"}.`
                 : `The reloaded page shows ${state.verified} of ${state.ids.length}; check the rest in your editor.`}
             </p>
-            <p className="mt-0.5 truncate font-mono text-[10px] text-white/40">{state.files.join(", ")}</p>
+            <p className="mt-0.5 truncate font-mono text-[10px] text-white/55">{state.files.join(", ")}</p>
           </div>
           <button
             type="button"

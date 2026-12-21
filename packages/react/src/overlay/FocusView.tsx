@@ -208,7 +208,7 @@ export default function FocusView(props: Props) {
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
           <span className="max-w-[220px] shrink-0 truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
-          {node.detail && <span className="min-w-0 truncate text-white/45">{node.detail}</span>}
+          {node.detail && <span className="min-w-0 truncate text-white/55">{node.detail}</span>}
           {count > 1 && (
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
           )}
@@ -221,7 +221,7 @@ export default function FocusView(props: Props) {
                 type="button"
                 aria-pressed={show[kind]}
                 onClick={() => setShow((s) => ({ ...s, [kind]: !s[kind] }))}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 ${show[kind] ? "bg-white/10 text-white" : "text-white/40 hover:text-white/70"}`}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 ${show[kind] ? "bg-white/10 text-white" : "text-white/55 hover:text-white/70"}`}
               >
                 <span className={`h-2 w-2 rounded-full ${kind === "component" ? "bg-purple-500" : "bg-sky-400"}`} />
                 {STYLE[kind].name}

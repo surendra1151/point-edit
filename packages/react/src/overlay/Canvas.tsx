@@ -219,8 +219,8 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
       >
         <button type="button" onClick={() => onPick(node)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           <span className={`truncate font-medium ${mono ? "font-mono" : ""}`}>{node.label}</span>
-          {node.detail && <span className="truncate text-white/40">{node.detail}</span>}
-          {node.hidden && <EyeOff size={11} className="shrink-0 text-white/40" aria-label="Hidden" />}
+          {node.detail && <span className="truncate text-white/55">{node.detail}</span>}
+          {node.hidden && <EyeOff size={11} className="shrink-0 text-white/55" aria-label="Hidden" />}
           {count > 1 && <span className="shrink-0 font-mono text-[10px] text-white/50">×{count}</span>}
         </button>
         {inside > 0 && (
@@ -1605,7 +1605,7 @@ export default function Canvas({
               >
                 {topLabel}
               </button>
-              <ChevronRight size={12} className="text-white/40" />
+              <ChevronRight size={12} className="text-white/55" />
               <span className="text-amber-200">{enteredNode?.label}</span>
             </>
           ) : (
@@ -1632,13 +1632,13 @@ export default function Canvas({
           )}
         </nav>
         <label className="flex min-w-16 max-w-44 flex-1 basis-16 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
-          <Search size={13} className="text-white/40" />
+          <Search size={13} className="text-white/55" />
           <input
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
             placeholder="Find a part…"
             aria-label="Find a part of the page"
-            className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-white/35"
+            className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-white/55"
           />
         </label>
         <div className={`items-center rounded-md bg-white/5 ${mode === "design" ? "hidden" : "flex"}`}>
@@ -1883,7 +1883,7 @@ export default function Canvas({
               setPicking(null);
             }}
             aria-label="Dismiss"
-            className="ml-2 text-white/40 hover:text-white"
+            className="ml-2 text-white/55 hover:text-white"
           >
             ×
           </button>

@@ -180,7 +180,7 @@ export function DraftCard({
           ))}
         </select>
         <span className="truncate font-mono font-medium">{draft.name}</span>
-        <span className="ml-auto truncate text-[10px] text-white/40">{draft.file}</span>
+        <span className="ml-auto truncate text-[10px] text-white/55">{draft.file}</span>
         <button
           type="button"
           onClick={onOpen}
@@ -197,11 +197,11 @@ export function DraftCard({
       </div>
       <div className="space-y-1.5 border-t border-white/10 p-2 text-[11px]">
         <p className="text-white/80">{draft.summary}</p>
-        {draft.owner && <p className="text-white/45">By {draft.owner}</p>}
+        {draft.owner && <p className="text-white/55">By {draft.owner}</p>}
         <Checklist checks={draft.checks} reviewed={draft.review.verdict} />
         {failed > 0 && <p className="text-red-200">{failed} check(s) failed.</p>}
         <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
-          {busy ? <Loader2 size={12} className="animate-spin text-white/50" /> : <Sparkles size={12} className="text-white/40" />}
+          {busy ? <Loader2 size={12} className="animate-spin text-white/50" /> : <Sparkles size={12} className="text-white/55" />}
           <input
             value={request}
             onChange={(e) => setRequest(e.target.value)}
@@ -211,7 +211,7 @@ export function DraftCard({
             disabled={busy}
             aria-label={`Change ${draft.name}`}
             placeholder="Change it… (e.g. make it denser)"
-            className="flex-1 bg-transparent text-[11px] text-white outline-none placeholder:text-white/30"
+            className="flex-1 bg-transparent text-[11px] text-white outline-none placeholder:text-white/55"
           />
         </label>
         {error && <p className="text-amber-100">{error}</p>}
@@ -322,7 +322,7 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
         const title = mode === "move" ? "Move it here" : movable ? "Or add a copy" : "Place it";
         return (
           <div key={mode} role="group" aria-label={title}>
-            <p className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-white/40">{title}</p>
+            <p className="mt-2 text-[10px] font-semibold uppercase tracking-wide text-white/55">{title}</p>
             <div className="mt-1 grid grid-cols-2 gap-1">
               {places.map(([position, label]) => (
                 <button
@@ -346,13 +346,13 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
       })}
       {!intoDraft && (
         <>
-          <p className="mt-3 text-[10px] font-semibold uppercase tracking-wide text-white/40">Wire it (AI)</p>
+          <p className="mt-3 text-[10px] font-semibold uppercase tracking-wide text-white/55">Wire it (AI)</p>
           <input
             value={extra}
             onChange={(e) => setExtra(e.target.value)}
             placeholder="Optional detail, e.g. pass the plan name"
             aria-label="Detail for wiring"
-            className="mt-1 w-full rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] outline-none placeholder:text-white/30"
+            className="mt-1 w-full rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] outline-none placeholder:text-white/55"
           />
           <div className="mt-1 grid grid-cols-2 gap-1">
             <button
@@ -522,7 +522,7 @@ export function DraftFocus(props: DraftFocusProps) {
             Draft
           </span>
           <span className="truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
-          <span className="truncate text-white/45">{draft.file}</span>
+          <span className="truncate text-white/55">{draft.file}</span>
           <span className="flex-1" />
           {tools && !trying && <PartToolbar tools={tools} move={parts.move} />}
           <button

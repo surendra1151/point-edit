@@ -436,6 +436,19 @@ function sendError(res: ServerResponse, err: unknown, extra: object = { ok: fals
 /** Drafts (and their manifest) live in `.point-edit/`. */
 const isDraftFile = (root: string, file: string) => path.relative(root, file).split(path.sep)[0] === ".point-edit";
 
+/** Every endpoint takes a JSON object; anything else is refused here, so no handler has to expect it. */
+async function readJson<T>(req: IncomingMessage, max?: number): Promise<T> {
+  const text = await readBody(req, max);
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new Error("The request isn't valid JSON.");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("The request must be a JSON object.");
+  return body as T;
+}
+
 const LOCAL_ONLY = "Point-and-Edit answers only on the computer running the dev server. To use it from others, set network: true in the plugin options.";
 const LOCKED = "From another computer, Point-and-Edit needs the access token: open the link the dev server printed, or send Authorization: Bearer <token>.";
 
@@ -539,7 +552,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         });
       /** The request's body, or null when the team may not make it (the refusal is sent). */
       const bodyFor = async <T>(route: string, req: IncomingMessage, res: ServerResponse, limit?: number): Promise<T | null> => {
-        const body = JSON.parse(await readBody(req, limit)) as T;
+        const body = await readJson<T>(req, limit);
         const no = refusal(team, route, body as Record<string, unknown>);
         if (!no) return body;
         sendJson(res, 403, { ok: false, error: no });
@@ -555,7 +568,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         if (!provider) return sendJson(res, 404, { ok: false, error: "AI is turned off in the Vite plugin options." });
         try {
-          const { context, again } = JSON.parse(await readBody(req)) as { context: ElementContext; again?: boolean };
+          const { context, again } = await readJson<{ context: ElementContext; again?: boolean }>(req);
           // The browser never sends file contents; the dev server adds them from disk.
           const enriched: ElementContext = { ...context, sourceSnippet: sourceSnippet(root, context?.file, context?.line) };
           const key = JSON.stringify(enriched);
@@ -667,7 +680,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
-          const result = readSourceView(root, JSON.parse(await readBody(req)) as SourceViewRequest);
+          const result = readSourceView(root, await readJson<SourceViewRequest>(req));
           sendJson(res, result.ok ? 200 : 404, result);
         } catch (err) {
           sendError(res, err);
@@ -723,7 +736,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
         try {
-          const result = runner.handle(JSON.parse(await readBody(req)) as AgentRequest, isLocal(req));
+          const result = runner.handle(await readJson<AgentRequest>(req), isLocal(req));
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {
           sendError(res, err);
@@ -759,7 +772,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });
         try {
-          const { classes } = JSON.parse(await readBody(req)) as { classes: string[] };
+          const { classes } = await readJson<{ classes: string[] }>(req);
           const css = Array.isArray(classes) ? await compileUtilities(classes.slice(0, 100), root) : null;
           sendJson(res, 200, { css });
         } catch (err) {
@@ -787,7 +800,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     async transform(code, id) {
       const file = id.split("?")[0];
       if (!JSX_FILE.test(file) || file.includes("/node_modules/")) return null;
-      if (config.command === "build" && !tagInProduction) return null;
+      if (!enabled || (config.command === "build" ? !tagInProduction : !isOn())) return null;
 
       const result = await transformAsync(code, {
         filename: file,

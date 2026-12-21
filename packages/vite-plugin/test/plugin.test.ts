@@ -284,6 +284,32 @@ describe("runtime config", () => {
     const transform = plugin.transform as (code: string, id: string) => Promise<unknown>;
     expect(await transform("const A = () => <div />;", `${ROOT}/src/A.tsx`)).toBeNull();
   });
+
+  it("tags the dev server's pages only while Dev Mode is on", async () => {
+    const tagged = async (command: "serve" | "build", options: Parameters<typeof pointEdit>[0]) => {
+      const plugin = pointEdit(options);
+      (plugin.configResolved as (c: unknown) => void)({ command, root: ROOT });
+      const transform = plugin.transform as (code: string, id: string) => Promise<{ code: string } | null>;
+      return Boolean((await transform("const A = () => <div />;", `${ROOT}/src/A.tsx`))?.code.includes("data-pe-id"));
+    };
+    expect(await tagged("serve", {})).toBe(true);
+    expect(await tagged("serve", { enabled: false })).toBe(false);
+    expect(await tagged("serve", { team: "product", teams: { product: false } })).toBe(false);
+    expect(await tagged("build", { tagInProduction: true })).toBe(true);
+    expect(await tagged("build", { tagInProduction: true, enabled: false })).toBe(false);
+  });
+});
+
+describe("requests that aren't a JSON object", () => {
+  it("get an answer from every endpoint", async () => {
+    startPlugin();
+    for (const route of ["ai", "css", "apply", "agent", "edit", "compose", "design", "code", "review", "source", "open"])
+      for (const body of ["null", "[]", "7", '"x"', "{", ""]) {
+        const { status, json } = await call(`/__point-edit/${route}`, body);
+        expect([route, body, status]).toEqual([route, body, 400]);
+        expect(json.error).toMatch(/^The request (isn't valid JSON|must be a JSON object)\.$/);
+      }
+  });
 });
 
 describe("access", () => {
@@ -308,6 +334,8 @@ describe("access", () => {
     expect((await call("/__point-edit/edit", {}, { authorization: "Bearer wrong" }, "POST", LAN)).status).toBe(403);
     expect((await call("/__point-edit/session", {}, { authorization: `Bearer ${TOKEN}` }, "GET", LAN)).status).toBe(200);
     expect((await call("/__point-edit/session", {}, { cookie: `x=1; pe_access_5180=${TOKEN}` }, "GET", LAN)).status).toBe(200);
+    // A damaged cookie is refused like a wrong one.
+    expect((await call("/__point-edit/session", {}, { cookie: "pe_access_5180=%E0%A4%A" }, "GET", LAN)).status).toBe(403);
     // A cookie for another dev server's port doesn't count.
     expect((await call("/__point-edit/session", {}, { cookie: `pe_access_3000=${TOKEN}` }, "GET", LAN)).status).toBe(403);
   });

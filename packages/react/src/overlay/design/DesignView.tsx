@@ -149,7 +149,7 @@ export default function DesignView({ query, onPage, version, background, top, ri
               onClick={() => setShow(value)}
               className={`rounded-full border px-2.5 py-1 ${show === value ? "border-amber-300 bg-amber-300/15 text-amber-100" : "border-white/15 text-white/65 hover:text-white"}`}
             >
-              {text} <span className="text-white/45">{counts[value]}</span>
+              {text} <span className="text-white/55">{counts[value]}</span>
             </button>
           ))}
         </div>
@@ -237,7 +237,7 @@ function Section({ title, count, add, onAdd, children }: SectionProps) {
     <section aria-label={title} className="mt-7">
       <div className="mb-2.5 flex items-center gap-3">
         <h2 className="text-sm font-semibold">
-          {title} <span className="font-normal text-white/45">{count}</span>
+          {title} <span className="font-normal text-white/55">{count}</span>
         </h2>
         {onAdd && (
           <button type="button" onClick={onAdd} className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/15">
