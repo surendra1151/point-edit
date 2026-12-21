@@ -1,14 +1,21 @@
 # Point-and-Edit
 
-Point at any element in your running React app, see exactly which component and source line rendered it, and jump straight to that code. Works on production builds too.
+Point at any element in your running React app, see exactly which component and source line rendered it, and change it: describe the change, preview it live, review the diff and write it to your code.
 
-This is **Phase 0** of a larger tool. Later phases add AI-suggested edits with live before/after previews, a "CSS Detective" that explains why a style is overridden or a layout breaks, and handoff of changes to coding agents (Cursor, Claude Code, Codex, Antigravity) over MCP.
+- **Inspect** any part of the page: its component, source line, code and styles.
+- **Change it** with AI, by hand, or by dragging. Changes to your code can be undone.
+- **Find out why** a style doesn't apply or a layout breaks, with one-click fixes to preview.
+- **Hand it over** to Claude Code, Codex or another coding agent, or send it for review as a pull request.
+
+It runs on your Vite dev server. Production builds leave it out unless you ask for it.
+
+**You need** React 18 or 19, Vite 5 or newer, and Node 18 or newer. The packages are ES modules. Tailwind and an AI key are optional.
 
 ## Packages
 
 | Package | What it does |
 | --- | --- |
-| [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` at build time, and serves the AI and CSS endpoints on the dev server. |
+| [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` on the dev server, and serves the endpoints that read and write your code. |
 | [`@point-edit/react`](packages/react) | The Dev Mode overlay: canvas, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
 | [`@point-edit/core`](packages/core) | Framework-neutral pieces: the patch schema (validated on both sides) and the AI context format. |
 | [`@point-edit/server`](packages/server) | The AI handler: element + request in, validated patch out. Use it as a serverless function for production. |
@@ -47,7 +54,7 @@ Press **Shift+D**, click the "Dev Mode" pill, add `?pointedit` to the URL, or ca
 Dev Mode reads and writes your project's files, so it's limited to the developer running the dev server, with nothing to set up:
 
 - **This computer only.** The dev server answers Point-and-Edit only for requests from the same computer: a loopback address, a local host name, and not forwarded by a proxy or tunnel. From anywhere else, even on the same Wi-Fi with `vite --host`, Dev Mode doesn't show and every `/__point-edit/*` endpoint answers 403.
-- **Off in production.** A production build doesn't show Dev Mode. To ship it on purpose, for a staging or review build, set `pointEdit({ production: true })`. There it can inspect and preview but can't write files, and anyone who can load the page can open it, so keep such builds private. `pointEdit({ enabled: false })` turns it off everywhere, dev server included.
+- **Off in production.** A production build has none of Dev Mode: the plugin leaves its code out, so visitors download nothing extra. To ship it on purpose, for a staging or review build, set `pointEdit({ production: true })`. There it can inspect and preview but can't write files, and anyone who can load the page can open it, so keep such builds private. `pointEdit({ enabled: false })` turns it off everywhere, dev server included.
 - **Other computers, by choice.** For a shared dev box or a remote container, set `pointEdit({ network: true })`. The dev server then prints an unlock link with an access token. Opening it once in a browser stores the token in an HttpOnly cookie and removes it from the address bar. Agents on other computers send it as `Authorization: Bearer <token>`. The token is made once per machine in `node_modules/.cache/point-edit/token`, or set with `POINT_EDIT_TOKEN` in `.env.local`. Neither is committed.
 
 ### Teams
@@ -68,6 +75,7 @@ POINT_EDIT_TEAM=design   # or product; without it, developer
 | See the code | ✓ | ✓ | – |
 | Code editor, AI code changes, deleting components with their files | ✓ | – | – |
 | Send to agent | ✓ | – | – |
+| Send for review | ✓ | ✓ | ✓ |
 
 The Dev Mode bar shows the team, the overlay leaves out the other tools, and the dev server refuses them too. To change a team or add one, list its abilities (`preview`, `text`, `style`, `canvas`, `design`, `code:read`, `code`, `agent`, `review`). `false` turns Dev Mode off for that team:
 
@@ -127,7 +135,16 @@ Dev Mode opens on a **canvas** that covers the page: every component is a card s
 
 No key yet? The dev server answers a few requests with built-in demo patches, so the whole flow works after cloning: "make it stand out", "make it a pill", "make the text bigger" and "use a dark style". The preview is labelled "demo answer"; any other request explains how to add a key. Pass `ai: { demo: false }` to turn this off.
 
-Copy `.env.example` to `.env.local` next to your `vite.config.ts` and set `GROQ_API_KEY`. The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs); set `POINT_EDIT_MODEL` / `POINT_EDIT_BASE_URL` for another OpenAI-compatible provider.
+For real answers, put your key in `.env.local`, next to your `vite.config.ts`, and restart the dev server. Check that Git ignores that file:
+
+```bash
+GROQ_API_KEY=your-key
+# For another OpenAI-compatible provider:
+# POINT_EDIT_BASE_URL=https://api.example.com/v1
+# POINT_EDIT_MODEL=its-model-name
+```
+
+The Vite dev server reads it and calls the model; the key never reaches the browser. The default model is `openai/gpt-oss-120b` on Groq (strict structured outputs).
 
 The AI only returns a small JSON patch (`addClass`, `removeClass`, `setStyle` on an allow-list of properties, `setText`), validated on the server and again in the page. New Tailwind classes are compiled on the fly by the dev server so the preview shows the real result.
 
@@ -208,7 +225,7 @@ window.addEventListener("point-edit", (e) => console.log((e as CustomEvent).deta
 
 Ask a question about the selection, typed or spoken, such as "why is this overflowing?" or "what's wrong here?". The CSS Detective runs and the top finding comes back as one line, with the rest in the Diagnose tab. Voice uses the browser's speech recognition and synthesis and loads only when first used; Chrome's recognition sends audio to Google, and Firefox has none, so the mic hides there.
 
-Selecting a `<canvas>` says what it is (a three.js or React Three Fiber scene, a chart, or a plain canvas) and which component renders it. What it draws isn't made of page elements, so the AI won't patch it; edit its container, or send the request to your agent with `/agent`. Picking meshes inside 3D scenes is planned for v0.2.
+Selecting a `<canvas>` says what it is (a three.js or React Three Fiber scene, a chart, or a plain canvas) and which component renders it. What it draws isn't made of page elements, so the AI won't patch it; edit its container, or send the request to your agent with `/agent`. Picking meshes inside 3D scenes isn't supported yet.
 
 ### Send to agent
 
@@ -251,7 +268,7 @@ Drafts live in `.point-edit/drafts/`. If your CSS-in-JS plugin only processes so
 ### Notes
 
 - HTML tags are tagged, and so are styled ones defined in the same file (`styled.div`, `styled("div")`, `styled(motion.div)`) and `<motion.div>`. A styled component imported from another file, or `styled(SomeComponent)`, isn't: selecting it shows the nearest component around it. Lowercase JSX inside a React Three Fiber `<Canvas>` (`mesh`, `group`, …) is left alone.
-- The production build carries one `data-pe-id` attribute per element and no local file paths. Production builds are untagged by default; pass `tagInProduction: true` for staging or preview builds that only your team can reach.
+- Production builds have no `data-pe-id` tags by default. `tagInProduction: true` adds them, for staging or preview builds that only your team can reach: they show file names inside your project, never a path on your computer.
 - Component props are shown in dev builds only (production minifies component names).
 
 ## Development
@@ -270,19 +287,6 @@ CI runs all of these on every pull request. Browser tests mock the AI endpoint, 
 
 ## Status
 
-- [x] Phase 0: inspector and navigation
-- [x] v0.1 days 1–2: page map, action bar, inspector dock, entry points
-- [x] v0.1 day 3: command bar, Freeze, push-to-talk
-- [x] v0.1 days 4–5: AI preview (validated patches, live apply, undo, before/after, on-the-fly Tailwind CSS)
-- [x] v0.1 day 6: CSS Detective v1 (conflicting and missing classes, overridden and inactive styles, covered or trapped z-index, flex truncation, overflow clipping, contrast) with one-click fix previews
-- [x] v0.1 day 7: unit and browser tests, CI, size budget, dev endpoints refuse cross-origin requests
-- [x] v0.1 days 8–9: Apply to code (diff review, exact source edits, reload check, undo) and Send to editor
-- [ ] Phase 1 remainder: setMotion
-- [x] v0.1 day 10: MCP server on the dev server, Send to agent and `/agent`, page check after the agent edits
-- [x] v0.1 day 11: spoken questions and answers, Freeze for frame loops and videos (`F`), canvas detection
-- [x] v0.1 day 12: Acme Console demo dashboard, self-ticking checklist, demo answers without a key, page events
-- [x] Canvas: the page as component cards on a pan-and-zoom hierarchy board, open a card for its elements; code for the selection in the inspector
-- [ ] Phase 3: Workshop mode, 3D picking
-- [ ] Phase 4: voice, shareable replays, npm release
+Version 0.1, not on npm yet. Tested in Chromium, on macOS and Linux. Planned: animation edits, and picking objects inside 3D scenes.
 
 License: [MIT](LICENSE).

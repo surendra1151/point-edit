@@ -10,6 +10,7 @@ import { Thumbnail } from "../Thumbnail";
 import { Details } from "./Details";
 import { ApproveButton, design, isStyle, keyOf, kindOf, label, likeLabel, SECTIONS, size, times, writtenAs, type Item } from "./items";
 import { NewStyle } from "./StyleForms";
+import { INERT } from "../inert";
 
 /**
  * The design system, read from the code: every component of the project and
@@ -309,7 +310,7 @@ function ComponentPicture({ component: c, el, version, background }: { component
     <div ref={box} className="relative grid place-items-center overflow-hidden" style={{ background: c.previewUrl ? background : undefined, height: THUMB_H }}>
       {c.previewUrl ? (
         seen && (
-          <div aria-hidden="true" {...{ inert: "" }}>
+          <div aria-hidden="true" {...INERT}>
             <DraftPreview
               draft={{ id: keyOf(c), previewUrl: c.previewUrl, css: null }}
               exported={c.exported}

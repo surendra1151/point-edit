@@ -1,3 +1,3 @@
-export { PointEdit, default } from "./PointEdit";
-export type { PointEditProps } from "./PointEdit";
-export type { RuntimeConfig } from "./config";
+export { PointEdit, default } from "./PointEdit.js";
+export type { PointEditProps } from "./PointEdit.js";
+export type { RuntimeConfig } from "./config.js";

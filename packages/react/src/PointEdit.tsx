@@ -25,9 +25,9 @@ export type PointEditProps = {
   /** Render the floating "Dev Mode" pill. Shift+D works either way. Default: true. */
   showLauncher?: boolean;
   /**
-   * Default: on with the Vite dev server, off in a production build. Pass `true`
-   * to ship it in a build on purpose (a staging site, say): there it inspects and
-   * previews, and anyone who loads the page can open it.
+   * Default: on with the Vite dev server, off in a production build. `false` turns
+   * it off. To ship it in a build on purpose (a staging site, say), set `production: true`
+   * in the Vite plugin, which otherwise leaves Dev Mode out of the build.
    */
   enabled?: boolean;
 };

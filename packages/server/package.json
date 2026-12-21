@@ -3,6 +3,23 @@
   "version": "0.1.0",
   "license": "MIT",
   "description": "Point-and-Edit AI handler: turns an element and a request into a validated style patch",
+  "keywords": [
+    "point-edit",
+    "react",
+    "dev-tools",
+    "ai",
+    "mcp"
+  ],
+  "author": "Krishna sai surendra babu Kalluri",
+  "homepage": "https://github.com/surendra1151/point-edit/tree/main/packages/server#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/surendra1151/point-edit.git",
+    "directory": "packages/server"
+  },
+  "bugs": {
+    "url": "https://github.com/surendra1151/point-edit/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,6 +33,12 @@
     "dist",
     "LICENSE"
   ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"

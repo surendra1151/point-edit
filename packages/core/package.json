@@ -3,6 +3,23 @@
   "version": "0.1.0",
   "license": "MIT",
   "description": "Framework-neutral Point-and-Edit pieces: the patch schema and the AI context format",
+  "keywords": [
+    "point-edit",
+    "react",
+    "dev-tools",
+    "ai",
+    "schema"
+  ],
+  "author": "Krishna sai surendra babu Kalluri",
+  "homepage": "https://github.com/surendra1151/point-edit/tree/main/packages/core#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/surendra1151/point-edit.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/surendra1151/point-edit/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,6 +33,12 @@
     "dist",
     "LICENSE"
   ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "sideEffects": false,
   "scripts": {
     "build": "tsc -p tsconfig.json",

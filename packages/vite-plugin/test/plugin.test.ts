@@ -209,15 +209,15 @@ describe("runtime config", () => {
   };
 
   it("never ships the local path or dev endpoints in a build", () => {
-    expect(html("build")).toEqual({
-      enabled: false,
+    expect(html("build", { production: true })).toEqual({
+      enabled: true,
       team: "developer",
       abilities: ["preview", "text", "style", "canvas", "design", "code:read", "code", "agent", "review"],
       root: "",
       repoUrl: "https://github.com/me/app",
       branch: "main",
     });
-    expect(html("build", { aiEndpoint: "/api/point-edit" }).aiEndpoint).toBe("/api/point-edit");
+    expect(html("build", { production: true, aiEndpoint: "/api/point-edit" }).aiEndpoint).toBe("/api/point-edit");
     expect(html("serve")).toMatchObject({
       root: "/secret/path",
       aiEndpoint: "/__point-edit/ai",
@@ -234,7 +234,30 @@ describe("runtime config", () => {
     expect(html("serve").enabled).toBe(true);
     expect(html("build", { production: true })).toMatchObject({ enabled: true, root: "" });
     expect(html("serve", { enabled: false }).enabled).toBe(false);
-    expect(html("build", { production: true, enabled: false }).enabled).toBe(false);
+  });
+
+  it("leaves Dev Mode out of a build where it's off, page script included", () => {
+    const resolved = (command: "serve" | "build", options = {}) => {
+      const plugin = pointEdit(options);
+      (plugin.configResolved as (c: unknown) => void)({ command, root: "/" });
+      return {
+        id: (plugin.resolveId as (id: string) => string | undefined)("@point-edit/react"),
+        other: (plugin.resolveId as (id: string) => string | undefined)("react"),
+        tags: (plugin.transformIndexHtml as () => unknown[])().length,
+        code: (id: string) => (plugin.load as (id: string) => string | undefined)(id),
+      };
+    };
+    for (const options of [{}, { production: true, enabled: false }, { production: true, team: "product", teams: { product: false as const } }]) {
+      const off = resolved("build", options);
+      expect(off.id).toBeTruthy();
+      expect(off.other).toBeUndefined();
+      expect(off.tags).toBe(0);
+      expect(off.code(off.id!)).toContain("export default PointEdit");
+    }
+    for (const on of [resolved("build", { production: true }), resolved("serve"), resolved("serve", { enabled: false })]) {
+      expect(on.id).toBeUndefined();
+      expect(on.tags).toBeGreaterThan(0);
+    }
   });
 
   it("says which team it's for and what that team may do; a team turned off or unknown is off", () => {
@@ -249,7 +272,7 @@ describe("runtime config", () => {
   });
 
   it("escapes < so the inline script can't be broken out of", () => {
-    const plugin = pointEdit({ repoUrl: "</script><script>alert(1)</script>" });
+    const plugin = pointEdit({ production: true, repoUrl: "</script><script>alert(1)</script>" });
     (plugin.configResolved as (c: unknown) => void)({ command: "build", root: "/" });
     const [script] = (plugin.transformIndexHtml as () => { children: string }[])();
     expect(script.children).not.toContain("</script>");
