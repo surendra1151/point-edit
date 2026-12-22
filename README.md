@@ -9,7 +9,9 @@ Point at any element in your running React app, see exactly which component and 
 
 **[Read the documentation](https://surendra1151.github.io/point-edit/)**
 
-![Dev Mode on a dashboard: a card is selected, and the inspector shows its component and code](apps/docs/public/shots/live.webp)
+[![Watch the one-minute video: Dev Mode on a dashboard, with a play button](apps/docs/public/shots/launch-cover.webp)](apps/docs/public/clips/launch.mp4)
+
+<p align="center"><em>Watch the one-minute video (with sound)</em></p>
 
 It runs on your Vite dev server. Production builds leave it out unless you ask for it.
 

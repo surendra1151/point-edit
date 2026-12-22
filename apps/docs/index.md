@@ -42,11 +42,11 @@ features:
 
 <div class="vp-doc" style="max-width: 1152px; margin: 64px auto 0">
 
-## See it work {#see-it-work}
+## Watch the video {#video}
 
-Open the canvas, pick a card, and see the same card on the live page.
+One minute, with sound.
 
-<video src="/clips/canvas.mp4" controls muted loop playsinline preload="metadata" aria-label="The canvas opens, a card is opened full size, then shown on the live page"></video>
+<video src="/clips/launch.mp4" poster="/shots/launch-cover.webp" controls playsinline preload="none" aria-label="Point-and-Edit in one minute: the canvas, the live page, fixing a style, building a component and sending a change to an agent"></video>
 
 ## Try it
 
