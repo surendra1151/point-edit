@@ -295,7 +295,7 @@ npm run dev        # playground on http://localhost:5180
 npm run build      # build all packages
 npm run typecheck
 npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, board layout, page tree, CSS Detective parsing
-npm run test:e2e   # browser tests (Playwright) on the playground: selection, canvas, Detective, fixes, AI preview
+npm run test:e2e   # browser tests (Playwright) on the playground; E2E_BROWSER=firefox or webkit for another browser
 npm run size       # overlay chunk budget: 40 KB minified and gzipped
 ```
 
@@ -305,6 +305,6 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md), how to publish 
 
 ## Status
 
-Version 0.1, not on npm yet. Tested in Chromium, on macOS and Linux. Planned: animation edits, and picking objects inside 3D scenes.
+Version 0.1, not on npm yet. Tested in Chromium on macOS and Linux, and in Firefox and WebKit (Safari's engine) on macOS. Not tested on Windows. Planned: animation edits, and picking objects inside 3D scenes.
 
 License: [MIT](LICENSE).
