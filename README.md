@@ -325,7 +325,7 @@ npm run build      # build all packages
 npm run typecheck
 npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, board layout, page tree, CSS Detective parsing
 npx playwright install chromium
-npm run test:e2e   # creates its own test app and server
+npm run test:e2e   # isolated Chromium by default, or set E2E_BROWSER=firefox or webkit
 npm run test:production  # check the default playground bundle
 npm run test:consumer -- 19 8  # install the five tarballs in a temporary React 19 / Vite 8 project
 npm run size       # overlay chunk budget: 40 KB minified and gzipped
@@ -341,6 +341,6 @@ Keep a Git checkpoint before editing. The tab remembers up to 30 recent writes. 
 
 ## Status
 
-Version 0.1.0-beta.1, not on npm yet. Tested in Chromium, on macOS and Linux. Planned: animation edits, and picking objects inside 3D scenes.
+Beta channel: 0.1.0-beta.1. Tested in Chromium on macOS and Linux, and in Firefox and WebKit (Safari's engine) on macOS. Not tested on Windows. Planned: animation edits, and picking objects inside 3D scenes.
 
 License: [MIT](LICENSE).

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { allowClipboard, copied } from "./clipboard";
 
 // These tests write real files in the playground and put them back afterwards.
 const FILE = path.resolve(process.env.PE_TEST_APP!, "src/components/Settings.tsx");
@@ -48,9 +49,9 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
 
   const review = page.getByRole("region", { name: "Review changes before writing" });
   await expect(review).toContainText("src/components/Settings.tsx");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await allowClipboard(page);
   await review.getByRole("button", { name: "Copy diff" }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("+++ b/src/components/Settings.tsx");
+  await expect.poll(() => copied(page)).toContain("+++ b/src/components/Settings.tsx");
   await expect(review).toContainText(
     `-        <button type="button" className="rounded-lg bg-slate-900 p-2 p-6 font-semibold text-white">`,
   );

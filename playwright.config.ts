@@ -3,6 +3,11 @@ import { defineConfig, devices } from "@playwright/test";
 
 const fixture = process.env.PE_TEST_APP;
 if (!fixture) throw new Error("Use npm run test:e2e to create an isolated playground.");
+// End-to-end tests run the real overlay on the playground app in Chromium, or in the browser
+// E2E_BROWSER names: firefox, or webkit (Safari's engine). Get one with `npx playwright install firefox`.
+const DEVICES = { chromium: "Desktop Chrome", firefox: "Desktop Firefox", webkit: "Desktop Safari" } as const;
+const device = devices[DEVICES[(process.env.E2E_BROWSER ?? "chromium") as keyof typeof DEVICES]];
+if (!device) throw new Error("E2E_BROWSER is chromium, firefox or webkit.");
 
 export default defineConfig({
   testDir: "e2e",
@@ -18,18 +23,18 @@ export default defineConfig({
   },
   projects: [
     {
-      name: "chromium",
+      name: "main",
       testIgnore: /(apply|edit|parts)\.spec\.ts/,
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+      use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
       // Apply to code writes the playground's source, which hot-reloads every open page,
       // so it runs alone after the other tests.
       name: "apply",
       testMatch: /apply\.spec\.ts/,
-      dependencies: ["chromium"],
+      dependencies: ["main"],
       fullyParallel: false,
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+      use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
       // The code editor writes source too, so it waits for those.
@@ -37,7 +42,7 @@ export default defineConfig({
       testMatch: /edit\.spec\.ts/,
       dependencies: ["apply"],
       fullyParallel: false,
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+      use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
       // Edits made on the preview write source as well.
@@ -45,7 +50,7 @@ export default defineConfig({
       testMatch: /parts\.spec\.ts/,
       dependencies: ["edit"],
       fullyParallel: false,
-      use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } },
+      use: { ...device, viewport: { width: 1280, height: 800 } },
     },
   ],
   webServer: {
