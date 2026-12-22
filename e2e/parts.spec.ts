@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 // Deleting, duplicating, retyping and resizing on the preview write real files; they're put back afterwards.
-const at = (file: string) => path.resolve(import.meta.dirname, "../apps/playground/src", file);
+const at = (file: string) => path.resolve(process.env.PE_TEST_APP!, "src", file);
 const WELCOME = at("components/Welcome.tsx");
 const FILES = [WELCOME, at("App.tsx"), at("components/ProjectGrid.tsx"), at("components/Stats.tsx")].map((file) => ({
   file,
@@ -399,7 +399,7 @@ test("a draft's card shows who made it and its status, and Share says what goes 
 });
 
 test("the Design system lists what the code uses, and approving is saved in the project", async ({ page }) => {
-  const dir = path.resolve(import.meta.dirname, "../apps/playground/.point-edit/design");
+  const dir = path.resolve(process.env.PE_TEST_APP!, ".point-edit/design");
   const before = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   const mine = () => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => !before.includes(f)) : []);
   const errors: string[] = [];

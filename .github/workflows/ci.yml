@@ -29,10 +29,33 @@ jobs:
       - name: Overlay size budget
         run: npm run size
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npm run test:production
+      - run: npm run docs:build
+      - run: npm run examples:build
+      - run: npm run test:onboarding
+      - run: node scripts/e2e.mjs --retries=0
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-traces
           path: test-results/
           retention-days: 7
+
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        react: [18, 19]
+        vite: [5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:consumer -- ${{ matrix.react }} ${{ matrix.vite }}

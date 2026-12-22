@@ -52,7 +52,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
   }, []);
   useEffect(() => {
     void look((files, team) => {
-      setPicked(new Set(files.map((f) => f.file)));
+      setPicked(new Set(files.filter((f) => !f.mixed).map((f) => f.file)));
       const first = files[0]?.file.split("/").pop()?.replace(/\.\w+$/, "");
       setTitle(`${teamLabel(team)} team: ${first ? `changes to ${first}` : "requests"}`);
     });
@@ -66,9 +66,9 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
     const r = await ask({ action: "send", title, note, files, requests: notes });
     if (!r.ok && r.changed) {
       const { changed, error } = r;
-      // What was typed and picked stays; files that are gone from the list can't stay picked.
+      // Require a fresh choice for files that changed or contain outside edits.
       return look((now) => {
-        setPicked(new Set(now.map((f) => f.file).filter((f) => picked.has(f))));
+        setPicked(new Set(now.filter((f) => !f.mixed && !changed.includes(f.file) && picked.has(f.file)).map((f) => f.file)));
         setAgain({ error, files: changed });
       });
     }

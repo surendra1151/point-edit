@@ -12,3 +12,4 @@ dist
 # Test output
 test-results/
 playwright-report/
+apps/pe-e2e-*/

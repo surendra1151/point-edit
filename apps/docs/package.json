@@ -1,0 +1,18 @@
+{
+  "name": "pe-docs",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "lucide-react": "^0.474.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.5"
+  }
+}

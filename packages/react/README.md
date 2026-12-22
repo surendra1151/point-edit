@@ -3,8 +3,8 @@
 The Dev Mode overlay of [Point-and-Edit](https://github.com/surendra1151/point-edit#readme): point at any element in your running React app, see the component and source line that rendered it, and change it with AI or by hand.
 
 ```bash
-npm install -D @point-edit/vite-plugin
-npm install @point-edit/react
+npm install -D @point-edit/vite-plugin@beta
+npm install @point-edit/react@beta
 ```
 
 ```ts

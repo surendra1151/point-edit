@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
@@ -125,6 +126,7 @@ export type PointEditOptions = {
 export type PointEditRuntimeConfig = {
   /** Whether Dev Mode is on here: the plugin's `enabled`, `production` and team decide. */
   enabled: boolean;
+  undoSession?: string;
   /** The team it's for, and what that team may do (the dev server checks too). */
   team: string;
   abilities: Ability[];
@@ -499,6 +501,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     return team;
   };
   let config: ResolvedConfig;
+  let undoSession: string | undefined;
   const isOn = () => enabled && !("off" in team) && (config.command === "serve" || production);
   const leftOut = () => config.command === "build" && !isOn();
   /** Shown in Dev Mode, so it's clear who answers. Never the key. */
@@ -517,6 +520,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     // Dev-only endpoints. They exist only on the local dev server, never in a build.
     configureServer(server) {
       if (!enabled) return;
+      undoSession = randomUUID();
       const root = server.config.root;
       teamNow(server.config.mode, server.config.envDir || root);
       const env = loadEnv(server.config.mode, server.config.envDir || root, "");
@@ -820,6 +824,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       const on = isOn();
       const runtime: PointEditRuntimeConfig = {
         enabled: on,
+        undoSession: config.command === "serve" ? undoSession : undefined,
         team: team.name,
         abilities: "off" in team ? [] : team.abilities,
         // Never ship a local path in a production build.

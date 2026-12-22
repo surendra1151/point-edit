@@ -1,8 +1,13 @@
 # Changelog
 
-The four `@point-edit/*` packages share one version number. While it starts with 0, a new minor version (0.2.0) can change how things work; those changes are marked **Breaking**.
+The CLI and four `@point-edit/*` packages share one version number. While it starts with 0, a new minor version (0.2.0) can change how things work; those changes are marked **Breaking**.
 
-## 0.1.0 (not published yet)
+## 0.1.0-beta.1 (not published yet)
+
+- Added the point-edit setup CLI, searchable docs, and working examples for React, Tailwind and shared components.
+- The playground uses its source alias only in development. Automated consumer checks install the actual package tarballs.
+- Mixed files and changes made during review require explicit selection. A new dev server invalidates stale undo entries.
+- Specific CSS questions prioritize related findings. Cached component scans use a set for file membership checks.
 
 The first version:
 

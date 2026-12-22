@@ -28,6 +28,21 @@ describe("one undo list for every write", () => {
     expect(await undoLastWrite()).toBeNull();
   });
 
+  it("keeps writes across reloads only while the same dev server owns them", () => {
+    const previous = window.__POINT_EDIT__;
+    try {
+      window.__POINT_EDIT__ = { undoSession: "first" };
+      rememberWrite({ applyId: "a", what: "one", endpoint: "/edit" });
+      reloadWrites();
+      expect(lastWrite()?.applyId).toBe("a");
+      window.__POINT_EDIT__ = { undoSession: "second" };
+      reloadWrites();
+      expect(lastWrite()).toBeUndefined();
+    } finally {
+      window.__POINT_EDIT__ = previous;
+    }
+  });
+
   it("drops a write undone by its own button, and keeps the list for the tab", () => {
     rememberWrite({ applyId: "a", what: "one", endpoint: "/edit" });
     rememberWrite({ applyId: "b", what: "two", endpoint: "/code" });

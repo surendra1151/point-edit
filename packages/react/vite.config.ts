@@ -7,6 +7,8 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
+    // Preserve the draft preview’s @vite-ignore for downstream Vite dev servers.
+    minify: false,
     lib: {
       entry: "src/index.ts",
       formats: ["es"],

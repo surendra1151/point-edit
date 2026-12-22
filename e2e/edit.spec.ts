@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 // Editing code in the page writes real files in the playground; they're put back afterwards.
-const FILE = path.resolve(import.meta.dirname, "../apps/playground/src/components/Topbar.tsx");
+const FILE = path.resolve(process.env.PE_TEST_APP!, "src/components/Topbar.tsx");
 const original = fs.readFileSync(FILE, "utf8");
 const onDisk = () => fs.readFileSync(FILE, "utf8");
 

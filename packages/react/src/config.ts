@@ -15,6 +15,7 @@ export const POINT_EDIT = {
 export type RuntimeConfig = {
   /** From the Vite plugin: whether Dev Mode is on here, for which team, and what it may do. */
   enabled?: boolean;
+  undoSession?: string;
   team: string;
   abilities?: readonly Ability[];
   /** Absolute project root in dev (from the Vite plugin); "" in production. */
@@ -85,6 +86,7 @@ export function runtimeConfig(): RuntimeConfig {
   const injected = typeof window !== "undefined" ? (window.__POINT_EDIT__ ?? {}) : {};
   return {
     enabled: overrides.enabled ?? injected.enabled,
+    undoSession: injected.undoSession,
     team: overrides.team ?? injected.team ?? "developer",
     // Without the plugin's list (an older plugin, or none), every tool shows; the dev server still decides.
     abilities: overrides.abilities ?? injected.abilities,

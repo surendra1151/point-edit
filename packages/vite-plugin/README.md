@@ -3,8 +3,8 @@
 The Vite plugin of [Point-and-Edit](https://github.com/surendra1151/point-edit#readme). On the dev server it tags each element with its source location, and serves what the overlay ([`@point-edit/react`](https://www.npmjs.com/package/@point-edit/react)) needs to read and change your code. Only the computer running the dev server gets in, unless you choose otherwise.
 
 ```bash
-npm install -D @point-edit/vite-plugin
-npm install @point-edit/react
+npm install -D @point-edit/vite-plugin@beta
+npm install @point-edit/react@beta
 ```
 
 ```ts

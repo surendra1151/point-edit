@@ -20,6 +20,7 @@ import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
 import { holdKeys } from "../inspect/shield";
 import { originalOf, replacementFor } from "../inspect/twins";
+import { answerFinding } from "../inspect/question";
 import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
 import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
@@ -745,12 +746,12 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   /** "Why is this overflowing?": a question about the selection runs the CSS Detective and answers in one line. */
   const answer = useCallback(
-    (sel: Selection) => {
+    (sel: Selection, question: string) => {
       setTab("diagnose");
       const issues = diagnose(sel.el).findings.filter((f) => f.severity !== "info");
-      const top = issues[0];
+      const top = answerFinding(question, issues);
       if (!top) {
-        notify(`No layout problems found on ${elementLabel(sel.el).split(" · ")[0]}.`, true);
+        notify(`No matching cause found in the current CSS for ${elementLabel(sel.el).split(" · ")[0]}.`, true);
         return;
       }
       const reason = top.detail.split(/(?<=\.)\s/)[0];
@@ -762,7 +763,7 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   const prompt = useCallback(
     (text: string) => {
-      if (selection && QUESTION.test(text.trim())) answer(selection);
+      if (selection && QUESTION.test(text.trim())) answer(selection, text);
       else void askAI(text);
     },
     [selection, answer, askAI],

@@ -11,10 +11,27 @@ It runs on your Vite dev server. Production builds leave it out unless you ask f
 
 **You need** React 18 or 19, Vite 5 or newer, and Node 18 or newer. The packages are ES modules. Tailwind and an AI key are optional.
 
+## Try it now
+
+From the repository root with Node 22, run:
+
+```sh
+npm ci
+npm run build
+npm run dev -w examples/react-vite
+```
+
+Open Vite’s local URL, press **Shift+D**, then **C** from the canvas. Select the heading to see the source. No AI key required.
+
+- Run `npm run docs` for the [interactive documentation](apps/docs).
+- Try [all three example applications](examples) or run `npm run dev` for the full dashboard.
+- To install in a separate project **before npm publication**, run `npm run pack:beta` and follow the [local CLI guide](packages/cli#before-publication).
+
 ## Packages
 
 | Package | What it does |
 | --- | --- |
+| [`point-edit`](packages/cli) | CLI for previewing, applying and checking an installation. |
 | [`@point-edit/vite-plugin`](packages/vite-plugin) | Tags every HTML JSX element with `data-pe-id="file:line:col:Component"` on the dev server, and serves the endpoints that read and write your code. |
 | [`@point-edit/react`](packages/react) | The Dev Mode overlay: canvas, action bar, inspector dock, command bar, AI preview. Renders in a Shadow DOM so it never clashes with your styles. |
 | [`@point-edit/core`](packages/core) | Framework-neutral pieces: the patch schema (validated on both sides) and the AI context format. |
@@ -23,9 +40,19 @@ It runs on your Vite dev server. Production builds leave it out unless you ask f
 
 ## Usage
 
+These commands target the npm beta channel once published. To try the unpublished build now, follow [Development](#development). Use the same version of both packages and import the React package by name. A production alias pointing directly at the overlay source bypasses the plugin’s package substitution.
+
 ```bash
-npm install -D @point-edit/vite-plugin
-npm install @point-edit/react
+npx point-edit@beta init --dry-run
+npx point-edit@beta init
+npx point-edit@beta doctor
+```
+
+Run these inside the app. Restart Vite after confirmation. For a custom configuration, set up the packages manually instead.
+
+```bash
+npm install -D @point-edit/vite-plugin@beta
+npm install @point-edit/react@beta
 ```
 
 ```ts
@@ -89,7 +116,7 @@ Teams keep people to the tools they need; they aren't a lock. Anyone with the co
 
 **Send for review** (in the Changes panel, or `/review`) turns what you changed with Point-and-Edit into a pull request, so nobody needs to know Git:
 
-1. It lists the files Point-and-Edit changed (and design-system approvals), each with its diff. Your own edits in other files aren't included; a file that also holds edits of yours is marked, since it goes as a whole. Only what you see is sent: if a file changes meanwhile, you get the new diff first.
+1. It lists the files Point-and-Edit changed (and design-system approvals), each with its diff. Your own edits in other files aren't included; files with outside edits are marked and unchecked. Selecting one includes the whole file. If a file changes while you review, inspect the new diff and select it again.
 2. Kept changes nobody wrote to the code, for example a style change the Product team can't write, go in as a checklist of requests for a developer.
 3. With a title and an optional note, it puts just those changes on a new branch from the latest default branch (`point-edit/<team>/<title>`) and opens the pull request with `gh`, or gives you the link to open it. Only requests, with no files: it opens a GitHub issue instead.
 
@@ -239,7 +266,7 @@ window.addEventListener("point-edit", (e) => console.log((e as CustomEvent).deta
 
 ### Questions, voice and canvases
 
-Ask a question about the selection, typed or spoken, such as "why is this overflowing?" or "what's wrong here?". The CSS Detective runs and the top finding comes back as one line, with the rest in the Diagnose tab. Voice uses the browser's speech recognition and synthesis and loads only when first used; Chrome's recognition sends audio to Google, and Firefox has none, so the mic hides there.
+Ask a question about the selection, typed or spoken, such as "why is this overflowing?" or "what's wrong here?". CSS Detective prioritizes matching findings for overflow, stacking, contrast and class-related questions. General questions show the top finding. Diagnose shows all findings. These checks describe current styles and cannot establish who changed them or when. Voice uses the browser's speech recognition and synthesis and loads only when first used; Chrome's recognition sends audio to Google, and Firefox has none, so the mic hides there.
 
 Selecting a `<canvas>` says what it is (a three.js or React Three Fiber scene, a chart, or a plain canvas) and which component renders it. What it draws isn't made of page elements, so the AI won't patch it; edit its container, or send the request to your agent with `/agent`. Picking meshes inside 3D scenes isn't supported yet.
 
@@ -289,22 +316,31 @@ Drafts live in `.point-edit/drafts/`. If your CSS-in-JS plugin only processes so
 
 ## Development
 
+Use Node 22 and a Git checkout for this repository. The browser suite runs on port 5181 against a temporary copy of the committed playground source, the working Vite config and the current library. Keep your local demo running on 5180. Local drafts, .env files and uncommitted demo source edits stay outside the test app.
+
 ```bash
 npm install
 npm run dev        # playground on http://localhost:5180
 npm run build      # build all packages
 npm run typecheck
 npm test           # unit tests (Vitest): patch validation, AI handler, Babel tagging, board layout, page tree, CSS Detective parsing
-npm run test:e2e   # browser tests (Playwright) on the playground: selection, canvas, Detective, fixes, AI preview
+npx playwright install chromium
+npm run test:e2e   # creates its own test app and server
+npm run test:production  # check the default playground bundle
+npm run test:consumer -- 19 8  # install the five tarballs in a temporary React 19 / Vite 8 project
 npm run size       # overlay chunk budget: 40 KB minified and gzipped
 ```
 
-CI runs all of these on every pull request. Browser tests mock the AI endpoint, so no API key is needed.
+CI checks React 18 and 19 against Vite 5, 6, 7 and 8 on Node 22. The consumer smoke test needs npm registry access. It checks TypeScript, default production exclusion, private review instrumentation and opening the overlay. The full playground suite uses Chromium with simulated AI and coding agents.
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md), how to publish one in [RELEASING.md](RELEASING.md), and how to report a security problem in [SECURITY.md](SECURITY.md).
 
+## Recovery during the beta
+
+Keep a Git checkpoint before editing. The tab remembers up to 30 recent writes. Undo relies on server memory and expires when the dev server restarts. If an ordinary disk write fails, Point-and-Edit tries to restore earlier files in the operation. If restoration fails, keep the backup path shown in the error and compare it with your working tree before retrying. A process crash or power loss can interrupt a multi-file change.
+
 ## Status
 
-Version 0.1, not on npm yet. Tested in Chromium, on macOS and Linux. Planned: animation edits, and picking objects inside 3D scenes.
+Version 0.1.0-beta.1, not on npm yet. Tested in Chromium, on macOS and Linux. Planned: animation edits, and picking objects inside 3D scenes.
 
 License: [MIT](LICENSE).

@@ -21,7 +21,10 @@ let entries: UndoEntry[] = load();
 
 function load(): UndoEntry[] {
   try {
-    const v = JSON.parse(sessionStorage.getItem(KEY) ?? "[]") as Partial<UndoEntry>[];
+    const stored = JSON.parse(sessionStorage.getItem(KEY) ?? "[]");
+    // A restarted Vite server no longer holds the snapshots behind these IDs.
+    if (stored?.session !== runtimeConfig().undoSession) return [];
+    const v: Partial<UndoEntry>[] = Array.isArray(stored) ? stored : stored.entries;
     if (!Array.isArray(v)) return [];
     // Entries from before endpoints were kept came from canvas edits.
     const edit = runtimeConfig().editEndpoint ?? "";
@@ -36,7 +39,7 @@ function load(): UndoEntry[] {
 function changed(next: UndoEntry[]) {
   entries = next.slice(-MAX);
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(entries));
+    sessionStorage.setItem(KEY, JSON.stringify({ session: runtimeConfig().undoSession, entries }));
   } catch {
     // Blocked storage: the list lasts until the page reloads.
   }
