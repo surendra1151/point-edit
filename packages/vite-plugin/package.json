@@ -1,6 +1,6 @@
 {
   "name": "@point-edit/vite-plugin",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "license": "MIT",
   "description": "Vite plugin that tags JSX elements with their source location for the Point-and-Edit overlay",
   "keywords": [
@@ -47,8 +47,8 @@
   },
   "dependencies": {
     "@babel/core": "^7.26.0",
-    "@point-edit/core": "0.1.0-beta.1",
-    "@point-edit/server": "0.1.0-beta.1",
+    "@point-edit/core": "0.1.0-beta.2",
+    "@point-edit/server": "0.1.0-beta.2",
     "@types/babel__core": "^7.20.5"
   },
   "peerDependencies": {

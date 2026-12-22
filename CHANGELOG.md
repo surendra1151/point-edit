@@ -2,7 +2,7 @@
 
 The CLI and four `@point-edit/*` packages share one version number. While it starts with 0, a new minor version (0.2.0) can change how things work; those changes are marked **Breaking**.
 
-## Unreleased
+## 0.1.0-beta.2
 
 - Edits work in apps with TypeScript 7.1, which new Vite apps come with. They failed with "Cannot read properties of undefined (reading 'fileExists')".
 - The type check reads the tsconfig that covers the file. In apps made from Vite's template it used one without settings, so adding an element was refused and real type errors were missed.

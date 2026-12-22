@@ -6,7 +6,7 @@ This release ships the CLI and four MIT packages together. Use Node 22 and npm 1
 
 - Sign in locally with `npm login`, then run `npm whoami` and `npm org ls point-edit`. Verify publish permission for the organization and the separate unscoped CLI. Set up npm two-factor authentication. An unpublished name is not a reservation.
 - In the repository’s [Pages settings](https://github.com/surendra1151/point-edit/settings/pages), select **GitHub Actions** as the source. The workflow uses the repository environment and GitHub’s deployment token. No external hosting credentials are needed.
-- For a new beta number, run `node scripts/version.mjs 0.1.0-beta.1` with the desired version and `npm install --package-lock-only`. Update the changelog, release notes and commands below.
+- For a new beta number, run `node scripts/version.mjs 0.1.0-beta.2` with the desired version and `npm install --package-lock-only`. Update the changelog, release notes and commands below.
 - Merge the reviewed code into main after CI passes, including all eight React/Vite install jobs. Use a fresh checkout of the exact merged commit. Review the Git diff and confirm a clean working tree. Keep local playground drafts, environment files and private planning documents out of the release.
 
 ## 2. Rehearse without publishing
@@ -36,11 +36,11 @@ The beta check builds the library, packs all workspaces intended for distributio
 From that same checkout use the exact files below, in order. Wait for each success. Stop on an error. Complete any npm approval prompts locally. Do not use a bare publish command or the latest tag.
 
 ```sh
-npm publish ./dist/beta/point-edit-core-0.1.0-beta.1.tgz --access public --tag beta
-npm publish ./dist/beta/point-edit-server-0.1.0-beta.1.tgz --access public --tag beta
-npm publish ./dist/beta/point-edit-vite-plugin-0.1.0-beta.1.tgz --access public --tag beta
-npm publish ./dist/beta/point-edit-react-0.1.0-beta.1.tgz --access public --tag beta
-npm publish ./dist/beta/point-edit-0.1.0-beta.1.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-core-0.1.0-beta.2.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-server-0.1.0-beta.2.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-vite-plugin-0.1.0-beta.2.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-react-0.1.0-beta.2.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-0.1.0-beta.2.tgz --access public --tag beta
 npm run beta:registry
 ```
 
@@ -55,9 +55,9 @@ If publication stops midway, compare `npm view PACKAGE@VERSION dist.integrity` w
 3. Tag the exact tested commit and create a GitHub prerelease with the checked-in notes.
 
 ```sh
-git tag v0.1.0-beta.1
-git push origin v0.1.0-beta.1
-gh release create v0.1.0-beta.1 --verify-tag --prerelease --title "Point-and-Edit 0.1.0-beta.1" --notes-file RELEASE-NOTES.md
+git tag v0.1.0-beta.2
+git push origin v0.1.0-beta.2
+gh release create v0.1.0-beta.2 --verify-tag --prerelease --title "Point-and-Edit 0.1.0-beta.2" --notes-file RELEASE-NOTES.md
 ```
 
 For a docs regression, revert the affected docs commit through review and run the workflow again on main. The npm channel is independent of the website deployment.

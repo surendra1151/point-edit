@@ -10,13 +10,13 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@point-edit/react": "0.1.0-beta.1",
+    "@point-edit/react": "0.1.0-beta.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@point-edit/core": "0.1.0-beta.1",
-    "@point-edit/vite-plugin": "0.1.0-beta.1",
+    "@point-edit/core": "0.1.0-beta.2",
+    "@point-edit/vite-plugin": "0.1.0-beta.2",
     "@tailwindcss/vite": "^4.0.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
