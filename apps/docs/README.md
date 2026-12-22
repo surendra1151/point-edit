@@ -1,9 +1,23 @@
 # Point-and-Edit documentation
 
-From the repository root use Node 22, run `npm ci`, then `npm run docs`. The ticket is an interactive illustration. The [examples](../../examples) use the live editor.
+The site is made with [VitePress](https://vitepress.dev). Each page is a Markdown file in this folder; the menu is in `.vitepress/config.mts` and the theme in `.vitepress/theme`.
 
-Use `npm run docs:build` for the static site in apps/docs/dist. Serve that directory at the site root. Navigation uses URL fragments and supports back/forward without a rewrite rule.
+From the repository root, with Node 22:
 
-For browser verification build the library, docs and examples, install Playwright Chromium and run `npm run test:onboarding`.
+```sh
+npm ci
+npm run docs        # read and edit it, updating as you type
+npm run docs:build  # build it into apps/docs/dist
+```
 
-For GitHub Pages use `npm run docs:pages` and `node scripts/onboarding.mjs --pages` after building examples. This variant uses the /point-edit/ base path and opens the npm tab first. The manual Pages workflow verifies npm tags before deployment. See [the release runbook](../../RELEASING.md).
+The build stops if a link between pages is broken.
+
+## Pictures
+
+Pictures are in `public/shots` and clips in `public/clips`. They show the real interface, so take new ones when it changes. Keep pictures as WebP and clips under 500 KB. The launch video, `clips/launch.mp4`, on the home page, is the exception.
+
+## Check and publish
+
+Build the library, the docs and the examples, install Playwright's Chromium, then run `npm run test:onboarding`.
+
+GitHub Pages serves the site from `/point-edit/`. Test that version with `npm run docs:pages` and `node scripts/onboarding.mjs --pages`. The Pages workflow is started by hand and checks the npm tags first. See [the release runbook](../../RELEASING.md).
