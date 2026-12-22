@@ -83,6 +83,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     settling.current = true;
     await updated(Boolean(r?.ok));
     settling.current = false;
+    return Boolean(r?.ok);
   };
 
   const run = (el: Element, edit: PartEdit, what: string, note: (copies: number) => string) =>
@@ -108,6 +109,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       });
       if (!r.ok || r.action !== "save") {
         await updated(false);
+        if (!r.ok && r.reason === "error" && r.applyId) remember(r.applyId, what);
         return say(r.ok ? "Unexpected answer from the dev server." : r.error);
       }
       if (!r.applyId) {
@@ -125,8 +127,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
         void pageBroke(hadPage).then((broke) => {
           if (broke && lastWrite()?.applyId === r.applyId)
             enqueue(async () => {
-              await undoNow();
-              say(`After that, ${broke}, so it was undone.`);
+              // When it can't be, undoNow has said why.
+              if (await undoNow()) say(`After that, ${broke}, so it was undone.`);
             });
         });
       }
@@ -185,7 +187,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     undoable,
     canUndo: () => lastWrite() !== undefined,
     // With nothing left there's no need to wait for the page first.
-    undo: () => (settling.current && !lastWrite() ? say("Nothing to undo.") : enqueue(undoNow)),
+    undo: () => (settling.current && !lastWrite() ? say("Nothing to undo.") : enqueue(async () => void (await undoNow()))),
     removeDraft: (draft: Pick<Draft, "id" | "name">) =>
       enqueue(async () => {
         const target = { draftId: draft.id };

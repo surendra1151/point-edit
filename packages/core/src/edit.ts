@@ -49,7 +49,9 @@ export type EditOpened = {
 };
 
 export type EditFailure =
-  | { ok: false; reason: "error"; error: string }
+  /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
+  /** `applyId`: the save is still in the file and can be undone. */
+  | { ok: false; reason: "error"; error: string; again?: boolean; applyId?: string }
   /** The file changed since `revision`; here is what it is now. */
   | { ok: false; reason: "conflict"; error: string; code: string; revision: string }
   /** `force` can save it anyway when `canForce`. */

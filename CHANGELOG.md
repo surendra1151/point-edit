@@ -12,4 +12,5 @@ The first version:
 - **New components** in a conversation with the AI, drafts, moving and duplicating parts, and a design system read from the code.
 - **Diagnose** why a style doesn't apply or a layout breaks.
 - **Hand over** to Claude Code, Codex or another agent over MCP, or send the changes for review as a pull request.
+- **Safe writes:** a change to several files is written, or undone, completely or not at all.
 - **Access:** only the computer running the dev server, unless `network` is on. Teams see the tools they need. Production builds leave Dev Mode out unless `production` is on.

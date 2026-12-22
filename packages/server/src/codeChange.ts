@@ -222,8 +222,10 @@ export async function writeCodeChange(
     try {
       await compile?.(file);
     } catch (err) {
-      apply.undo(written.applyId);
+      const undone = apply.undo(written.applyId);
       const message = (err instanceof Error ? err.message : String(err)).split("\n")[0];
+      if ("error" in undone)
+        return { ok: false, applyId: written.applyId, error: `${file} didn't compile (${message}), and the change is still in your code. ${undone.error}` };
       return { ok: false, undone: true, error: `${file} didn't compile, so the change was undone: ${message}` };
     }
   }

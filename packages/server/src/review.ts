@@ -1,9 +1,16 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { teamLabel, type ReviewFile, type ReviewNote, type ReviewRequest, type ReviewResponse } from "@point-edit/core";
+import type { FileChange } from "./apply.js";
 import { unifiedDiff } from "./diff.js";
 import { attempt, newRequestUrl, run, SECRET, webOf, type Opts } from "./compose/share.js";
+
+/** A version of a file; line endings don't count, since Git may change them. `null` is no file. */
+const mark = (text: string | null) =>
+  text === null ? "none" : createHash("sha1").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 16);
+const MAX_VERSIONS = 200;
 
 /**
  * Send for review: what Point-and-Edit changed goes to a new branch and a pull
@@ -16,28 +23,39 @@ import { attempt, newRequestUrl, run, SECRET, webOf, type Opts } from "./compose
 export function createReviewService(root: string, team: () => string) {
   const logFile = path.join(root, "node_modules", ".cache", "point-edit", "written.json");
   const toRel = (absolute: string) => path.relative(root, absolute).split(path.sep).join("/");
-  let written = new Set<string>(load());
+  /**
+   * Each file with the versions Point-and-Edit took it through, in a row. When someone else edits
+   * it in between, the row starts over, so a commit or a file that isn't in it holds their edits.
+   */
+  let written = load();
 
-  function load(): string[] {
+  function load(): Map<string, string[]> {
+    const map = new Map<string, string[]>();
     try {
-      const list = JSON.parse(fs.readFileSync(logFile, "utf8")) as unknown;
-      return Array.isArray(list) ? list.filter((f): f is string => typeof f === "string") : [];
+      const kept = JSON.parse(fs.readFileSync(logFile, "utf8")) as Record<string, unknown>;
+      for (const [file, row] of Object.entries(kept))
+        if (Array.isArray(row)) map.set(file, row.filter((v): v is string => typeof v === "string"));
     } catch {
-      return [];
+      // Nothing written yet.
     }
+    return map;
   }
   function keep() {
     try {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile, JSON.stringify([...written]));
+      fs.writeFileSync(logFile, JSON.stringify(Object.fromEntries(written)));
     } catch {
       // No node_modules: the list lasts while the server runs.
     }
   }
 
-  /** Files Point-and-Edit wrote or put back (absolute paths). */
-  function noteWrites(files: string[]) {
-    for (const f of files) written.add(toRel(f));
+  /** What Point-and-Edit wrote or put back. */
+  function noteWrites(changes: Pick<FileChange, "absolute" | "before" | "after">[]) {
+    for (const { absolute, before, after } of changes) {
+      const row = written.get(toRel(absolute)) ?? [];
+      const from = mark(before);
+      written.set(toRel(absolute), [...(row.at(-1) === from ? row : [from]), mark(after)].slice(-MAX_VERSIONS));
+    }
     keep();
   }
 
@@ -53,7 +71,7 @@ export function createReviewService(root: string, team: () => string) {
   /** What Point-and-Edit changed that differs from the last commit: its writes, and design approvals. */
   async function changed() {
     const { top, prefix, git } = await repo();
-    const paths = [...[...written].map((f) => prefix + f), `${prefix}.point-edit/design`];
+    const paths = [...[...written.keys()].map((f) => prefix + f), `${prefix}.point-edit/design`];
     // Raw: each entry starts with a two-letter status, which may begin with a space.
     const raw = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...paths], { raw: true });
     const files: { file: string; at: string; status: ReviewFile["status"] }[] = [];
@@ -66,11 +84,22 @@ export function createReviewService(root: string, team: () => string) {
     }
     // Ones that are back as they were drop off the list.
     const still = new Set(files.map((f) => f.file));
-    if ([...written].some((f) => !still.has(f))) {
-      written = new Set([...written].filter((f) => still.has(f)));
+    if ([...written.keys()].some((f) => !still.has(f))) {
+      written = new Map([...written].filter(([f]) => still.has(f)));
       keep();
     }
-    return { top, prefix, git, files };
+    // Read once: what's compared, checked and sent is the same text.
+    const read = await Promise.all(
+      files.map(async (f) => {
+        const before = f.status === "added" ? null : await attempt(git(["show", `HEAD:${f.at}`], { raw: true }));
+        const after = f.status === "deleted" ? null : readOr(path.join(top, f.at));
+        const row = written.get(f.file);
+        const mixed = Boolean(row) && !(row!.at(-1) === mark(after) && row!.includes(mark(before)));
+        const seen = createHash("sha1").update(JSON.stringify([f.status, before, after])).digest("hex");
+        return { ...f, before: before ?? "", after: after ?? "", mixed, seen };
+      }),
+    );
+    return { top, prefix, git, files: read };
   }
 
   const readOr = (file: string) => {
@@ -82,14 +111,15 @@ export function createReviewService(root: string, team: () => string) {
   };
 
   async function look(): Promise<ReviewResponse> {
-    const { top, git, files } = await changed();
+    const { git, files } = await changed();
     const base = (await defaultBranch(git).catch(() => null))?.name ?? "main";
-    const out: ReviewFile[] = [];
-    for (const f of files) {
-      const before = f.status === "added" ? "" : await attempt(git(["show", `HEAD:${f.at}`]));
-      const after = f.status === "deleted" ? "" : readOr(path.join(top, f.at));
-      out.push({ file: f.file, status: f.status, diff: unifiedDiff(f.file, before, after).diff });
-    }
+    const out: ReviewFile[] = files.map((f) => ({
+      file: f.file,
+      status: f.status,
+      diff: unifiedDiff(f.file, f.before, f.after).diff,
+      seen: f.seen,
+      ...(f.mixed && { mixed: true }),
+    }));
     return { ok: true, action: "look", team: team(), base, files: out };
   }
 
@@ -113,12 +143,17 @@ export function createReviewService(root: string, team: () => string) {
     const title = String(request.title ?? "").trim().slice(0, 120);
     if (!title) return { ok: false, error: "Give it a title first." };
     const { top, git, files } = await changed();
-    const wanted = new Set(Array.isArray(request.files) ? request.files : []);
+    const wanted = new Map((Array.isArray(request.files) ? request.files : []).map((f) => [String(f?.file), f?.seen]));
+    // Only what was shown is sent. A file edited, committed or put back since is shown again first.
+    const now = new Map(files.map((f) => [f.file, f.seen]));
+    const moved = [...wanted].filter(([file, seen]) => !seen || now.get(file) !== seen).map(([file]) => file);
+    if (moved.length)
+      return { ok: false, changed: moved, error: `Not sent: ${moved.join(", ")} changed after you opened this. Check the new diff, then send again.` };
     const picked = files.filter((f) => wanted.has(f.file));
     const requests = (Array.isArray(request.requests) ? request.requests : []).slice(0, 50);
     if (!picked.length && !requests.length) return { ok: false, error: "Nothing to send: pick a file or keep a change first." };
     for (const f of picked) {
-      if (f.status !== "deleted" && SECRET.test(readOr(path.join(top, f.at))))
+      if (SECRET.test(f.after))
         return { ok: false, error: `Not sent: ${f.file} seems to contain a key or password. Take it out first.` };
     }
 
@@ -149,7 +184,7 @@ export function createReviewService(root: string, team: () => string) {
       for (const f of picked) {
         if (f.status === "deleted") await git(["update-index", "--force-remove", "--", f.at], { env });
         else {
-          const sha = await git(["hash-object", "-w", "--stdin"], { input: readOr(path.join(top, f.at)) });
+          const sha = await git(["hash-object", "-w", "--stdin"], { input: f.after });
           await git(["update-index", "--add", "--cacheinfo", `100644,${sha},${f.at}`], { env });
         }
       }

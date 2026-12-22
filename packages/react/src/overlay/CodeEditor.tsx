@@ -241,7 +241,11 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
           if (v.state.doc.eq(doc))
             v.dispatch(setDiagnostics(v.state, diagnosticsOf(v.state, problems, result.canForce ? "warning" : "error")));
           setStatus({ is: "problems", message: result.error, problems, canForce: result.canForce });
-        } else setStatus({ is: "error", message: result.error });
+        } else {
+          // Still in the file: Cmd/Ctrl+Z can take it back.
+          if (result.applyId) rememberWrite({ applyId: result.applyId, what: `your edit to ${now.file.split("/").pop()}`, endpoint: runtimeConfig().editEndpoint ?? "" });
+          setStatus({ is: "error", message: result.error });
+        }
         return;
       }
       if (result.action !== "save") return;
@@ -280,8 +284,8 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
         else if (unsavedEdit()?.revision === earlier) keepUnsaved(null);
         return;
       }
-      forgetWrite(result.applyId);
       const undone = await ask({ action: "undo", applyId: result.applyId });
+      if (undone.ok || !("again" in undone && undone.again)) forgetWrite(result.applyId);
       window.dispatchEvent(new Event("pe:written"));
       if (!view.current) return;
       if (undone.ok) {
@@ -307,8 +311,8 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
     const now = opened.current;
     if (!now) return;
     if (!done) {
-      forgetWrite(applyId);
       const result = await ask({ action: "undo", applyId });
+      if (result.ok || !("again" in result && result.again)) forgetWrite(applyId);
       if (!result.ok) return setStatus({ is: "error", message: result.error });
     }
     onSaved(now.file);
