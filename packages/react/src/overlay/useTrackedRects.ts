@@ -17,7 +17,8 @@ export function useTrackedRects(elements: Element[]): Box[] {
 
   useEffect(() => {
     let frame = 0;
-    let last: Box[] = [];
+    // Not [] to start with: an empty list still has to clear the boxes of the list before it.
+    let last: Box[] | null = null;
     const measure = () => {
       const next = elements
         .filter((el) => el.isConnected)
@@ -25,9 +26,9 @@ export function useTrackedRects(elements: Element[]): Box[] {
           const r = el.getBoundingClientRect();
           return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
         });
-      if (!same(next, last)) {
+      if (!last || !same(next, last)) {
         last = next;
-        setBoxes(next);
+        setBoxes((shown) => (same(shown, next) ? shown : next));
       }
       frame = nextFrame(measure);
     };

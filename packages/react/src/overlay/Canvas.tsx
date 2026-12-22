@@ -528,15 +528,34 @@ export default function Canvas({
             ids.push(...r.drafts);
             return r;
           }
+          // The code turned out to be a draft's: it's changed already, with nothing to review.
+          if (r.ok && r.action === "draft-updated") {
+            upsert(r.draft);
+            setNote(`Changed ${r.draft.name}.`);
+            onReview(null, []);
+          }
           return r.ok ? { ok: false as const, error: "Unexpected answer from the dev server." } : r;
         },
       },
       ids,
     );
   };
+  /** The code to change is a draft's: `end` is in one, or is a page component used in one. */
+  const changesDraft = (end: End, position: PlacePosition) =>
+    "draftId" in end || Boolean(draftIdOf(fileOfEnd(end, position)));
+  /** Shows a draft's change. If the code was a project file's after all, its plan is reviewed as usual. */
+  const settle = (r: Awaited<ReturnType<typeof compose>>, done: string) => {
+    if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
+      upsert(r.draft);
+      setNote(done);
+    } else if (r.ok && r.action === "plan") {
+      setNote(null);
+      review(r.file ?? "", async () => r);
+    } else setNote(r.ok ? null : r.error);
+  };
   const link = async (source: End, target: End, choice: LinkChoice, free?: FreePosition) => {
     setLinkMenu(null);
-    if ("draftId" in target) {
+    if ("draftId" in target || (choice.mode === "place" && changesDraft(target, choice.position))) {
       setNote(`Placing ${source.label} inside ${target.label}…`);
       const r = await compose({
         action: "place",
@@ -545,10 +564,8 @@ export default function Canvas({
         position: choice.mode !== "wire" ? choice.position : "inside-end",
         free,
       });
-      if (r.ok && r.action === "draft-updated") {
-        upsert(r.draft);
-        setNote(`${target.label} now renders ${source.label}. It's written with ${target.label}.`);
-      } else setNote(r.ok ? null : r.error);
+      const into = r.ok && r.action === "draft-updated" ? r.draft.name : target.label;
+      settle(r, `${into} now renders ${source.label}. It's written with ${into}.`);
       return;
     }
     review(fileOfEnd(target, choice.mode !== "wire" ? choice.position : "inside-end"), () =>
@@ -639,22 +656,19 @@ export default function Canvas({
       label: end.label,
     };
 
-    if ("draftId" in end) {
+    if (changesDraft(end, drop.position)) {
       const run = async () => {
         setConfirm(null);
         setNote(request ? `The AI is adding the ${what}…` : `Adding the ${what}…`);
         const r = await compose(body);
-        if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
-          upsert(r.draft);
-          const look = request
+        const look = request
             ? ""
             : runtimeConfig().tailwind === false
               ? " It has the page's plain look: select it and say how it should look."
               : matched
                 ? " It copies the look of a similar element on the page."
                 : "";
-          setNote(`Added the ${what}.${look}`);
-        } else setNote(r.ok ? null : r.error);
+        settle(r, `Added the ${what}.${look}`);
       };
       if (request) return void run();
       const problems = await checkFit(drop.anchor, drop.position, spec, drop.scope, free);
@@ -690,7 +704,7 @@ export default function Canvas({
       return setNote(`${source.label} can't go inside itself.`);
     const { free } = drop;
     // It's on the page already: dropping it may mean moving it, so ask instead of quietly adding a second one.
-    if (!asked && el && !("draftId" in source) && !("draftId" in target))
+    if (!asked && el && !("draftId" in source) && !changesDraft(target, drop.position))
       return setAlready({
         label: source.label,
         move: () => void moveElement(el, drop, { label: source.label }),
@@ -698,7 +712,7 @@ export default function Canvas({
       });
     const scope = scopeFor(drop);
     const problems = free ? checkBox(drop.anchor, free, size, scope, source.label) : null;
-    if ("draftId" in target) {
+    if (changesDraft(target, drop.position)) {
       const go = () => {
         setConfirm(null);
         void link(source, target, { mode: "place", position: drop.position }, free);
@@ -776,15 +790,12 @@ export default function Canvas({
     const sameTree = el.getRootNode() === drop.anchor.getRootNode();
     const problems =
       sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scope, { copy, spacing, free }) : null;
-    if ("draftId" in target) {
+    if (changesDraft(target, drop.position)) {
       const go = async () => {
         setConfirm(null);
         if (request) setNote(`The AI is adapting the ${label}…`);
         const r = await run();
-        if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
-          upsert(r.draft);
-          setNote(`${copy ? "Copied" : "Moved"} the ${label}.`);
-        } else setNote(r.ok ? null : r.error);
+        settle(r, `${copy ? "Copied" : "Moved"} the ${label}.`);
       };
       if (problems?.length) return setConfirm({ title: `The ${label} doesn't fit there`, problems, go: () => void go() });
       return void go();

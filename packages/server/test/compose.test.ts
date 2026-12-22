@@ -448,6 +448,44 @@ describe("elements", () => {
   });
 });
 
+describe("beside a page component used in a draft", () => {
+  it("adds, places and moves in the draft's own code, not its preview file", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    fs.writeFileSync(path.join(root, "src/components/Badge.tsx"), BADGE);
+    const compose = createComposeService(root, config, createApplyService(root));
+    const made = await compose.handle({ action: "blank", name: "Plans" });
+    if (!(made.ok && made.action === "blank")) throw new Error(JSON.stringify(made));
+    const { id } = made.draft;
+    const welcome = { file: "src/components/Welcome.tsx", line: 3, column: 5, component: "Welcome" };
+    const change = async (request: Parameters<typeof compose.handle>[0]) => {
+      const r = await compose.handle(request);
+      if (!(r.ok && r.action === "draft-updated")) throw new Error(JSON.stringify(r));
+      return r.draft.code;
+    };
+    await change({ action: "place", source: welcome, target: { draftId: id }, position: "inside-end" });
+
+    // As the page describes it: Welcome's own element, used in the draft's preview file.
+    const usedHere = { ...welcome, usage: [{ file: `.point-edit/drafts/${id}.tsx`, nth: 0 }] };
+    expect(
+      await change({ action: "element", element: { kind: "button" }, target: usedHere, position: "after" }),
+    ).toMatch(/<Welcome \/>\n\s+<button[^>]*>New button<\/button>/);
+    const badge = { file: "src/components/Badge.tsx", line: 2, column: 10, component: "Badge" };
+    expect(await change({ action: "place", source: badge, target: usedHere, position: "before" })).toMatch(
+      /<Badge \/>\n\s+<Welcome \/>/,
+    );
+    const badgeHere = { ...badge, usage: [{ file: `.point-edit/drafts/${id}.tsx`, nth: 0 }] };
+    const moved = await change({ action: "move", source: badgeHere, target: usedHere, position: "after" });
+    expect(moved).toMatch(/<Welcome \/>\n\s+<Badge \/>/);
+    expect(moved.match(/<Badge \/>/g)).toHaveLength(1);
+    expect(fs.readFileSync(path.join(root, "src/components/Welcome.tsx"), "utf8")).toBe(WELCOME);
+
+    // Inside it is still its own file, through a plan.
+    expect(
+      await compose.handle({ action: "element", element: { kind: "button" }, target: usedHere, position: "inside-end" }),
+    ).toMatchObject({ ok: true, action: "plan", file: "src/components/Welcome.tsx" });
+  });
+});
+
 describe("drafts on disk", () => {
   it("survive a restart with their children, pick up edits made in an editor, and adopt loose files", async () => {
     vi.stubGlobal("fetch", vi.fn());

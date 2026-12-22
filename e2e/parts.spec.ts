@@ -311,9 +311,26 @@ test("edits a draft the same way, and a page component placed in it", async ({ p
     await expect(full.locator("[data-frame]").getByRole("heading", { name: "Prices" })).toBeVisible({ timeout: 15_000 });
     expect(await code()).toContain(">Prices<");
 
-    // Its own part, then the page component: only its use in the draft goes.
     await expect(status(page)).toContainText("Changed the text");
     await page.waitForTimeout(300);
+
+    // Right after the page component: the draft's own code, written at once, with nothing to review.
+    const added = full.locator("[data-frame]").getByRole("button", { name: "New button" });
+    const palette = page.getByRole("button", { name: "Button: drag it where it goes" });
+    if (!(await palette.isVisible())) await full.getByRole("button", { name: "Add element" }).or(page.getByRole("button", { name: "Add element" })).first().click();
+    const tile = (await palette.boundingBox())!;
+    const card = (await full.locator("[data-frame] section section").boundingBox())!;
+    await page.mouse.move(tile.x + 10, tile.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(card.x + 60, card.y + card.height + 3, { steps: 10 });
+    await expect(full.locator('[data-insertion="after"]')).toBeVisible();
+    await page.mouse.up();
+    await expect(added).toBeVisible({ timeout: 15_000 });
+    expect(await code()).toMatch(/<Welcome \/>\s*<button/);
+    await expect(page.getByRole("region", { name: "Code change" })).toHaveCount(0);
+    expect(welcome()).toBe(original);
+
+    // Its own part, then the page component: only its use in the draft goes.
     const used = full.locator("[data-frame] section section");
     box = (await used.boundingBox())!;
     await page.mouse.click(box.x + 3, box.y + box.height - 4);
