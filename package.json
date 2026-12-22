@@ -10,7 +10,8 @@
     "apps/playground",
     "packages/cli",
     "apps/docs",
-    "examples/*"
+    "examples/*",
+    "test/*"
   ],
   "scripts": {
     "dev": "npm run dev -w playground",

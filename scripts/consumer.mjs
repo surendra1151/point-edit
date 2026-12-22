@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { assertExcluded } from "./check-production.mjs";
 
-const [react = "18", vite = "6"] = process.argv.slice(2);
+// TypeScript 7 has another API and comes with new Vite 8 apps, so both are tried.
+const [react = "18", vite = "6", typescript = Number(vite) >= 8 ? "7" : "5"] = process.argv.slice(2);
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pe-consumer-")));
 const write = (name, content) => fs.writeFileSync(path.join(dir, name), content);
 const run = (command, args) => execFileSync(command, args, { cwd: dir, stdio: "inherit" });
@@ -33,7 +34,7 @@ try {
     "vite@" + vite,
     "@types/react@" + react,
     "@types/react-dom@" + react,
-    "typescript@5",
+    "typescript@" + typescript,
   ]);
   write("index.html", '<div id="root"></div><script type="module" src="/main.tsx"></script>');
   write(
@@ -42,6 +43,10 @@ try {
 import {createRoot} from "react-dom/client";
 createRoot(document.getElementById("root")!).render(<button>Consumer</button>);`,
   );
+  // Laid out like Vite's own template: the settings are in a config that tsconfig.json only refers to.
+  write("tsconfig.json", JSON.stringify({ files: [], references: [{ path: "./tsconfig.app.json" }] }));
+  const compilerOptions = { strict: true, jsx: "react-jsx", target: "ES2022", module: "ESNext", moduleResolution: "bundler", noEmit: true, types: [] };
+  write("tsconfig.app.json", JSON.stringify({ compilerOptions, include: ["*.tsx"] }));
   write("vite.config.mjs", "export default ({mode}) => ({plugins: []});");
   const cli = path.join(dir, "node_modules/point-edit/cli.mjs");
   const read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
@@ -55,20 +60,7 @@ createRoot(document.getElementById("root")!).render(<button>Consumer</button>);`
       'pointEdit({production: mode === "review", tagInProduction: mode === "review"})',
     ),
   );
-  run(process.execPath, [
-    "node_modules/typescript/bin/tsc",
-    "--noEmit",
-    "--strict",
-    "--jsx",
-    "react-jsx",
-    "--target",
-    "ES2022",
-    "--module",
-    "ESNext",
-    "--moduleResolution",
-    "bundler",
-    "main.tsx",
-  ]);
+  run(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.app.json"]);
   const { build, createServer } = await import(pathToFileURL(path.join(dir, "node_modules/vite/dist/node/index.js")));
   const options = { root: dir, logLevel: "error" };
   await build(options);
@@ -94,7 +86,23 @@ createRoot(document.getElementById("root")!).render(<button>Consumer</button>);`
       await page.locator("button[data-pe-id]").filter({ hasText: "Consumer" }).waitFor();
       await page.getByRole("button", { name: "Open Dev Mode" }).click();
       await page.getByRole("combobox", { name: "Command bar" }).waitFor();
-      console.log("Consumer passed for React", react, "Vite", vite);
+      // Saving runs the type check with this app's own TypeScript.
+      const edit = (body) =>
+        page.evaluate(
+          async (body) => (await fetch("/__point-edit/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json(),
+          body,
+        );
+      write("Card.tsx", "export function Card({ title }: { title: string }) {\n  return (\n    <div>\n      <p>{title}</p>\n    </div>\n  );\n}\n");
+      const opened = await edit({ action: "open", file: "Card.tsx" });
+      const save = (code) => edit({ action: "save", file: "Card.tsx", revision: opened.revision, code });
+      const wrong = await save(opened.code.replace("<p>{title}</p>", "<p id={5}>{title}</p>"));
+      if (wrong.ok || !wrong.checks?.some((c) => c.id === "types" && c.status === "fail"))
+        throw new Error("A type error was not caught: " + JSON.stringify(wrong));
+      const saved = await save(opened.code.replace("<p>{title}</p>", "<p>{title}</p>\n      <p>Added</p>"));
+      const types = saved.checks?.find((c) => c.id === "types");
+      if (!saved.ok || types?.status !== "pass" || types.note !== "tsconfig.app.json" || !read("Card.tsx").includes("Added"))
+        throw new Error("An added element was not saved: " + JSON.stringify(saved));
+      console.log("Consumer passed for React", react, "Vite", vite, "TypeScript", typescript);
     } finally {
       await browser.close();
     }

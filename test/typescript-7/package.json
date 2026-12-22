@@ -1,0 +1,9 @@
+{
+  "name": "typescript-7-for-tests",
+  "description": "Holds TypeScript 7 for the type check's tests, apart from the version this repository builds with.",
+  "private": true,
+  "version": "0.0.0",
+  "devDependencies": {
+    "typescript": "~7.1.2"
+  }
+}

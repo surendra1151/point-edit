@@ -262,6 +262,58 @@ function Welcome() {
     expect(types?.problems.join()).toContain("not assignable to type 'number'");
   });
 
+  // Version 7 has another API; both run on the layout Vite's template makes.
+  describe.each([
+    ["5", __dirname],
+    ["7", path.resolve(__dirname, "../../../test/typescript-7")],
+  ])("with TypeScript %s", (major, from) => {
+    const install = () => {
+      fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
+      const found = path.dirname(require.resolve("typescript/package.json", { paths: [from] }));
+      expect(JSON.parse(fs.readFileSync(path.join(found, "package.json"), "utf8")).version.split(".")[0]).toBe(major);
+      fs.symlinkSync(found, path.join(root, "node_modules/typescript"));
+    };
+    const types = async (after: string, before?: string) => (await run(after, before)).find((c) => c.id === "types");
+    const page = (inside: string) => `export default function Welcome() {\n  return (\n    <main>${inside}</main>\n  );\n}\n`;
+    beforeEach(() => {
+      install();
+      fs.writeFileSync(
+        path.join(root, "tsconfig.json"),
+        JSON.stringify({ files: [], references: [{ path: "./tsconfig.node.json" }, { path: "./tsconfig.app.json" }] }),
+      );
+      fs.writeFileSync(path.join(root, "tsconfig.node.json"), JSON.stringify({ compilerOptions: { noEmit: true }, include: ["vite.config.ts"] }));
+      fs.writeFileSync(
+        path.join(root, "tsconfig.app.json"),
+        JSON.stringify({ compilerOptions: { strict: true, jsx: "react-jsx", noEmit: true, types: [], moduleResolution: "bundler", module: "esnext" }, include: ["src"] }),
+      );
+      fs.writeFileSync(
+        path.join(root, "src/env.d.ts"),
+        `declare module "react/jsx-runtime" {\n  export namespace JSX {\n    interface IntrinsicElements { main: { children?: unknown }; p: { children?: unknown; id?: string } }\n  }\n  export const jsx: unknown;\n  export const jsxs: unknown;\n}\n`,
+      );
+    });
+
+    it("lets an element be added, with the settings of the config that covers the file", async () => {
+      expect(await types(page("<p>One</p>\n<p>Two</p>"), page("<p>One</p>"))).toMatchObject({ status: "pass", problems: [], note: "tsconfig.app.json" });
+    });
+
+    it("finds a new type error and its line, and leaves earlier ones alone", async () => {
+      const wrong = page("\n<p id={5}>One</p>");
+      expect(await types(wrong, page("\n<p>One</p>"))).toMatchObject({
+        status: "fail",
+        problems: [expect.stringMatching(/'number' is not assignable to type 'string'.*\(line 4\)/)],
+      });
+      expect(await types(wrong.replace("One", "Two"), wrong)).toMatchObject({ status: "pass" });
+    });
+  });
+
+  it("skips the types instead of failing when TypeScript can't be used", async () => {
+    fs.mkdirSync(path.join(root, "node_modules/typescript"), { recursive: true });
+    fs.writeFileSync(path.join(root, "node_modules/typescript/package.json"), JSON.stringify({ name: "typescript", version: "7.0.2", main: "index.js" }));
+    fs.writeFileSync(path.join(root, "node_modules/typescript/index.js"), `exports.version = "7.0.2";\n`);
+    const checks = await run("export default function Welcome() {\n  return <p>Hi</p>;\n}\n");
+    expect(checks.find((c) => c.id === "types")).toMatchObject({ status: "skipped", note: "types can't be checked with TypeScript 7.0.2; 7.1 or newer can" });
+  });
+
   it("reads a file again when it changed since the last type check", async () => {
     fs.mkdirSync(path.join(root, "node_modules"));
     fs.symlinkSync(path.dirname(require.resolve("typescript/package.json")), path.join(root, "node_modules/typescript"));

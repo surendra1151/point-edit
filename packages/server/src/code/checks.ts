@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
 import type * as t from "@babel/types";
 import type * as TS from "typescript";
@@ -388,8 +389,36 @@ function projectRequire(root: string) {
  */
 const parsedFiles = new Map<string, { stamp: string; file: TS.SourceFile }>();
 
+/** Parsed project settings: the compiler options, and the files that declare global types. */
+type Project = { path: string; options: TS.CompilerOptions; declarations: string[] };
+
+/**
+ * The tsconfig that covers `target`. Vite's own template has a tsconfig.json
+ * with no settings, only references to tsconfig.app.json and
+ * tsconfig.node.json, so those are looked through too.
+ */
+function projectOf(ts: typeof TS, target: string): Project | null {
+  const seen = new Set<string>();
+  const open = (configPath: string): { project: Project; covers: boolean } | null => {
+    if (seen.has(configPath) || !ts.sys.fileExists(configPath)) return null;
+    seen.add(configPath);
+    const { config } = ts.readConfigFile(configPath, ts.sys.readFile);
+    const parsed = ts.parseJsonConfigFileContent(config, ts.sys, path.dirname(configPath), undefined, configPath);
+    const names = parsed.fileNames.map((f) => path.normalize(f));
+    const project = { path: configPath, options: parsed.options, declarations: names.filter((f) => /\.d\.[cm]?ts$/.test(f)) };
+    if (names.includes(target)) return { project, covers: true };
+    for (const reference of parsed.projectReferences ?? []) {
+      const found = open(ts.resolveProjectReferencePath(reference));
+      if (found?.covers) return found;
+    }
+    return { project, covers: false };
+  };
+  const nearest = ts.findConfigFile(path.dirname(target), ts.sys.fileExists, "tsconfig.json");
+  return (nearest && open(nearest)?.project) || null;
+}
+
 /** New TypeScript errors in the changed file, checked with the project's own compiler and tsconfig. */
-function typeCheck(input: CheckInput): Check {
+async function typeCheck(input: CheckInput): Promise<Check> {
   if (!/\.tsx?$/.test(input.file)) return skipped("types", "not a TypeScript file");
   let ts: typeof TS;
   try {
@@ -397,15 +426,85 @@ function typeCheck(input: CheckInput): Check {
   } catch {
     return skipped("types", "no TypeScript in this project");
   }
-  const dir = path.dirname(input.absolute);
-  const configPath = ts.findConfigFile(dir, ts.sys.fileExists, "tsconfig.json");
-  let options: TS.CompilerOptions = { jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true };
-  if (configPath) {
-    const config = ts.readConfigFile(configPath, ts.sys.readFile);
-    options = ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(configPath)).options;
+  try {
+    // From version 7 the package holds only its version; the compiler is a program of its own.
+    return typeof ts.createProgram === "function" ? checkWithCompiler(ts, input) : await checkWithNative(ts.version, input);
+  } catch (err) {
+    return skipped("types", `TypeScript couldn't run: ${err instanceof Error ? err.message : String(err)}`);
   }
-  options = { ...options, noEmit: true, skipLibCheck: true, incremental: false, composite: false };
+}
+
+/** The part of TypeScript 7's API used here. */
+type NativeDiagnostic = { category: number; text: string; startPosition?: { line: number } };
+type NativeProgram = {
+  getConfigFileNames(): Promise<readonly string[]>;
+  getSyntacticDiagnostics(file: string): Promise<readonly NativeDiagnostic[]>;
+  getSemanticDiagnostics(file: string): Promise<readonly NativeDiagnostic[]>;
+};
+type NativeApi = {
+  createSnapshot(options: { openFiles: string[]; fileSystem: unknown }): Promise<{
+    operation: { openedFiles: { project: { program: NativeProgram } }[] };
+    dispose(): Promise<void>;
+  }>;
+  close(): Promise<void>;
+};
+const NATIVE_ERROR = 1;
+const NATIVE_TIMEOUT_MS = 20_000;
+
+/** TypeScript 7.1 and newer. It finds the right tsconfig itself, references included. */
+async function checkWithNative(version: string, input: CheckInput): Promise<Check> {
+  const load = (name: string) => import(pathToFileURL(projectRequire(input.root).resolve(name)).href);
+  let API: new (options: { cwd: string }) => NativeApi;
+  let layer: (files: [string, string][]) => unknown;
+  try {
+    ({ API } = await load("typescript/async"));
+    ({ createFileSystemLayer: layer } = await load("typescript/fs"));
+  } catch {
+    return skipped("types", `types can't be checked with TypeScript ${version}; 7.1 or newer can`);
+  }
+  const api = new API({ cwd: input.root });
+  let config: string | undefined;
+  const diagnose = async (content: string): Promise<Findings> => {
+    const snapshot = await api.createSnapshot({
+      openFiles: [input.absolute],
+      fileSystem: layer([...(input.extraFiles ?? []), [input.absolute, content]]),
+    });
+    try {
+      const { program } = snapshot.operation.openedFiles[0].project;
+      [config] = await program.getConfigFileNames();
+      const findings: Findings = new Map();
+      for (const d of [...(await program.getSyntacticDiagnostics(input.absolute)), ...(await program.getSemanticDiagnostics(input.absolute))]) {
+        if (d.category !== NATIVE_ERROR) continue;
+        findings.set(d.text, [...(findings.get(d.text) ?? []), (d.startPosition?.line ?? -1) + 1]);
+      }
+      return findings;
+    } finally {
+      await snapshot.dispose();
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("it took too long")), NATIVE_TIMEOUT_MS);
+  });
+  try {
+    const problems = await Promise.race([
+      (async () => introduced(await diagnose(input.before), await diagnose(input.after)))(),
+      late,
+    ]);
+    return check("types", problems, config ? path.relative(input.root, config) : "default options");
+  } finally {
+    clearTimeout(timer);
+    // Its program would otherwise stay open; a failure to close it doesn't change the result.
+    await api.close().catch(() => {});
+  }
+}
+
+/** TypeScript 6 and older. */
+function checkWithCompiler(ts: typeof TS, input: CheckInput): Check {
   const target = path.normalize(input.absolute);
+  const project = projectOf(ts, target);
+  let options: TS.CompilerOptions = project?.options ?? { jsx: ts.JsxEmit.ReactJSX, strict: true };
+  options = { ...options, noEmit: true, skipLibCheck: true, incremental: false, composite: false };
   const settings = `${ts.version} ${JSON.stringify(options)}`;
 
   const diagnose = (content: string, old?: TS.Program) => {
@@ -428,7 +527,7 @@ function typeCheck(input: CheckInput): Check {
     host.readFile = (name) => virtual(name) ?? readFile(name);
     const fileExists = host.fileExists.bind(host);
     host.fileExists = (name) => virtual(name) !== undefined || fileExists(name);
-    const program = ts.createProgram({ rootNames: [target], options, host, oldProgram: old });
+    const program = ts.createProgram({ rootNames: [target, ...(project?.declarations ?? [])], options, host, oldProgram: old });
     const sf = program.getSourceFile(target);
     const diags = sf ? [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)] : [];
     const findings: Findings = new Map();
@@ -442,17 +541,13 @@ function typeCheck(input: CheckInput): Check {
     }
     return { program, findings };
   };
-  try {
-    const before = diagnose(input.before);
-    const after = diagnose(input.after, before.program);
-    return check(
-      "types",
-      introduced(before.findings, after.findings),
-      configPath ? path.relative(input.root, configPath) : "default options",
-    );
-  } catch (err) {
-    return skipped("types", `TypeScript couldn't run: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  const before = diagnose(input.before);
+  const after = diagnose(input.after, before.program);
+  return check(
+    "types",
+    introduced(before.findings, after.findings),
+    project ? path.relative(input.root, project.path) : "default options",
+  );
 }
 
 type EslintMessage = { ruleId: string | null; message: string; severity: number; line: number };
@@ -527,7 +622,7 @@ export async function runChecks(input: CheckInput): Promise<Check[]> {
 
   return [
     check("parse", []),
-    typeCheck(input),
+    await typeCheck(input),
     await lint(input),
     check("react", introduced(reactFindings(beforeAst), reactFindings(afterAst))),
     check("safety", safety),
