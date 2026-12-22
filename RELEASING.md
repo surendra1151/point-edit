@@ -44,6 +44,8 @@ npm publish ./dist/beta/point-edit-0.1.0-beta.1.tgz --access public --tag beta
 npm run beta:registry
 ```
 
+On the first release npm also assigned latest when replacing its staging placeholder. The registry check warns in this case and fails if a stable version exists alongside a beta tagged latest. Keep publishing prereleases with the explicit beta tag.
+
 If publication stops midway, compare `npm view PACKAGE@VERSION dist.integrity` with the manifest before resuming at the first missing package. Never overwrite an existing version. If contents differ, cut a new coordinated beta. Deprecate any broken version with a specific upgrade message.
 
 ## 4. Verify the public path and deploy
