@@ -1,8 +1,27 @@
-# Point-and-Edit 0.1.0-beta.1
+# Point-and-Edit 0.1.0-beta.2
 
 Point-and-Edit is an MIT-licensed visual editor for existing React and Vite apps. Select an element in the browser, see the component that rendered it and diagnose a layout problem. Preview a fix and review the source change in Git.
 
-This is the first public release. npm also assigned the latest tag to this beta. Use the explicit beta channel for testing.
+Update to this version if you use TypeScript 7. In the first beta, edits on the canvas failed there.
+
+## Fixed
+
+- Edits work in apps with TypeScript 7.1, which new Vite apps can install.
+- In apps made from Vite's template, adding an element is no longer refused, and real type errors are caught.
+- In a draft, elements and components can go before or after one of your own components.
+- The hover outline goes away when the pointer leaves the page.
+- In the change review, the red and green rows reach the end of long lines.
+
+## Update
+
+Keep all Point-and-Edit packages on the same version.
+
+```sh
+npm install -D @point-edit/vite-plugin@beta
+npm install @point-edit/react@beta
+```
+
+There is no stable version yet, so npm also gives a beta to installs that name no version. Use the explicit beta channel.
 
 ## Try it
 
