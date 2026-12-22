@@ -1,0 +1,15 @@
+{
+  "name": "point-edit",
+  "version": "0.1.0-beta.1",
+  "description": "Set up Point-and-Edit in a React and Vite project",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://surendra1151.github.io/point-edit/",
+  "bugs": { "url": "https://github.com/surendra1151/point-edit/issues" },
+  "publishConfig": { "access": "public" },
+  "bin": { "point-edit": "./cli.mjs" },
+  "files": ["cli.mjs", "setup.mjs", "LICENSE"],
+  "repository": { "type": "git", "url": "git+https://github.com/surendra1151/point-edit.git", "directory": "packages/cli" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "@babel/parser": "^7.29.0", "@babel/traverse": "^7.29.0" }
+}

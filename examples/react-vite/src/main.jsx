@@ -1,0 +1,11 @@
+import { createRoot } from "react-dom/client";
+import { PointEdit } from "@point-edit/react";
+import App from "./App";
+import "./style.css";
+
+createRoot(document.getElementById("root")).render(
+  <>
+    <App />
+    <PointEdit />
+  </>,
+);

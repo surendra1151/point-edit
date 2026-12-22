@@ -1,0 +1,52 @@
+body {
+  background: #ecf1ff;
+  color: #162654;
+  font: 16px/1.5 system-ui;
+}
+main {
+  max-width: 420px;
+  margin: 10vh auto;
+  padding: 36px;
+  border-radius: 26px;
+  background: white;
+  box-shadow: 0 18px 65px #18284f12;
+}
+small {
+  letter-spacing: 0.15em;
+  color: #4e52c9;
+  font-weight: 700;
+}
+h1 {
+  letter-spacing: -0.05em;
+  margin: 10px 0;
+}
+progress,
+input {
+  accent-color: #5455df;
+}
+progress {
+  width: 100%;
+}
+p,
+footer {
+  color: #56617b;
+  font-size: 14px;
+}
+label {
+  display: flex;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid #e2e6f1;
+  cursor: pointer;
+}
+label:has(:checked) {
+  text-decoration: line-through;
+  color: #56617b;
+}
+input {
+  width: 18px;
+  height: 18px;
+}
+footer {
+  margin-top: 30px;
+}

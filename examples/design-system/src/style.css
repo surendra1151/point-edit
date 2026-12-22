@@ -1,0 +1,56 @@
+:root {
+  --brand: #a03924;
+  --paper: #fbf6ed;
+  --ink: #34281f;
+  --radius: 10px;
+}
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.6 system-ui;
+}
+main {
+  margin: 14vh auto;
+  max-width: 600px;
+  padding: 24px;
+}
+small {
+  letter-spacing: 0.15em;
+  font-weight: 700;
+  color: var(--brand);
+}
+h1 {
+  font:
+    normal clamp(38px, 6vw, 64px)/1.05 Georgia,
+    serif;
+  letter-spacing: -0.05em;
+  margin: 20px 0 36px;
+}
+section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+button {
+  border: 1px solid var(--brand);
+  border-radius: var(--radius);
+  padding: 12px 22px;
+  font: inherit;
+  cursor: pointer;
+}
+.primary {
+  background: var(--brand);
+  color: white;
+}
+.secondary {
+  background: transparent;
+  color: var(--brand);
+}
+p {
+  color: var(--brand);
+}
+footer {
+  border-top: 1px solid #dacbbb;
+  padding-top: 18px;
+  margin-top: 56px;
+}

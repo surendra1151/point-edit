@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { allowClipboard, copied } from "./clipboard";
 
 // These tests write real files in the playground and put them back afterwards.
-const FILE = path.resolve(import.meta.dirname, "../apps/playground/src/components/Settings.tsx");
+const FILE = path.resolve(process.env.PE_TEST_APP!, "src/components/Settings.tsx");
 const original = fs.readFileSync(FILE, "utf8");
 
 test.describe.configure({ mode: "serial" });
@@ -224,8 +224,7 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
 });
 
 test.describe("starting Claude Code from the panel", () => {
-  // Only the config's own server has the stand-in; a dev server that's already running would start the real one.
-  test.skip(!process.env.CI, "needs the test's own dev server (CI=1)");
+  // Playwright always starts an isolated server with the stand-in agent.
   // After a failure it may still be working, and would edit the file under the next test.
   test.afterEach(async ({ page }) => {
     await page.request.post("/__point-edit/agent", { data: { action: "stop" } });
@@ -287,7 +286,7 @@ test.describe("starting Claude Code from the panel", () => {
 });
 
 test("a part placed freely lands where the guides showed it, can be dragged on, and undoes", async ({ page }) => {
-  const file = path.resolve(import.meta.dirname, "../apps/playground/src/components/Welcome.tsx");
+  const file = path.resolve(process.env.PE_TEST_APP!, "src/components/Welcome.tsx");
   const before = fs.readFileSync(file, "utf8");
   try {
     await page.goto("/?pointedit");

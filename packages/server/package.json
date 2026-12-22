@@ -1,6 +1,6 @@
 {
   "name": "@point-edit/server",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.1",
   "license": "MIT",
   "description": "Point-and-Edit AI handler: turns an element and a request into a validated style patch",
   "keywords": [
@@ -48,7 +48,7 @@
     "@babel/traverse": "^7.29.18",
     "@babel/types": "^7.29.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@point-edit/core": "0.1.0",
+    "@point-edit/core": "0.1.0-beta.1",
     "zod": "^4.1.0"
   },
   "devDependencies": {

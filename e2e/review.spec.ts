@@ -47,6 +47,9 @@ test("Send for review shows what changed, then opens a pull request", async ({ p
   await expect(dialog.getByRole("alert")).toContainText("changed after you opened this");
   await expect(dialog.getByText("+newer title")).toBeVisible();
   await expect(dialog.getByText("Also has edits made outside Point-and-Edit")).toBeVisible();
+  const mixed = dialog.getByRole("checkbox", { name: /Welcome.tsx/ });
+  await expect(mixed).not.toBeChecked();
+  await mixed.check();
   await expect(dialog.getByRole("textbox", { name: "Note for the reviewer (optional)" })).toHaveValue("New headline");
   await dialog.getByRole("button", { name: "Open pull request" }).click();
 

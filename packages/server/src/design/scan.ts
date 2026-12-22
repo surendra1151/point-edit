@@ -349,7 +349,8 @@ export function createScanner(root: string) {
       const facts = factsOf(file);
       return facts ? [{ file, facts }] : [];
     });
-    for (const file of cache.keys()) if (!files.includes(file)) cache.delete(file);
+    const present = new Set(files);
+    for (const file of cache.keys()) if (!present.has(file)) cache.delete(file);
 
     // ── Components and who renders them ──
     const components: Scan["components"] = all.flatMap(({ file, facts }) =>

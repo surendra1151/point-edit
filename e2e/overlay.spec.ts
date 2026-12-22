@@ -363,8 +363,13 @@ test.describe("Freeze, canvas and voice", () => {
   test("F stops the canvas loop and starts it again; the overlay keeps working", async ({ page }) => {
     await open(page);
     await expect.poll(() => frames(page)).toBeGreaterThan(0);
+    // Freeze intercepts new requests. Drain the frame queued before the shortcut
+    // through the original scheduler before measuring the stationary interval.
+    const scheduler = await page.evaluateHandle(() => window.requestAnimationFrame.bind(window));
     await page.keyboard.press("f");
     await expect(page.getByText("Frozen", { exact: true })).toBeVisible();
+    await scheduler.evaluate((raf) => new Promise<number>((resolve) => raf(resolve)));
+    await scheduler.dispose();
     const held = await frames(page);
     await page.waitForTimeout(300);
     expect(await frames(page)).toBe(held);

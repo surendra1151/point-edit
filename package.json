@@ -7,15 +7,29 @@
     "packages/server",
     "packages/vite-plugin",
     "packages/react",
-    "apps/playground"
+    "apps/playground",
+    "packages/cli",
+    "apps/docs",
+    "examples/*"
   ],
   "scripts": {
     "dev": "npm run dev -w playground",
     "build": "npm run build -w @point-edit/core && npm run build -w @point-edit/server && npm run build -w @point-edit/vite-plugin && npm run build -w @point-edit/react",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",
-    "test:e2e": "playwright test",
-    "size": "node scripts/size.mjs"
+    "test:e2e": "npm run build && node scripts/e2e.mjs",
+    "test:production": "npm run build -w playground && node scripts/check-production.mjs",
+    "test:consumer": "node scripts/consumer.mjs",
+    "size": "node scripts/size.mjs",
+    "docs": "vite apps/docs",
+    "docs:build": "vite build apps/docs",
+    "cli": "node packages/cli/cli.mjs",
+    "examples:build": "npm run build -w examples/react-vite -w examples/react-tailwind -w examples/design-system",
+    "test:onboarding": "node scripts/onboarding.mjs",
+    "pack:beta": "node scripts/clean-build.mjs && npm run build && node scripts/pack.mjs",
+    "docs:pages": "vite build apps/docs --base=/point-edit/ --mode pages",
+    "beta:check": "npm run pack:beta && node scripts/beta.mjs dry-run",
+    "beta:registry": "node scripts/beta.mjs registry"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
