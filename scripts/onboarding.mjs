@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
 import { assertExcluded } from "./check-production.mjs";
@@ -10,6 +11,14 @@ import { plan } from "../packages/cli/setup.mjs";
 const browser = await chromium.launch();
 const errors = [];
 const base = process.argv.includes("--pages") ? "/point-edit/" : "/";
+
+/** Closes something, but never waits on it for long: a shutdown that got stuck once held CI until its time limit. */
+async function close(what, closing) {
+  let timer;
+  const late = new Promise(done => { timer = setTimeout(done, 10000, "late"); });
+  if (await Promise.race([closing, late]) === "late") console.warn(`${what} didn't close within 10 seconds; leaving it.`);
+  clearTimeout(timer);
+}
 
 /** Serves the built docs like GitHub Pages does: under the base path, with "/page" answered by page.html. */
 async function serveDocs() {
@@ -21,7 +30,7 @@ async function serveDocs() {
     const file = name && [name, name + ".html"].map(f => path.join(root, f)).find(f => f.startsWith(root + path.sep) && fs.statSync(f, { throwIfNoEntry: false })?.isFile());
     if (!file) return res.writeHead(404).end();
     res.writeHead(200, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream" });
-    fs.createReadStream(file).pipe(res);
+    pipeline(fs.createReadStream(file), res, () => {}); // A page left early drops its downloads.
   });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   return { url: `http://127.0.0.1:${server.address().port}${base}`, close: () => server.close() };
@@ -71,7 +80,7 @@ async function checkDocs() {
     await old.getByRole("heading", { name: "Set up AI", level: 1 }).waitFor();
     console.log("Passed apps/docs");
   } finally {
-    await context.close();
+    await close("The docs page", context.close());
     site.close();
   }
 }
@@ -88,7 +97,7 @@ async function visit(folder, check) {
     await page.close();
     console.log("Passed", folder);
   } finally {
-    await server.close();
+    await close(`The ${folder} server`, server.close());
   }
 }
 
@@ -113,6 +122,10 @@ try {
     });
   }
   assert.deepEqual(errors,[]);
-} finally {
-  await browser.close();
+  console.log("All onboarding checks passed");
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
 }
+await close("The browser", browser.close());
+process.exit(); // With the result above; this also ends a browser that didn't close.
