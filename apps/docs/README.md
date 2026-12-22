@@ -14,7 +14,7 @@ The build stops if a link between pages is broken.
 
 ## Pictures
 
-Pictures are in `public/shots` and clips in `public/clips`. They show the real interface, so take new ones when it changes. Keep pictures as WebP and clips under 500 KB. The launch video, `clips/launch.mp4`, is the exception; the main README links to it too, so keep it under 10 MB.
+Pictures are in `public/shots` and clips in `public/clips`. They show the real interface, so take new ones when it changes. Keep pictures as WebP and clips under 500 KB. The launch video, `clips/launch.mp4`, on the home page, is the exception.
 
 ## Check and publish
 
