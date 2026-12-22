@@ -22,13 +22,13 @@
     "test:production": "npm run build -w playground && node scripts/check-production.mjs",
     "test:consumer": "node scripts/consumer.mjs",
     "size": "node scripts/size.mjs",
-    "docs": "vite apps/docs",
-    "docs:build": "vite build apps/docs",
+    "docs": "npm run dev -w pe-docs",
+    "docs:build": "npm run build -w pe-docs",
     "cli": "node packages/cli/cli.mjs",
     "examples:build": "npm run build -w examples/react-vite -w examples/react-tailwind -w examples/design-system",
     "test:onboarding": "node scripts/onboarding.mjs",
     "pack:beta": "node scripts/clean-build.mjs && npm run build && node scripts/pack.mjs",
-    "docs:pages": "vite build apps/docs --base=/point-edit/ --mode pages",
+    "docs:pages": "npm run build -w pe-docs -- --base /point-edit/",
     "beta:check": "npm run pack:beta && node scripts/beta.mjs dry-run",
     "beta:registry": "node scripts/beta.mjs registry"
   },
@@ -36,6 +36,12 @@
     "@playwright/test": "^1.65.2",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
+    "vitepress": "^1.6.4",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "vitepress": {
+      "vite": "^6.4.6"
+    }
   }
 }

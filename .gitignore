@@ -13,3 +13,7 @@ dist
 test-results/
 playwright-report/
 apps/pe-e2e-*/
+
+# Docs build
+apps/docs/.vitepress/cache/
+apps/docs/.vitepress/dist/

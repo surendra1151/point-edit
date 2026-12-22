@@ -1,0 +1,31 @@
+# Known limits
+
+Point-and-Edit is in beta. This is what it can't do yet.
+
+## Where it runs
+
+- **React and Vite only.** Next.js, Remix with other bundlers, Vue and Svelte aren't supported.
+- **Tested** in Chromium on macOS and Linux, and in Firefox and Safari's engine on macOS.
+- **Windows** isn't tested.
+
+## What it can't select
+
+- Shapes inside a `<canvas>` or a 3D scene.
+- Exact elements from libraries, or from styled components in another file. You get the nearest component.
+
+## What it can't write
+
+- Class names put together while the app runs.
+- Parts repeated from a list, and text that comes from data.
+- Styles in a separate stylesheet. The AI or your editor can still change those files.
+
+## Known bugs
+
+- After you resize a part, its canvas preview may not show the new size until you open it again. The code is right.
+- Diagnose doesn't report plain CSS padding that overrides Tailwind's `px-` and `py-` classes.
+
+## Undo
+
+- It ends when the dev server restarts.
+- A tab remembers its last 30 writes.
+- A crash or power cut during a write to several files can leave some of them changed. Keep a Git commit to go back to.

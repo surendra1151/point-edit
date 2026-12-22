@@ -1,19 +1,85 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { chromium } from "@playwright/test";
-import { createServer, preview } from "vite";
+import { createServer } from "vite";
 import { assertExcluded } from "./check-production.mjs";
 import { plan } from "../packages/cli/setup.mjs";
 
 const browser = await chromium.launch();
 const errors = [];
-async function visit(folder, check) {
-  const root = path.resolve(folder);
-  const options = { host: "127.0.0.1", port: 0 };
-  const docs = folder === "apps/docs";
-  const server = docs ? await preview({ root, base: process.argv.includes("--pages") ? "/point-edit/" : "/", preview: options }) : await createServer({root,server: options});
+const base = process.argv.includes("--pages") ? "/point-edit/" : "/";
+
+/** Serves the built docs like GitHub Pages does: under the base path, with "/page" answered by page.html. */
+async function serveDocs() {
+  const root = path.resolve("apps/docs/dist");
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".webp": "image/webp", ".mp4": "video/mp4", ".woff2": "font/woff2" };
+  const server = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url, "http://localhost");
+    const name = pathname.startsWith(base) ? decodeURIComponent(pathname.slice(base.length)) || "index.html" : null;
+    const file = name && [name, name + ".html"].map(f => path.join(root, f)).find(f => f.startsWith(root + path.sep) && fs.statSync(f, { throwIfNoEntry: false })?.isFile());
+    if (!file) return res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream" });
+    fs.createReadStream(file).pipe(res);
+  });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  return { url: `http://127.0.0.1:${server.address().port}${base}`, close: () => server.close() };
+}
+
+async function checkDocs() {
+  const site = await serveDocs();
+  const context = await browser.newContext();
   try {
-    if (!docs) await server.listen();
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("response", response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+
+    await page.goto(site.url);
+    await page.getByRole("heading", { name: /Your application is your editor/ }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.classList.contains("dark")), "The docs open dark, like Dev Mode");
+
+    // Every page in the menu, on a desktop and a phone: it opens by its address, fits, and its pictures load.
+    await page.goto(site.url + "start/install");
+    const links = await page.locator(".VPSidebar a").evaluateAll(all => all.map(a => a.href));
+    assert.ok(links.length > 25, `The menu lists ${links.length} pages`);
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const link of links) {
+        await page.goto(link);
+        await page.locator("main h1").waitFor();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${link} is wider than ${width}px`);
+        const broken = await page.locator("main img").evaluateAll(all => Promise.all(all.map(img => { img.loading = "eager"; return img.decode().then(() => null, () => img.src); })));
+        assert.deepEqual(broken.filter(Boolean), []);
+        const missing = await page.locator("main a[href^='#']").evaluateAll(all => all.map(a => decodeURIComponent(a.hash.slice(1))).filter(id => id && !document.getElementById(id)));
+        assert.deepEqual(missing, [], link);
+      }
+    }
+
+    // Search reads whole pages, not only titles.
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.getByRole("button", { name: /Search/ }).first().click();
+    await page.locator("#localsearch-input").fill("CODEOWNERS");
+    await page.locator("#localsearch-list a").first().click();
+    await page.waitForURL("**/teams/send-for-review*");
+
+    // Addresses of the old one-page site still work.
+    const old = await context.newPage();
+    await old.goto(site.url + "#ai");
+    await old.waitForURL("**/ai/setup");
+    await old.getByRole("heading", { name: "Set up AI", level: 1 }).waitFor();
+    console.log("Passed apps/docs");
+  } finally {
+    await context.close();
+    site.close();
+  }
+}
+
+async function visit(folder, check) {
+  const server = await createServer({ root: path.resolve(folder), server: { host: "127.0.0.1", port: 0 } });
+  try {
+    await server.listen();
     const page = await browser.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", error => errors.push(error.message));
@@ -22,39 +88,12 @@ async function visit(folder, check) {
     await page.close();
     console.log("Passed", folder);
   } finally {
-    if (server.close) await server.close();
-    else server.httpServer.close();
+    await server.close();
   }
 }
 
 try {
-  await visit("apps/docs", async (page) => {
-    for (const width of [1280, 375]) {
-      await page.setViewportSize({width,height:820});
-      await page.getByRole("heading",{name:"Edit React where it runs."}).waitFor();
-      if (process.env.PE_CAPTURE) await page.screenshot({path:path.join(process.env.PE_CAPTURE, "docs-"+width+".png")});
-      await page.getByText("Reserve a seat").click();
-      await page.getByText("EventCard.tsx:9").waitFor();
-      await page.getByText("Preview in blue").click();
-      await page.getByText("Undo preview").click();
-      const beta = page.getByRole("button", { name: "npm beta", exact: true });
-      assert.equal(await beta.getAttribute("aria-pressed"), String(process.argv.includes("--pages")));
-      await page.getByRole("button", { name: "From this repo" }).click();
-      await beta.click();
-      await page.getByText(/npx point-edit@beta init/).waitFor();
-      await page.getByLabel("Search docs").click();
-      await page.getByLabel("Search pages").fill("diagnose");
-      await page.keyboard.press("Enter");
-      await page.getByRole("heading",{name:"Inspect & diagnose"}).waitFor();
-      for (const link of await page.locator("nav a").all()) {
-        if (width < 940) await page.getByLabel("Toggle navigation").click();
-        await link.click();
-        await page.waitForURL("**/"+await link.getAttribute("href"));
-        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),page.url());
-      }
-      await page.locator(".brand").click();
-    }
-  });
+  await checkDocs();
   for (const [name, button, result] of [
     ["react-vite","Review the launch email","2 of 3 complete"],
     ["react-tailwind","Reserve a spot","Release my spot"],
