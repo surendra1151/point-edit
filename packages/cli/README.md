@@ -1,6 +1,6 @@
 # point-edit
 
-Configure Point-and-Edit in a React + Vite app. After the beta is published, run these from the directory containing the app's package.json.
+Configure Point-and-Edit in a React + Vite app. Run these from the directory containing the app's package.json.
 
 ```sh
 npx point-edit@beta init --dry-run
@@ -10,7 +10,7 @@ npx point-edit@beta doctor
 
 Review the proposed changes and confirm. Restart Vite and press **Shift+D**. No AI key is required.
 
-## Before publication
+## Local tarballs
 
 From a checkout of Point-and-Edit, run `npm ci` and `npm run pack:beta`. In a separate npm project, replace the path below with your checkout.
 

@@ -1,54 +1,61 @@
-# Publishing a version
+# Public beta runbook
 
-Publishing is done by hand, by someone with access to the `point-edit` organization on npm. All five packages go out together, with the same version.
+This release ships the CLI and four MIT packages together. Use Node 22 and npm 11. All public writes are explicit. Neither a push nor a PR publishes packages or deploys the site.
 
-These examples use the beta channel. Confirm the entire consumer matrix passes in CI. Reserve the latest tag for a stable release.
+## 1. Check ownership and source
 
-Check publishing access for the unscoped `point-edit` CLI separately. Before the first one: create the free `point-edit` organization on npm, and turn on two-factor sign-in for your account.
+- Sign in locally with `npm login`, then run `npm whoami` and `npm org ls point-edit`. Verify publish permission for the organization and the separate unscoped CLI. Set up npm two-factor authentication. An unpublished name is not a reservation.
+- In the repository’s [Pages settings](https://github.com/surendra1151/point-edit/settings/pages), select **GitHub Actions** as the source. The workflow uses the repository environment and GitHub’s deployment token. No external hosting credentials are needed.
+- For a new beta number, run `node scripts/version.mjs 0.1.0-beta.1` with the desired version and `npm install --package-lock-only`. Update the changelog, release notes and commands below.
+- Merge the reviewed code into main after CI passes, including all eight React/Vite install jobs. Use a fresh checkout of the exact merged commit. Review the Git diff and confirm a clean working tree. Keep local playground drafts, environment files and private planning documents out of the release.
 
-1. **Set the version** on a new branch, and write what changed in `CHANGELOG.md`, with the date:
+## 2. Rehearse without publishing
 
-   ```bash
-   node scripts/version.mjs 0.1.0-beta.1
-   npm install
-   ```
+```sh
+npm ci
+npm run beta:check
+npm run typecheck
+npm test
+npm run size
+npx playwright install chromium
+npm run test:production
+npm run examples:build
+npm run docs:build
+npm run test:onboarding
+npm run docs:pages
+node scripts/onboarding.mjs --pages
+node scripts/e2e.mjs --retries=0
+npm run test:consumer -- 18 5
+npm run test:consumer -- 19 8
+```
 
-2. **Merge it** as a pull request, once its checks pass. Then get that exact code:
+The beta check builds the library, packs all workspaces intended for distribution, rehearses npm publication offline, checks package files and writes sizes and integrity values to `dist/beta/manifest.json`. Review the archive contents. Consumer tests use local archives in temporary projects. Neither check proves registry ownership.
 
-   ```bash
-   git switch main && git pull && git status
-   ```
+## 3. Publish the reviewed archives
 
-   `git status` should list no changes: what's on your disk is what gets published.
+From that same checkout use the exact files below, in order. Wait for each success. Stop on an error. Complete any npm approval prompts locally. Do not use a bare publish command or the latest tag.
 
-3. **Build, test and rehearse.** The last command publishes nothing; it lists what would go out:
+```sh
+npm publish ./dist/beta/point-edit-core-0.1.0-beta.1.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-server-0.1.0-beta.1.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-vite-plugin-0.1.0-beta.1.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-react-0.1.0-beta.1.tgz --access public --tag beta
+npm publish ./dist/beta/point-edit-0.1.0-beta.1.tgz --access public --tag beta
+npm run beta:registry
+```
 
-   ```bash
-   npm ci && npm run build && npm run typecheck && npm test && npm run size
-   npx playwright install chromium
-   npm run docs:build && npm run examples:build && npm run test:onboarding
-   npm run test:production
-   node scripts/e2e.mjs --retries=0
-   npm run test:consumer -- 18 5
-   npm run test:consumer -- 19 8
-   npm publish --tag beta --dry-run -w @point-edit/core -w @point-edit/server -w @point-edit/vite-plugin -w @point-edit/react -w point-edit
-   ```
+If publication stops midway, compare `npm view PACKAGE@VERSION dist.integrity` with the manifest before resuming at the first missing package. Never overwrite an existing version. If contents differ, cut a new coordinated beta. Deprecate any broken version with a specific upgrade message.
 
-4. **Publish**, in this order, since each needs the ones before it. A published version can't be changed, or its number used again:
+## 4. Verify the public path and deploy
 
-   ```bash
-   npm login
-   npm publish --tag beta -w @point-edit/core
-   npm publish --tag beta -w @point-edit/server
-   npm publish --tag beta -w @point-edit/vite-plugin
-   npm publish --tag beta -w @point-edit/react
-   npm publish --tag beta -w point-edit
-   ```
+1. From a separate React + Vite starter, run `npx point-edit@beta init --dry-run`, then `npx point-edit@beta init` and `npx point-edit@beta doctor`. Start Vite, open Shift+D and confirm the default production build excludes the overlay.
+2. Run [Publish beta documentation](https://github.com/surendra1151/point-edit/actions/workflows/pages.yml) on main. It checks all five public beta tags and deploys only `apps/docs/dist`. Check the [site](https://surendra1151.github.io/point-edit/), search, install instructions and example links.
+3. Tag the exact tested commit and create a GitHub prerelease with the checked-in notes.
 
-5. **Tag it**, then try it in a new app:
+```sh
+git tag v0.1.0-beta.1
+git push origin v0.1.0-beta.1
+gh release create v0.1.0-beta.1 --verify-tag --prerelease --title "Point-and-Edit 0.1.0-beta.1" --notes-file RELEASE-NOTES.md
+```
 
-   ```bash
-   git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1
-   ```
-
-If a version turns out broken, publish a fixed one and mark the old one: `npm deprecate @point-edit/react@0.1.0-beta.1 "Use 0.1.0-beta.2"`.
+For a docs regression, revert the affected docs commit through review and run the workflow again on main. The npm channel is independent of the website deployment.

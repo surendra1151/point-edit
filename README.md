@@ -25,7 +25,7 @@ Open Vite’s local URL, press **Shift+D**, then **C** from the canvas. Select t
 
 - Run `npm run docs` for the [interactive documentation](apps/docs).
 - Try [all three example applications](examples) or run `npm run dev` for the full dashboard.
-- To install in a separate project **before npm publication**, run `npm run pack:beta` and follow the [local CLI guide](packages/cli#before-publication).
+- To install in a separate project **from local tarballs**, run `npm run pack:beta` and follow the [local CLI guide](packages/cli#local-tarballs).
 
 ## Packages
 
@@ -40,7 +40,7 @@ Open Vite’s local URL, press **Shift+D**, then **C** from the canvas. Select t
 
 ## Usage
 
-These commands target the npm beta channel once published. To try the unpublished build now, follow [Development](#development). Use the same version of both packages and import the React package by name. A production alias pointing directly at the overlay source bypasses the plugin’s package substitution.
+These commands target the npm beta channel. If the packages are unavailable, use the [local build](packages/cli#local-tarballs). Use the same version of both packages and import the React package by name. A production alias pointing directly at the overlay source bypasses the plugin’s package substitution.
 
 ```bash
 npx point-edit@beta init --dry-run

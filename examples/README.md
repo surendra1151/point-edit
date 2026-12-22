@@ -10,4 +10,4 @@ Use Node 22. From the repository root, run `npm ci` and `npm run build`, then pi
 
 Open the printed local URL. Press Shift+D for Dev Mode and C from the canvas for the live page. No key is needed. Edits here can change the actual example files. Review the diff and undo before restarting Vite.
 
-Run `npm run examples:build` to build all three production apps. To copy one outside this workspace before publication, use the [CLI's local install](../packages/cli/README.md#before-publication) from the copied app.
+Run `npm run examples:build` to build all three production apps. To copy one outside this workspace before publication, use the [CLI's local install](../packages/cli/README.md#local-tarballs) from the copied app.

@@ -81,7 +81,7 @@ function Code({ children }) {
   );
 }
 function Setup() {
-  const [tab, set] = useState(0);
+  const [tab, set] = useState(import.meta.env.MODE === "pages" ? 1 : 0);
   return (
     <>
       <div className="tabs">
@@ -94,7 +94,7 @@ function Setup() {
       {tab ? (
         <>
           <p>
-            After the beta is published, run this in your React + Vite app. Review the proposed edits before confirming.
+            Use the npm beta channel in your React + Vite app. Review the proposed edits before confirming.
           </p>
           <Code>{"npx point-edit@beta init --dry-run\nnpx point-edit@beta init\nnpm run dev"}</Code>
         </>
@@ -205,7 +205,7 @@ function Content({ id }) {
             checkpoint.
           </p>
           <Setup />
-          <h2>Use the CLI before publication</h2>
+          <h2>Install from a local build</h2>
           <p>Run <code>npm run pack:beta</code> in this repository. In your separate npm app, set PE to the checkout path and run:</p>
           <Code>{'PE=/absolute/path/to/point-edit\nnode "$PE/packages/cli/cli.mjs" init --local "$PE/dist/beta"\nnode "$PE/packages/cli/cli.mjs" doctor'}</Code>
           <p>Keep the tarballs available for reinstalls. Local file references belong to your machine.</p>
@@ -221,7 +221,7 @@ function Content({ id }) {
           </p>
           <h2>Manual integration</h2>
           <p>
-            For custom configs or multiple roots, install these packages after publication and adapt the snippets to
+            For custom configs or multiple roots, install these beta packages and adapt the snippets to
             your existing files.
           </p>
           <Code>{"npm install -D @point-edit/vite-plugin@beta\nnpm install @point-edit/react@beta"}</Code>
@@ -378,9 +378,9 @@ function Content({ id }) {
             Server restarts expire in-memory history. Compare local changes in Git before restoring any files. If a file
             changed after review, reopen the diff.
           </p>
-          <h2>The beta is unavailable on npm</h2>
+          <h2>Cannot install the npm beta?</h2>
           <p>
-            Use the <a href="#examples">repository examples</a> until publication. No registry release is required to
+            Use the <a href="#examples">repository examples</a> to try the library locally. No registry release is required to
             run them.
           </p>
         </>

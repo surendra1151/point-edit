@@ -23,7 +23,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - run: npm run beta:check
       - run: npm run typecheck
       - run: npm test
       - name: Overlay size budget
@@ -33,6 +33,8 @@ jobs:
       - run: npm run docs:build
       - run: npm run examples:build
       - run: npm run test:onboarding
+      - run: npm run docs:pages
+      - run: node scripts/onboarding.mjs --pages
       - run: node scripts/e2e.mjs --retries=0
       - uses: actions/upload-artifact@v4
         if: failure()

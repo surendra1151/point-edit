@@ -11,7 +11,7 @@ async function visit(folder, check) {
   const root = path.resolve(folder);
   const options = { host: "127.0.0.1", port: 0 };
   const docs = folder === "apps/docs";
-  const server = docs ? await preview({ root, preview: options }) : await createServer({root,server: options});
+  const server = docs ? await preview({ root, base: process.argv.includes("--pages") ? "/point-edit/" : "/", preview: options }) : await createServer({root,server: options});
   try {
     if (!docs) await server.listen();
     const page = await browser.newPage();
@@ -37,7 +37,10 @@ try {
       await page.getByText("EventCard.tsx:9").waitFor();
       await page.getByText("Preview in blue").click();
       await page.getByText("Undo preview").click();
-      await page.getByText("npm beta").click();
+      const beta = page.getByRole("button", { name: "npm beta", exact: true });
+      assert.equal(await beta.getAttribute("aria-pressed"), String(process.argv.includes("--pages")));
+      await page.getByRole("button", { name: "From this repo" }).click();
+      await beta.click();
       await page.getByText(/npx point-edit@beta init/).waitFor();
       await page.getByLabel("Search docs").click();
       await page.getByLabel("Search pages").fill("diagnose");
