@@ -57,7 +57,7 @@ async function call(request: ApplyRequest): Promise<ApplyResponse> {
     });
     return ((await res.json().catch(() => null)) as ApplyResponse | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
   } catch {
-    return { ok: false, error: "Couldn't reach the dev server." };
+    return { ok: false, error: "Couldn't reach the dev server.", again: true };
   }
 }
 

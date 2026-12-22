@@ -51,7 +51,7 @@ type Props = {
   onUndone?: () => void;
 };
 
-async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoint = runtimeConfig().codeEndpoint): Promise<T | { ok: false; error: string }> {
+async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoint = runtimeConfig().codeEndpoint): Promise<T | { ok: false; error: string; again?: boolean; applyId?: string }> {
   if (!endpoint) return { ok: false, error: "Code changes need the Vite dev server (@point-edit/vite-plugin) with AI on." };
   try {
     const res = await fetch(endpoint, {
@@ -61,7 +61,7 @@ async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoi
     });
     return ((await res.json().catch(() => null)) as T | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
   } catch {
-    return { ok: false, error: "Couldn't reach the dev server." };
+    return { ok: false, error: "Couldn't reach the dev server.", again: true };
   }
 }
 
@@ -181,7 +181,10 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     setWrittenFile(file);
     setState({ stage: "writing", plan });
     const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId }, job?.endpoint);
+    const what = { what: plan.summary, endpoint: job?.endpoint ?? runtimeConfig().codeEndpoint ?? "" };
     if (!result.ok || result.action !== "write") {
+      // Still in the code: Cmd/Ctrl+Z can take it back.
+      if (!result.ok && result.applyId) rememberWrite({ applyId: result.applyId, ...what });
       setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
       return;
     }
@@ -189,6 +192,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     const broke = await pageBrokeAfterWrite(file);
     if (broke) {
       const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId }, job?.endpoint);
+      if (!undone.ok && undone.again) rememberWrite({ applyId: result.applyId, ...what });
       setState({
         stage: "error",
         error: undone.ok
@@ -200,7 +204,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     }
     const moved = job?.afterWrite ? await job.afterWrite().catch(() => []) : [];
     setState({ stage: "written", applyId: result.applyId, summary: plan.summary, layout: moved.length ? moved : undefined });
-    rememberWrite({ applyId: result.applyId, what: plan.summary, endpoint: job?.endpoint ?? runtimeConfig().codeEndpoint ?? "" });
+    rememberWrite({ applyId: result.applyId, ...what });
     onWritten(plan.summary);
   };
   /** For a coding agent instead of Write: the same reviewed diff, exactly. */
@@ -246,8 +250,8 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
   onUndoneRef.current = onUndone;
 
   const undo = async (applyId: string) => {
-    forgetWrite(applyId);
     const result = await post<CodeWriteResponse>({ action: "undo", applyId }, job?.endpoint);
+    if (result.ok || !result.again) forgetWrite(applyId);
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
     if (!result.ok) return;
     window.dispatchEvent(new Event("pe:written"));

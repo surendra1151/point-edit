@@ -6,6 +6,7 @@ import type { createApplyService } from "../apply.js";
 import { writeCodeChange } from "../codeChange.js";
 import { gitName, hashOf } from "../compose/share.js";
 import { editTarget, planChange } from "./change.js";
+import { writeFile } from "../files.js";
 import { createScanner } from "./scan.js";
 import { markNearDuplicates } from "./styles.js";
 import { readAppTheme } from "./theme.js";
@@ -131,7 +132,7 @@ export function createDesignService(
         });
       }
       const result = apply.undo(String(request.applyId));
-      return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result };
+      return "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result };
     }
     if (request.action !== "approve") return { ok: false, error: "Unknown action." };
     const { kind, name, file, approved } = request;
@@ -144,13 +145,13 @@ export function createDesignService(
         : found.styles.find((s) => s.kind === kind && s.name === name);
     if (!hit) return { ok: false, error: `${name} isn't in the code any more.` };
     const before = used.get(hit);
-    if (before) fs.rmSync(before.path, { force: true });
     if (approved) {
       const is = "hash" in hit ? hit.hash : hit.value;
       const entry: Stored = { kind, name, ...("hash" in hit && { file: hit.file }), is, by, at: today() };
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(fileOf(kind, name, entry.file), `${JSON.stringify(entry, null, 2)}\n`);
-    }
+      const file = fileOf(kind, name, entry.file);
+      writeFile(file, `${JSON.stringify(entry, null, 2)}\n`);
+      if (before && before.path !== file) fs.rmSync(before.path, { force: true });
+    } else if (before) fs.rmSync(before.path, { force: true });
     return { ok: true, system: read(found).system };
   }
 

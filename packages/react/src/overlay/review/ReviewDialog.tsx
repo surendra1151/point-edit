@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, GitPullRequest, Loader2 } from "lucide-react";
 import { teamLabel, type ReviewFile, type ReviewNote, type ReviewRequest, type ReviewResponse } from "@point-edit/core";
 import { runtimeConfig } from "../../config";
@@ -38,23 +38,40 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
 
-  useEffect(() => {
-    void ask({ action: "look" }).then((r) => {
-      if (!r.ok) return setStage({ is: "error", error: r.error });
-      if (r.action !== "look") return;
-      const next = { is: "ready" as const, base: r.base, team: r.team, files: r.files };
-      setReady(next);
-      setStage(next);
-      setPicked(new Set(r.files.map((f) => f.file)));
-      const first = r.files[0]?.file.split("/").pop()?.replace(/\.\w+$/, "");
-      setTitle(`${teamLabel(r.team)} team: ${first ? `changes to ${first}` : "requests"}`);
-    });
+  /** Changed between looking and sending: shown again, and nothing was sent. */
+  const [again, setAgain] = useState<{ error: string; files: string[] } | null>(null);
+
+  const look = useCallback(async (then?: (files: ReviewFile[], team: string) => void) => {
+    const r = await ask({ action: "look" });
+    if (!r.ok) return setStage({ is: "error", error: r.error });
+    if (r.action !== "look") return;
+    const next = { is: "ready" as const, base: r.base, team: r.team, files: r.files };
+    setReady(next);
+    setStage(next);
+    then?.(r.files, r.team);
   }, []);
+  useEffect(() => {
+    void look((files, team) => {
+      setPicked(new Set(files.map((f) => f.file)));
+      const first = files[0]?.file.split("/").pop()?.replace(/\.\w+$/, "");
+      setTitle(`${teamLabel(team)} team: ${first ? `changes to ${first}` : "requests"}`);
+    });
+  }, [look]);
 
   const notes = withRequests ? requests : [];
   const send = async () => {
     setStage({ is: "sending" });
-    const r = await ask({ action: "send", title, note, files: [...picked], requests: notes });
+    setAgain(null);
+    const files = (ready?.files ?? []).filter((f) => picked.has(f.file)).map(({ file, seen }) => ({ file, seen }));
+    const r = await ask({ action: "send", title, note, files, requests: notes });
+    if (!r.ok && r.changed) {
+      const { changed, error } = r;
+      // What was typed and picked stays; files that are gone from the list can't stay picked.
+      return look((now) => {
+        setPicked(new Set(now.map((f) => f.file).filter((f) => picked.has(f))));
+        setAgain({ error, files: changed });
+      });
+    }
     if (!r.ok) return setStage({ is: "error", error: r.error });
     if (r.action === "send") setStage({ is: "sent", kind: r.kind, url: r.url, opened: r.opened, branch: r.branch });
   };
@@ -93,6 +110,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
         )}
         {stage.is === "ready" && ready && (
           <>
+            {again && <p role="alert" className="text-amber-300">{again.error}</p>}
             {ready.files.length === 0 && requests.length === 0 && <p>Nothing to send yet. Change something, or keep a change, first.</p>}
             {ready.files.length > 0 && (
               <fieldset>
@@ -116,7 +134,10 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
                         <span className="font-mono">{f.file}</span>
                         <span className="text-white/55">{f.status}</span>
                       </label>
-                      <details className="ml-5">
+                      {f.mixed && (
+                        <p className="ml-5 text-amber-300">Also has edits made outside Point-and-Edit, or already sent. They go too, so check the diff.</p>
+                      )}
+                      <details className="ml-5" open={again?.files.includes(f.file) || undefined}>
                         <summary className="cursor-pointer text-white/55 hover:text-white/70">Diff</summary>
                         <DiffView diff={f.diff} />
                       </details>

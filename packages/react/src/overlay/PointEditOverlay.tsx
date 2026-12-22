@@ -1097,8 +1097,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const undoApplied = useCallback(
     async (applyId: string) => {
       setApplyState({ stage: "busy", label: "Restoring the files…" });
-      forgetWrite(applyId);
       const result = await undoApply(applyId);
+      if (result.ok || !result.again) forgetWrite(applyId);
       if (!result.ok || result.action !== "undo") {
         setApplyState({ stage: "idle" });
         notify(result.ok ? "Unexpected answer from the dev server." : result.error);

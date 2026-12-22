@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ApplyPlan, ApplyRequest, ApplyResponse, EditOutcome, ElementLook, LookAt, PlannedFile, SourceEdit } from "@point-edit/core";
 import { unifiedDiff } from "./diff.js";
+import { writeAll } from "./files.js";
 import { editSource, lookUp } from "./sourceEdit.js";
 
 /**
@@ -20,10 +21,14 @@ const inOrder = (changes: FileChange[], from: "before" | "after", to: "before" |
   const rank = (c: FileChange) => (c[from] === null ? 0 : c[to] === null ? 2 : 1);
   return [...changes].sort((a, b) => rank(a) - rank(b));
 };
-function put(file: string, text: string | null) {
-  if (text === null) return fs.rmSync(file);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
+/** All of them or none; what went wrong when it's none. */
+function put(changes: FileChange[], from: "before" | "after", to: "before" | "after"): string | null {
+  try {
+    writeAll(inOrder(changes, from, to).map((c) => ({ absolute: c.absolute, file: c.file, text: c[to] })));
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 const readOrNull = (file: string) => {
@@ -36,6 +41,8 @@ const readOrNull = (file: string) => {
 
 const JSX_FILE = /\.[jt]sx$/;
 const MAX_KEPT = 20;
+/** More than the overlay lists (30 a tab), so an undo it offers is still here. */
+const MAX_UNDO = 100;
 const PLAN_TTL_MS = 15 * 60 * 1000;
 
 /** Where a path really is, through symlinks, also when it doesn't exist yet. Null for a link to nothing. */
@@ -66,15 +73,15 @@ export function resolveProjectFile(root: string, file: string): string | null {
   return JSX_FILE.test(absolute) && isInProject(root, absolute) ? absolute : null;
 }
 
-function remember<T>(map: Map<string, T>, key: string, value: T) {
+function remember<T>(map: Map<string, T>, key: string, value: T, max = MAX_KEPT) {
   map.set(key, value);
-  while (map.size > MAX_KEPT) map.delete(map.keys().next().value as string);
+  while (map.size > max) map.delete(map.keys().next().value as string);
 }
 
 export type ApplyService = ReturnType<typeof createApplyService>;
 
-/** `onWrite` hears of every file written or put back, e.g. to offer it for review. */
-export function createApplyService(root: string, onWrite?: (files: string[]) => void) {
+/** `onWrite` hears of every file written or put back, and its text before and after, e.g. to offer it for review. */
+export function createApplyService(root: string, onWrite?: (changes: FileChange[]) => void) {
   const plans = new Map<string, { at: number; changes: FileChange[] }>();
   const applied = new Map<string, FileChange[]>();
 
@@ -186,32 +193,35 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
         return { error: `${change.file} ${change.before === null ? "was created" : "changed"} after the review. Open it again.` };
       }
     }
-    for (const change of inOrder(planned.changes, "before", "after")) put(change.absolute, change.after);
-    onWrite?.(planned.changes.map((c) => c.absolute));
+    // The plan stays, so it can be written once what stopped it is fixed.
+    const failed = put(planned.changes, "before", "after");
+    if (failed) return { error: `Nothing was written: ${failed}.` };
+    onWrite?.(planned.changes);
     plans.delete(planId);
     const applyId = randomUUID();
-    remember(applied, applyId, planned.changes);
+    remember(applied, applyId, planned.changes, MAX_UNDO);
     // The ones to compile: not what was deleted.
     return { applyId, files: planned.changes.filter((c) => c.after !== null).map((c) => c.file) };
   }
 
   /** Changes something else already made (a coding agent), so they can be shown and undone like a write. */
   function record(changes: FileChange[]): { applyId: string; files: PlannedFile[] } {
-    onWrite?.(changes.map((c) => c.absolute));
+    onWrite?.(changes);
     const applyId = randomUUID();
-    remember(applied, applyId, changes);
+    remember(applied, applyId, changes, MAX_UNDO);
     return { applyId, files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after ?? "") })) };
   }
 
-  function undo(applyId: string): { files: string[] } | { error: string } {
+  function undo(applyId: string): { files: string[] } | { error: string; again?: boolean } {
     const changes = applied.get(applyId);
     if (!changes) return { error: "Nothing to undo for that apply (the dev server may have restarted)." };
     for (const change of changes) {
       const current = readOrNull(change.absolute);
       if (current !== change.after) return { error: `${change.file} was edited after applying, so undo it in your editor.` };
     }
-    for (const change of inOrder(changes, "after", "before")) put(change.absolute, change.before);
-    onWrite?.(changes.map((c) => c.absolute));
+    const failed = put(changes, "after", "before");
+    if (failed) return { error: `Nothing was undone: ${failed}. Fix that, then undo again.`, again: true };
+    onWrite?.(changes.map((c) => ({ ...c, before: c.after, after: c.before })));
     applied.delete(applyId);
     return { files: changes.map((c) => c.file) };
   }
@@ -244,7 +254,7 @@ export function createApplyService(root: string, onWrite?: (files: string[]) => 
       }
       if (request.action === "undo") {
         const result = undo(String(request.applyId));
-        return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result };
+        return "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result };
       }
       if (request.action === "look") {
         if (!Array.isArray(request.at)) return { ok: false, error: "Nothing to look up." };

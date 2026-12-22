@@ -73,4 +73,6 @@ export type CodeEndpointRequest =
 export type CodeWriteResponse =
   | { ok: true; action: "write"; applyId: string; files: string[] }
   | { ok: true; action: "undo"; files: string[] }
-  | { ok: false; error: string; undone?: boolean };
+  /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
+  /** `applyId`: the write is still in the code and can be undone. */
+  | { ok: false; error: string; undone?: boolean; again?: boolean; applyId?: string };

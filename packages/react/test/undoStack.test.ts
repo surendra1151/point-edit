@@ -42,6 +42,16 @@ describe("one undo list for every write", () => {
     expect(await undoLastWrite()).toMatchObject({ ok: false, error: "src/A.tsx was edited after applying." });
     expect(lastWrite()).toBeUndefined();
   });
+
+  it("keeps it on the list when nothing was undone and trying again can work", async () => {
+    rememberWrite({ applyId: "a", what: "one", endpoint: "/edit" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, again: true, error: "Nothing was undone: the disk is full." }))));
+    expect(await undoLastWrite()).toMatchObject({ ok: false });
+    expect(lastWrite()).toMatchObject({ applyId: "a" });
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("offline"))));
+    expect(await undoLastWrite()).toMatchObject({ ok: false, error: "Couldn't reach the dev server." });
+    expect(lastWrite()).toMatchObject({ applyId: "a" });
+  });
 });
 
 describe("component names", () => {

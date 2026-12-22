@@ -653,7 +653,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
             return sendJson(
               res,
               "error" in result ? 409 : 200,
-              "error" in result ? { ok: false, error: result.error } : { ok: true, action: "undo", ...result },
+              "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result },
             );
           }
           const result = await suggestCodeChange(root, body, provider, apply);

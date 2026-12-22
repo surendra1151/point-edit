@@ -28,7 +28,8 @@ const toFile = (code: string, before: string) =>
   (before.startsWith(BOM) ? BOM : "") + (/\r\n/.test(before) ? code.replace(/\r?\n/g, "\r\n") : code);
 const revisionOf = (code: string) => createHash("sha1").update(code).digest("hex");
 
-const MAX_KEPT = 20;
+/** As many as the apply service keeps. */
+const MAX_KEPT = 100;
 
 type Options = {
   root: string;
@@ -139,7 +140,10 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       : apply.planRewrite(file, after);
     if ("error" in plan) return error(plan.error);
     const written = await writeCodeChange(apply, plan.planId, compile);
-    if (!written.ok) return error(written.error);
+    if (!written.ok) {
+      if (written.applyId) remember(written.applyId, { file });
+      return { ok: false, reason: "error", error: written.error, applyId: written.applyId };
+    }
     if (written.action !== "write") return error("The dev server gave an unexpected answer.");
     remember(written.applyId, { file });
     return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId: written.applyId };
@@ -234,7 +238,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       if (problem) return error(problem);
     } else {
       const result = apply.undo(applyId);
-      if ("error" in result) return error(result.error);
+      if ("error" in result) return { ok: false, reason: "error", ...result };
     }
     saved.delete(applyId);
     const now = await read(entry.file);

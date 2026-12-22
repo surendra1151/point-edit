@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DRAFT_STATUSES, type Draft } from "@point-edit/core";
+import { writeFile } from "../files.js";
 import { importPath } from "./place.js";
 
 /**
@@ -68,8 +69,7 @@ export function createDraftStore(root: string) {
   /** Writes only when it changed, so the dev server doesn't reload previews for nothing. */
   const put = (file: string, text: string) => {
     if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return;
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, text);
+    writeFile(file, text);
   };
 
   const detailsOf = (id: string) => path.join(dir, `${id}.json`);

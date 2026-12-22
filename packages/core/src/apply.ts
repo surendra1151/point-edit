@@ -77,7 +77,8 @@ export type ApplyResponse =
   | { ok: true; action: "write"; applyId: string; files: string[] }
   | { ok: true; action: "undo"; files: string[] }
   | { ok: true; action: "look"; looks: ElementLook[] }
-  | { ok: false; error: string };
+  /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
+  | { ok: false; error: string; again?: boolean };
 
 /** Why an edit can't be written when its element changed in the code after the change was kept. */
 export const CHANGED_IN_CODE = "This part changed in your code since you kept the change. Re-apply it on the new code, or discard it.";

@@ -14,6 +14,20 @@ const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(app, file)), { recursive: true });
   fs.writeFileSync(path.join(app, file), text);
 };
+/** Written as Point-and-Edit does: the review hears what the file was and is. */
+const edit = (review: ReturnType<typeof createReviewService>, file: string, text: string) => {
+  const absolute = path.join(app, file);
+  const before = fs.existsSync(absolute) ? fs.readFileSync(absolute, "utf8") : null;
+  write(file, text);
+  review.noteWrites([{ absolute, before, after: text }]);
+};
+const look = async (review: ReturnType<typeof createReviewService>) => {
+  const r = await review.handle({ action: "look" });
+  if (!r.ok || r.action !== "look") throw new Error("look failed");
+  return r.files;
+};
+/** The files as the dialog shows them, which is what it asks to send. */
+const shown = async (review: ReturnType<typeof createReviewService>) => (await look(review)).map(({ file, seen }) => ({ file, seen }));
 const lines = (n: number, tag = "") => Array.from({ length: n }, (_, i) => `line ${i + 1}${tag}`).join("\n") + "\n";
 
 beforeAll(() => {
@@ -40,9 +54,9 @@ afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 describe("Send for review", () => {
   it("lists only what Point-and-Edit changed, then sends just that onto the latest main, leaving this copy alone", async () => {
     const review = createReviewService(app, () => "design");
-    write("src/A.tsx", lines(30).replace("line 3\n", "line 3 (design)\n"));
-    write("src/New.tsx", "export const New = () => null;\n");
-    review.noteWrites([path.join(app, "src/A.tsx"), path.join(app, "src/New.tsx"), path.join(app, "src/B.tsx")]);
+    edit(review, "src/A.tsx", lines(30).replace("line 3\n", "line 3 (design)\n"));
+    edit(review, "src/New.tsx", "export const New = () => null;\n");
+    edit(review, "src/B.tsx", lines(5)); // as it was
     write("src/C.tsx", lines(5, " (my own edit)")); // not Point-and-Edit's: never sent
 
     const looked = await review.handle({ action: "look" });
@@ -54,13 +68,15 @@ describe("Send for review", () => {
     ]);
     expect(looked.files[0].diff).toContain("+line 3 (design)");
 
+    expect(looked.files.some((f) => f.mixed)).toBe(false);
+
     const head = git(work, "rev-parse", "HEAD");
     const status = git(work, "status", "--porcelain");
     const sent = await review.handle({
       action: "send",
       title: "Warmer pricing card",
       note: "Matches the new palette.",
-      files: ["src/A.tsx", "src/New.tsx"],
+      files: looked.files.map(({ file, seen }) => ({ file, seen })),
       requests: [{ summary: "Add a yearly toggle", target: "PricingCard", file: "src/A.tsx", line: 3 }],
     });
     expect(sent).toMatchObject({ ok: true, kind: "pr", opened: false });
@@ -95,14 +111,54 @@ describe("Send for review", () => {
     git(other, "commit", "--quiet", "-am", "theirs again");
     git(other, "push", "--quiet", "origin", "main");
 
-    write("src/A.tsx", lines(30).replace("line 10\n", "line 10 (mine)\n"));
-    review.noteWrites([path.join(app, "src/A.tsx")]);
-    const clash = await review.handle({ action: "send", title: "Clash", files: ["src/A.tsx"] });
+    edit(review, "src/A.tsx", lines(30).replace("line 10\n", "line 10 (mine)\n"));
+    const clash = await review.handle({ action: "send", title: "Clash", files: await shown(review) });
     expect(clash).toMatchObject({ ok: false, error: expect.stringContaining("src/A.tsx changed on main since your copy") });
 
     write("src/A.tsx", `const key = "gsk_${"a".repeat(30)}";\n`);
-    const leak = await review.handle({ action: "send", title: "Key", files: ["src/A.tsx"] });
+    const leak = await review.handle({ action: "send", title: "Key", files: await shown(review) });
     expect(leak).toMatchObject({ ok: false, error: expect.stringContaining("seems to contain a key") });
-    expect(await review.handle({ action: "send", title: "", files: ["src/A.tsx"] })).toMatchObject({ ok: false, error: "Give it a title first." });
+    expect(await review.handle({ action: "send", title: "", files: [] })).toMatchObject({ ok: false, error: "Give it a title first." });
+  });
+
+  it("sends only what was shown: a file edited or put back since is shown again first", async () => {
+    git(work, "checkout", "--quiet", "--", ".");
+    const review = createReviewService(app, () => "design");
+    edit(review, "src/C.tsx", lines(5, " (design)"));
+    const files = await shown(review);
+    const heads = git(path.join(tmp, "remote.git"), "for-each-ref");
+    fs.appendFileSync(path.join(app, "src/C.tsx"), "typed after the dialog opened\n");
+    const refused = { ok: false, changed: ["src/C.tsx"], error: expect.stringContaining("Not sent: src/C.tsx changed after you opened this") };
+    expect(await review.handle({ action: "send", title: "C", files })).toMatchObject(refused);
+    // Names alone, as an older page sends them, aren't enough.
+    expect(await review.handle({ action: "send", title: "C", files: [{ file: "src/C.tsx" }] as never })).toMatchObject({ ok: false });
+    expect(git(path.join(tmp, "remote.git"), "for-each-ref")).toBe(heads);
+
+    // Shown again, with a note that it holds someone's own edits; then it goes as shown.
+    const [now] = await look(review);
+    expect(now).toMatchObject({ mixed: true, diff: expect.stringContaining("+typed after the dialog opened") });
+    const sent = await review.handle({ action: "send", title: "C", files: [now] });
+    expect(sent).toMatchObject({ ok: true, kind: "pr" });
+
+    git(work, "checkout", "--quiet", "--", ".");
+    expect(await review.handle({ action: "send", title: "C", files: [now] })).toMatchObject({ ok: false, changed: ["src/C.tsx"] });
+  });
+
+  it("says which files hold edits Point-and-Edit didn't make, also after a restart", async () => {
+    git(work, "checkout", "--quiet", "--", ".");
+    fs.mkdirSync(path.join(app, "node_modules"), { recursive: true });
+    const review = createReviewService(app, () => "design");
+    write("src/A.tsx", lines(30).replace("line 1\n", "line 1 (by hand)\n"));
+    edit(review, "src/A.tsx", fs.readFileSync(path.join(app, "src/A.tsx"), "utf8").replace("line 20\n", "line 20 (design)\n"));
+    edit(review, "src/C.tsx", lines(5, " (one)"));
+    edit(review, "src/C.tsx", lines(5, " (two)"));
+    const mixed = async (r: typeof review) => (await look(r)).map((f) => [f.file, f.mixed ?? false]);
+    expect(await mixed(review)).toEqual([["src/A.tsx", true], ["src/C.tsx", false]]);
+    const restarted = createReviewService(app, () => "design");
+    expect(await mixed(restarted)).toEqual([["src/A.tsx", true], ["src/C.tsx", false]]);
+    // By hand between two writes counts too.
+    fs.appendFileSync(path.join(app, "src/C.tsx"), "by hand\n");
+    edit(restarted, "src/C.tsx", fs.readFileSync(path.join(app, "src/C.tsx"), "utf8").replace("line 1 (two)", "line 1 (three)"));
+    expect(await mixed(restarted)).toEqual([["src/A.tsx", true], ["src/C.tsx", true]]);
   });
 });

@@ -2,14 +2,15 @@
 export const DEV_REVIEW_ENDPOINT = "/__point-edit/review";
 
 /** A file Point-and-Edit changed, against the last commit. */
-export type ReviewFile = { file: string; status: "added" | "modified" | "deleted"; diff: string };
+/** `seen` names exactly this version of the change: only that is sent. `mixed`: it holds edits Point-and-Edit didn't make, too. */
+export type ReviewFile = { file: string; status: "added" | "modified" | "deleted"; diff: string; seen: string; mixed?: boolean };
 
 /** A kept change nobody wrote to the code yet: it goes in the pull request for a developer to make. */
 export type ReviewNote = { summary: string; target: string; file?: string; line?: number; details?: string };
 
 export type ReviewRequest =
   | { action: "look" }
-  | { action: "send"; title: string; note?: string; files: string[]; requests?: ReviewNote[] };
+  | { action: "send"; title: string; note?: string; files: { file: string; seen: string }[]; requests?: ReviewNote[] };
 
 export type ReviewResponse =
   | { ok: true; action: "look"; team: string; base: string; files: ReviewFile[] }
@@ -23,4 +24,5 @@ export type ReviewResponse =
       url?: string;
       opened: boolean;
     }
-  | { ok: false; error: string };
+  /** `changed`: files that changed since they were shown. Nothing was sent. */
+  | { ok: false; error: string; changed?: string[] };

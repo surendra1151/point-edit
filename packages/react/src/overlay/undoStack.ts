@@ -71,7 +71,7 @@ export function reloadWrites() {
 
 /**
  * Undoes the newest write. Null when there's nothing to undo. The entry leaves
- * the list either way: a write that can't be undone here stays in the code.
+ * the list, also when it can't be undone here and stays in the code; it's back when trying again can work.
  */
 export async function undoLastWrite(): Promise<
   { ok: true; entry: UndoEntry; response: Record<string, unknown> } | { ok: false; entry: UndoEntry; error: string } | null
@@ -89,11 +89,13 @@ export async function undoLastWrite(): Promise<
       ok: false,
       error: `The dev server answered ${res.status}.`,
     };
+    if (!response.ok && response.again) rememberWrite(entry);
     if (!response.ok) return { ok: false, entry, error: String(response.error ?? "Couldn't undo it.") };
     window.dispatchEvent(new CustomEvent<UndoneDetail>(UNDONE_EVENT, { detail: { applyId: entry.applyId, response } }));
     window.dispatchEvent(new Event("pe:written"));
     return { ok: true, entry, response };
   } catch {
+    rememberWrite(entry);
     return { ok: false, entry, error: "Couldn't reach the dev server." };
   }
 }
