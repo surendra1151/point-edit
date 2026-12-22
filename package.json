@@ -26,7 +26,7 @@
     "cli": "node packages/cli/cli.mjs",
     "examples:build": "npm run build -w examples/react-vite -w examples/react-tailwind -w examples/design-system",
     "test:onboarding": "node scripts/onboarding.mjs",
-    "pack:beta": "npm run build && node scripts/pack.mjs",
+    "pack:beta": "node scripts/clean-build.mjs && npm run build && node scripts/pack.mjs",
     "docs:pages": "vite build apps/docs --base=/point-edit/ --mode pages",
     "beta:check": "npm run pack:beta && node scripts/beta.mjs dry-run",
     "beta:registry": "node scripts/beta.mjs registry"
