@@ -2,6 +2,8 @@
 
 Point-and-Edit is an MIT-licensed visual editor for existing React and Vite apps. Select an element in the browser, see the component that rendered it and diagnose a layout problem. Preview a fix and review the source change in Git.
 
+This is the first public release. npm also assigned the latest tag to this beta. Use the explicit beta channel for testing.
+
 ## Try it
 
 In a React + Vite app with a Git checkpoint, run the following commands.

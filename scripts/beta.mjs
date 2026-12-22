@@ -28,7 +28,14 @@ for (const dir of names) {
   if (mode === "registry") {
     const tags = npm("view", name, "dist-tags");
     assert.equal(tags.beta, version, name);
-    assert.notEqual(tags.latest, version, name);
+    if (tags.latest === version) {
+      // npm also set latest when it replaced the initial staging placeholder.
+      // Refuse to mask an existing stable version on subsequent beta releases.
+      const versions = [npm("view", name, "versions")].flat();
+      assert.ok(versions.includes(version), name + " missing beta version");
+      assert.ok(!versions.some((v) => /^\d+\.\d+\.\d+$/.test(v)), name + " beta displaced stable latest");
+      console.warn(name, "has no stable version yet. Unversioned installs also receive the beta.");
+    }
     console.log(name, "beta", version);
     continue;
   }
