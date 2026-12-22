@@ -201,6 +201,8 @@ export function DiffView({ diff }: { diff: string }) {
         className="absolute right-1 top-1 z-[1] rounded bg-neutral-900 p-1 text-white/60 ring-1 ring-white/10 hover:text-white"
       />
       <pre className="max-h-56 overflow-auto rounded bg-black/40 py-1 font-mono text-[10.5px] leading-[1.45]">
+      {/* As wide as the longest line, so the row colors reach its end when scrolled. */}
+      <div className="w-max min-w-full">
       {diff
         .split("\n")
         .slice(2)
@@ -220,6 +222,7 @@ export function DiffView({ diff }: { diff: string }) {
             {line}
           </div>
         ))}
+      </div>
       </pre>
     </div>
   );

@@ -30,7 +30,7 @@ import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
-import { DRAFT_DIR, createDraftStore, previewUrl } from "./store.js";
+import { DRAFT_DIR, createDraftStore, draftIdFrom, previewUrl } from "./store.js";
 import { rendersOf } from "./users.js";
 
 /**
@@ -564,6 +564,17 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       return { error: `${component} is used in ${uses.length} places, and it isn't clear which one this is. Pick the element around it instead.` };
     return { error: problem || `Couldn't find where ${component} is used.` };
   }
+  /**
+   * A page component used in a draft: beside it, or in its place, is the
+   * draft's own code. The page only knows the draft's preview file.
+   */
+  function throughDraft(end: ComposeEnd, position: PlacePosition | "replace"): ComposeEnd {
+    if (!end || "draftId" in end) return end;
+    const at = spot(end, position);
+    if ("error" in at || !("usage" in at.at)) return end;
+    const draftId = draftIdFrom(at.file);
+    return draftId && drafts.has(draftId) ? { draftId, line: at.line, column: at.column } : end;
+  }
   const fileName = (file: string) => file.split("/").pop();
 
   async function place(
@@ -941,17 +952,28 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         case "create":
           return await create(request.draftId);
         case "place":
-          return await place(request.source, request.target, request.position, request.free);
+          return await place(request.source, throughDraft(request.target, request.position), request.position, request.free);
         case "replace":
-          return await replace(request.source, request.target);
+          return await replace(request.source, throughDraft(request.target, "replace"));
         case "move":
-          return await move(request);
+          return await move({
+            ...request,
+            source: throughDraft(request.source, "replace"),
+            target: throughDraft(request.target, request.position),
+          });
         case "tidy":
           return await tidy(request.target, request.problems);
         case "blank":
           return await blank(request.name, request.near);
         case "element":
-          return await element(request.element, request.target, request.position, request.request, request.label, request.free);
+          return await element(
+            request.element,
+            throughDraft(request.target, request.position),
+            request.position,
+            request.request,
+            request.label,
+            request.free,
+          );
         case "wire":
           return await wire(
             request.source,

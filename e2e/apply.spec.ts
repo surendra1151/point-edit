@@ -58,6 +58,13 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
   await expect(review).toContainText(
     `+        <button type="button" className="rounded-lg bg-slate-900 p-6 font-semibold text-white">`,
   );
+  // The colored rows are as wide as the longest line, also when it's scrolled sideways.
+  const row = await review.locator("pre").evaluate((pre) => {
+    const line = [...pre.querySelectorAll("div")].find((d) => d.textContent?.startsWith("+") && !d.children.length)!;
+    return { row: line.offsetWidth, all: pre.scrollWidth, shown: pre.clientWidth };
+  });
+  expect(row.all).toBeGreaterThan(row.shown);
+  expect(row.row).toBe(row.all);
   expect(fs.readFileSync(FILE, "utf8")).toBe(original); // nothing written before confirming
 
   await review.getByRole("button", { name: "Write 1 file" }).click();
