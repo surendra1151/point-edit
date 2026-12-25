@@ -1,8 +1,15 @@
+import type { VisualCheck } from "../src/compose/visual";
+import type { Finding } from "../src/compose/observer";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classCandidates, createApplyService, createComposeService, draftDir, elementJsx, placeJsx } from "../src/index";
+import type { Plan } from "../src/compose/plan";
+
+vi.mock("../src/compose/visual.js", () => ({
+  verifyVisual: vi.fn(async () => ({ id: "layout", status: "pass", label: "Chromium", problems: [] })),
+}));
 
 const WELCOME = `export default function Welcome() {
   return (
@@ -29,7 +36,9 @@ const BADGE = `export default function Badge() {
 const reply = (content: unknown) =>
   new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }));
 const APPROVE = { verdict: "approve", issues: [] };
-const config = { apiKey: "k", model: "m" };
+const IMPOSSIBLE = { reasoning: "", verdict: "impossible", step: 1, quote: "" };
+// Planning has its own tests: here each answer is for drafting or reviewing.
+const config = { apiKey: "k", model: "m", plan: false, aiReview: true };
 
 let root: string;
 beforeEach(() => {
@@ -110,6 +119,87 @@ describe("around a component's use", () => {
 describe("compose service", () => {
   const draftReply = (name: string, code: string) => reply({ name, summary: `${name} card`, code });
 
+  it("distinguishes invalid TSX from a valid file missing a default export", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(draftReply("Badge", "export default function Badge() { return <span>"))
+      .mockResolvedValueOnce(draftReply("Badge", BADGE.replace("export default", "export")))
+      .mockResolvedValueOnce(draftReply("Badge", BADGE))
+      .mockResolvedValueOnce(reply(APPROVE));
+    vi.stubGlobal("fetch", fetchMock);
+    const compose = createComposeService(root, config, createApplyService(root));
+    const response = await compose.handle({ action: "draft", name: "Badge", description: "a badge" });
+    expect(response).toMatchObject({ ok: true, draft: { attempts: 3 } });
+    const feedback = (i: number) => JSON.parse(String(fetchMock.mock.calls[i][1]?.body)).messages.at(-1).content;
+    expect(feedback(1)).toContain("Syntax error:");
+    expect(feedback(1)).not.toContain("The file must");
+    expect(feedback(2)).toContain("export default function Badge");
+  });
+
+  it("reviews local corrections and never bypasses safety checks", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(draftReply("Badge", BADGE.replace("export default ", "").replace("return", 'fetch("/api"); return')))
+      .mockResolvedValueOnce(draftReply("Badge", BADGE.replace("export default ", "")))
+      .mockResolvedValueOnce(reply(APPROVE));
+    vi.stubGlobal("fetch", fetchMock);
+    const compose = createComposeService(root, config, createApplyService(root));
+    const response = await compose.handle({ action: "draft", name: "Badge", description: "a badge" });
+    expect(response).toMatchObject({ ok: true, draft: { attempts: 2, code: BADGE } });
+    const prompt = (i: number) => JSON.parse(String(fetchMock.mock.calls[i][1]?.body)).messages.at(-1).content;
+    expect(prompt(1)).toContain("network call");
+    expect(prompt(2)).toContain("export default function Badge");
+    expect(response.ok && "draft" in response && response.draft.checks.find(c => c.id === "parse")?.note)
+      .toContain("component export");
+  });
+
+  it("submits just the failing excerpt, checks the replacement and reviews the whole result", async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `    <p>Section ${i}</p>`);
+    lines[15] = "    <input />";
+    const code = `export default function Badge() { return <div>\n${lines.join("\n")}\n</div> }`;
+    const field = '<label>Search<input /></label>';
+    const api = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(draftReply("Badge", code))
+      .mockResolvedValueOnce(reply({ before: "<input />", after: field }))
+      .mockResolvedValueOnce(reply(APPROVE));
+    vi.stubGlobal("fetch", api);
+    const compose = createComposeService(root, config, createApplyService(root));
+    const result = await compose.handle({ action: "draft", name: "Badge", description: "Search" });
+    const sent = api.mock.calls.map(c => JSON.parse(String(c[1]?.body)));
+    expect(sent[0].response_format.json_schema.name).toBe("component");
+    expect(sent[1].response_format.json_schema.name).toBe("component_edit");
+    expect(JSON.stringify(sent[1].messages)).not.toContain("Section 29");
+    expect(sent[2].messages[1].content).toContain("Section 29");
+    expect(result).toMatchObject({ ok: true, draft: { attempts: 2, code: code.replace("<input />", field) + "\n" } });
+  });
+
+  it("prevents a targeted repair from introducing unsafe behavior", async () => {
+    const code = "export default function Badge() { return <div>\n" +
+      "    <p>Example row</p>\n".repeat(32) + "<input />\n</div> }";
+    const api = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(draftReply("Badge", code))
+      .mockResolvedValueOnce(reply({ before: "<input />", after: '<label>Name<input onChange={()=>fetch("/api")} /></label>' }))
+      .mockResolvedValueOnce(draftReply("Badge", BADGE))
+      .mockResolvedValueOnce(reply(APPROVE));
+    vi.stubGlobal("fetch", api);
+    const compose = createComposeService(root, config, createApplyService(root));
+    const result = await compose.handle({ action: "draft", name: "Badge", description: "Search" });
+    const sent = api.mock.calls.map(c => JSON.parse(String(c[1]?.body)));
+    expect(sent[2].messages.at(-1).content).toContain("network call");
+    expect(result).toMatchObject({ ok: true, draft: { attempts: 3, code: BADGE } });
+  });
+
+  it("repairs a draft that repeats an existing token as an arbitrary literal", async () => {
+    fs.writeFileSync(path.join(root, "src/theme.css"), "@theme { --radius-panel: 17px; }");
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(draftReply("PricingCard", PRICING.replace("rounded-xl", "rounded-[17px]")))
+      .mockResolvedValueOnce(draftReply("PricingCard", PRICING.replace("rounded-xl", "rounded-panel")))
+      .mockResolvedValueOnce(reply(APPROVE));
+    vi.stubGlobal("fetch", fetchMock);
+    const compose = createComposeService(root, config, createApplyService(root));
+    const result = await compose.handle({ action: "draft", description: "pricing", near: "src/components/Welcome.tsx" });
+    expect(result).toMatchObject({ ok: true, draft: { code: expect.stringContaining("rounded-panel") } });
+    expect(fetchMock.mock.calls[1][1]?.body).toContain("Use the existing radius token");
+  });
+
   it("drafts a checked component into a preview file, then places it through a plan that creates the file", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -135,7 +225,9 @@ describe("compose service", () => {
     });
     expect(fs.existsSync(path.join(root, draft.file))).toBe(false);
     const prompt = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)).messages[1].content as string;
-    expect(prompt).toContain('Welcome() — import Welcome from "./Welcome";');
+    // Its neighbour is there to match, but a section nobody uses and that takes no props isn't a building block.
+    expect(prompt).toContain("Match the style of src/components/Welcome.tsx");
+    expect(prompt).not.toContain("Welcome() —");
     expect(prompt).toContain("Match the style of src/components/Welcome.tsx");
 
     const planned = await compose.handle({
@@ -170,6 +262,11 @@ describe("compose service", () => {
     expect(drafted).toMatchObject({ ok: true, draft: { name: "PricingCard", attempts: 3 } });
     const second = JSON.parse(String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body)).messages.at(-1).content;
     expect(second).toContain("Welcome already exists");
+    const third = JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).messages;
+    expect(third[0].content).toContain("Never default-import React");
+    expect(third[0].content).toContain("any width from a phone to a desktop");
+    expect(third.map((m: { role: string }) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(third[2].content).toContain("dangerouslySetInnerHTML");
   });
 
   it("places a draft inside another draft, previews it, and creates both files together", async () => {
@@ -562,4 +659,262 @@ describe("classCandidates", () => {
   it("collects class-like words from string literals", () => {
     expect(classCandidates(PRICING)).toEqual(expect.arrayContaining(["rounded-xl", "p-4", "shadow-lg", "Pro"]));
   });
+});
+
+/** The check of the agreed list finds nothing wrong, unless a test is about it. Everything else is the mock's to answer. */
+function serve(mock: typeof fetch) {
+  vi.stubGlobal("fetch", (async (url, init) =>
+    JSON.parse(String(init?.body)).response_format?.json_schema?.name === "corrections" ? reply({ behaviors: [] }) : mock(url, init)) as typeof fetch);
+}
+
+describe("outline, build, test, review, fix", () => {
+  const pass = { id: "layout" as const, status: "pass" as const, label: "Chromium", problems: [] };
+  const drafted = { name: "Badge", summary: "s", code: BADGE };
+  const agreed = { samples: "", behaviors: [{ requirement: "undo", outcome: "Undo brings it back.", interactive: true }, { requirement: "badge", outcome: "Pressing the badge opens it.", interactive: true }] };
+  type Said = Finding["verdict"] | [Finding["verdict"], string];
+  /** What the tester found on each draft, for "undo" and then for "badge". */
+  const looks = async (...drafts: ([Said, Said?] | Partial<VisualCheck>)[]) => {
+    const { verifyVisual } = await import("../src/compose/visual");
+    vi.mocked(verifyVisual).mockClear();
+    for (const d of drafts) vi.mocked(verifyVisual).mockResolvedValueOnce({
+      ...pass,
+      ...(Array.isArray(d) ? { findings: [d[0], d[1] ?? "works" as const].map((said, i): Finding => ({
+        requirement: ["undo", "badge"][i], steps: ['press "Undo"'], ...(Array.isArray(said) ? { verdict: said[0], why: said[1] } : { verdict: said, why: "Nothing came back" }),
+      })) } : d),
+    });
+  };
+  const run = async (drafts: Parameters<typeof looks>, answers: unknown[], options = {}) => {
+    await looks(...drafts);
+    const mock = vi.fn<typeof fetch>();
+    for (const a of [agreed, ...answers]) mock.mockResolvedValueOnce(reply(a));
+    serve(mock);
+    const service = createComposeService(root, { apiKey: "k", model: "builder", reviewer: { model: "judge" }, plan: true, ...options }, createApplyService(root));
+    const result = await service.handle({ action: "draft", name: "Badge", description: "A badge with undo" });
+    return { result, service, sent: mock.mock.calls.map((c) => JSON.parse(String(c[1]?.body))) };
+  };
+  const edit = (after: string, cause = "c") => ({ cause, edits: [{ before: "</span>", after: `${after}</span>` }] });
+  const strict = { composeRequireCoverage: true };
+  const names = (sent: { response_format: { json_schema: { name: string } } }[]) => sent.map((b) => b.response_format.json_schema.name);
+
+  it("tells the builder what was done and what happened, and has another model review", async () => {
+    const { result, sent } = await run([["broken"], ["works"]], [drafted, edit("!"), APPROVE]);
+    expect(sent.map((b) => b.model)).toEqual(["judge", "builder", "builder", "judge"]);
+    expect(sent[1].messages[1].content).toContain("undo: Undo brings it back.");
+    expect(sent[2].messages.at(-1).content).toContain('"undo": agreed: Undo brings it back. What happened instead: Nothing came back, after: press "Undo".');
+    expect(sent[3].messages[1].content).toContain("they passed");
+    expect(result).toMatchObject({ ok: true, draft: { attempts: 2, status: "draft", review: { model: "judge" }, checks: expect.arrayContaining([expect.objectContaining({ id: "plan", status: "pass", note: "2 of 2 worked" })]) } });
+    expect(result).not.toHaveProperty("draft.needsReview");
+  });
+  it("gives every draft to the same tester", async () => {
+    const { verifyVisual } = await import("../src/compose/visual");
+    await run([{ status: "fail", problems: ["390px: React runtime error. x is not defined."] }, ["broken"], ["works"]], [drafted, edit("!"), edit("?"), APPROVE]);
+    const testers = vi.mocked(verifyVisual).mock.calls.map((c) => c[7]);
+    expect(testers).toHaveLength(3);
+    expect(testers[0]).toBeTypeOf("function");
+    expect(new Set(testers).size).toBe(1);
+  });
+  it("undoes a fix that breaks what worked, and says what broke", async () => {
+    const { result, sent } = await run([["broken"], ["works", "broken"], ["works"]], [drafted, edit("BROKEN"), edit("Good"), APPROVE]);
+    expect(sent[3].messages[1].content).toContain('broke what worked before');
+    expect(sent[3].messages[1].content).toContain('- "badge": agreed: Pressing the badge opens it.');
+    expect(result).toMatchObject({ ok: true, draft: { code: expect.not.stringContaining("BROKEN") } });
+  });
+  it("goes on from the best draft when a fix makes it worse, and says what was tried", async () => {
+    const { result, sent } = await run([["broken"], { status: "fail", problems: ["390px: React runtime error. x is not defined."] }, ["works"]], [drafted, edit("BROKEN", "first idea"), edit(" Back", "second idea"), APPROVE]);
+    const second = sent[3].messages[1].content;
+    expect(second).toContain("first idea");
+    expect(second).toContain("undone because it broke something:\n- 390px");
+    expect(second.split("The failure to fix")[0]).not.toContain("BROKEN");
+    expect(result).toMatchObject({ ok: true, draft: { attempts: 3, code: expect.stringContaining(" Back</span>") } });
+  });
+  it.each(["timeout", "truncated", "empty"])("keeps the best draft after a %s fix", async (mode) => {
+    await looks(["broken"], ["works"]);
+    const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(agreed)).mockResolvedValueOnce(reply(drafted));
+    if (mode === "timeout") mock.mockRejectedValueOnce(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    else mock.mockResolvedValueOnce(Response.json({ choices: [{ finish_reason: "length", message: { content: mode === "empty" ? "" : '{"cause":"partial' } }] }));
+    mock.mockResolvedValueOnce(reply(edit("!"))).mockResolvedValueOnce(reply(APPROVE));
+    serve(mock);
+    const service = createComposeService(root, { apiKey: "k", model: "builder", plan: true }, createApplyService(root));
+    expect(await service.handle({ action: "draft", name: "Badge", description: "A badge with undo" })).toMatchObject({ ok: true, draft: { attempts: 3 } });
+    if (mode !== "timeout") expect(JSON.parse(String(mock.mock.calls[3][1]?.body)).max_completion_tokens).toBe(3200);
+    expect(String(mock.mock.calls[3][1]?.body)).toContain(mode === "timeout" ? "never finished" : "output limit");
+  });
+  it("shows the best draft as needing review when nothing helps, and never in strict mode", async () => {
+    const answers = [drafted, edit("!"), edit("?")];
+    const { result, sent } = await run([["broken"], ["broken"], ["broken"]], answers);
+    expect(names(sent).filter((n) => n === "component_fix")).toHaveLength(2);
+    expect(result).toMatchObject({ ok: true, draft: { status: "review", attempts: 3, needsReview: [expect.stringContaining('"undo": agreed')], review: { verdict: "revise" }, checks: expect.arrayContaining([expect.objectContaining({ id: "plan", status: "fail" })]) } });
+    // Only the one from before.
+    const held = await run([["broken"], ["broken"], ["broken"]], answers, strict);
+    expect(held.result).toMatchObject({ ok: false, attempts: 3, error: expect.stringContaining("same browser assertions") });
+    expect(held.service.drafts()).toHaveLength(1);
+  });
+  it("drops the note once a person approves the draft", async () => {
+    const { result, service } = await run([["broken"], ["broken"], ["broken"]], [drafted, edit("!"), edit("?")]);
+    const { id } = (result as { draft: { id: string } }).draft;
+    const approved = await service.handle({ action: "status", draftId: id, status: "approved" });
+    expect(approved).toMatchObject({ ok: true, draft: { status: "approved" } });
+    expect(approved).not.toHaveProperty("draft.needsReview");
+  });
+  it("keeps the old version when a change can't be approved", async () => {
+    const { result, service } = await run([["works"]], [drafted, APPROVE]);
+    const { id, code } = (result as { draft: { id: string; code: string } }).draft;
+    await looks(["broken"], ["broken"], ["broken"]);
+    const mock = vi.fn<typeof fetch>();
+    for (const a of [agreed, { ...drafted, code: code.replace("New", "Old") }, edit("!"), edit("?")]) mock.mockResolvedValueOnce(reply(a));
+    serve(mock);
+    expect(await service.handle({ action: "revise", draftId: id, request: "undo it" })).toMatchObject({ ok: false });
+    expect(service.drafts()[0]).toMatchObject({ code, status: "draft" });
+  });
+  it("never counts what couldn't be tried as working, and leaves looks to a person", async () => {
+    const unsure = await run([["works", "unsure"]], [drafted, APPROVE]);
+    expect(unsure.result).toMatchObject({ ok: true, draft: { status: "review", needsReview: ["Couldn't be tried: badge"], checks: expect.arrayContaining([expect.objectContaining({ id: "plan", untested: ["badge"], note: "1 of 2 worked; couldn't be tried: badge" })]) } });
+    expect((await run([["works", "unsure"]], [drafted, APPROVE], strict)).result).toMatchObject({ ok: false, error: expect.stringContaining("coverage is incomplete") });
+    const looked = await run([["works", "look"]], [drafted, APPROVE], strict);
+    expect(looked.result).toMatchObject({ ok: true, draft: { status: "draft", checks: expect.arrayContaining([expect.objectContaining({ untested: ["badge"], note: "1 of 2 worked; to look at yourself: badge" })]) } });
+  });
+  it("never approves in strict mode without the tester's findings", async () => {
+    expect((await run([{}], [drafted, APPROVE], strict)).result).toMatchObject({ ok: false, error: expect.stringContaining("coverage is incomplete") });
+  });
+  it("carries review and browser evidence into a joint repair before approving", async () => {
+    const issue = { severity: "error", message: "Incorrect status", evidence: ">New!</span>", impact: "Displays New instead of Active" };
+    const { result, sent } = await run([["broken"], ["works"], ["broken"], ["works"]], [drafted, edit("!"),
+      { verdict: "revise", issues: [issue] }, { code: "New!", reasoning: "Wrong status", verdict: "real" }, edit("?"), edit(" Active"), APPROVE]);
+    const prompt = JSON.stringify(sent.filter((b) => b.response_format.json_schema.name === "component_fix").at(-1)?.messages);
+    expect(prompt).toContain("Resolve both constraints");
+    expect(prompt).toContain("Incorrect status");
+    expect(prompt).toContain("Nothing came back");
+    expect(result).toMatchObject({ ok: true, draft: { attempts: 4 } });
+  });
+  it("stops when repairs keep bringing the same browser failure back after a review", async () => {
+    const review = (evidence: string) => ({ verdict: "revise", issues: [{ severity: "error", message: "Incorrect status", evidence, impact: "Displays New instead of Active" }] });
+    const claim = { code: "New!", reasoning: "Wrong status", verdict: "real" };
+    const { result } = await run([["broken"], ["works"], ["broken"], ["works"], ["broken"]], [drafted, edit("!"),
+      review(">New!</span>"), claim, edit("?"), edit(" Active"), review(">New! Active</span>"), claim, edit(" Again")], strict);
+    expect(result).toMatchObject({ ok: false, attempts: 5, error: expect.stringContaining("reintroduced") });
+  });
+  it("starts over once, then stops, when nothing helps", async () => {
+    const nothing = { cause: "", edits: [{ before: "missing", after: "x" }] };
+    const { result, sent } = await run([["broken"], ["broken"]], [drafted, nothing, nothing, nothing, nothing, drafted], strict);
+    expect(names(sent)).toEqual(["plan", "component", ...Array(4).fill("component_fix"), "component"]);
+    expect(sent[6].messages.at(-1).content).toContain("write the component again from the start");
+    expect(sent[6].messages.some((m: { role: string }) => m.role === "assistant")).toBe(false);
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("After 6 tries") });
+  });
+});
+
+describe("checklist disputes", () => {
+  it("keeps a failing check unless the exact step is named, twice", async () => {
+    const { isFair } = await import("../src/compose/plan");
+    const plan = { samples: "", checks: [{ requirement: "undo", steps: [{ do: "press", target: "Undo", value: "" }, { do: "expect_text", target: "Back", value: "" }] }, { requirement: "badge", steps: [{ do: "expect_text", target: "New badge", value: "" }] }] } as Plan;
+    const ask = async (...answers: unknown[]) => {
+      const mock = vi.fn<typeof fetch>();
+      for (const a of answers) mock.mockResolvedValueOnce(reply(a));
+      serve(mock);
+      const { resolveProvider } = await import("../src/handler");
+      const fair = await isFair(resolveProvider({ apiKey: "k", model: "m" })!, "A badge with undo", plan, plan.checks[0], "it failed");
+      return { fair, calls: mock.mock.calls.length, body: String(mock.mock.calls[0][1]?.body) };
+    };
+    const contradicts = (quote: string) => ({ reasoning: "", verdict: "contradicts", quote });
+    expect(await ask(IMPOSSIBLE, IMPOSSIBLE)).toMatchObject({ fair: false, calls: 2, body: expect.stringContaining("New badge") });
+    expect(await ask(contradicts("with undo"), contradicts("with undo"))).toMatchObject({ fair: false });
+    expect(await ask(IMPOSSIBLE, { ...IMPOSSIBLE, step: IMPOSSIBLE.step === 1 ? 2 : 1 })).toMatchObject({ fair: true });
+    expect(await ask(IMPOSSIBLE, contradicts("with undo"))).toMatchObject({ fair: true });
+    // One answer, no step, one that isn't there, made-up words, or an answer that can't be read is not enough.
+    expect(await ask(IMPOSSIBLE, { reasoning: "", verdict: "fair", quote: "" })).toMatchObject({ fair: true, calls: 2 });
+    expect(await ask({ ...IMPOSSIBLE, step: 0 })).toMatchObject({ fair: true, calls: 1 });
+    expect(await ask({ ...IMPOSSIBLE, step: 7 })).toMatchObject({ fair: true, calls: 1 });
+    expect(await ask(contradicts("without any buttons"))).toMatchObject({ fair: true });
+    expect(await ask("?")).toMatchObject({ fair: true });
+  });
+});
+
+describe("evidence-based component reviews", () => {
+  const run = (...answers: unknown[]) => {
+    const mock = vi.fn<typeof fetch>();
+    for (const answer of answers) mock.mockResolvedValueOnce(reply(answer));
+    serve(mock);
+    const compose = createComposeService(root, config, createApplyService(root));
+    return { mock, result: compose.handle({ action: "draft", name: "Badge", description: "show Active status" }) };
+  };
+  const candidate = { name: "Badge", summary: "Status", code: BADGE };
+  const warning = { severity: "warning", message: "Optional spacing improvement" };
+  const error = { severity: "error", message: "Incorrect status", evidence: ">New</span>", impact: "Displays New instead of Active" };
+  it("retains optional suggestions without regenerating", async () => {
+    const { mock, result } = run(candidate, { verdict: "approve", issues: [warning] });
+    expect(await result).toMatchObject({ ok: true, draft: { attempts: 1, review: { issues: [warning] } } });
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+  it("clarifies a contradictory verdict without rewriting the draft", async () => {
+    const { mock, result } = run(candidate, { verdict: "revise", issues: [warning] }, APPROVE);
+    expect(await result).toMatchObject({ ok: true, draft: { attempts: 1 } });
+    expect(JSON.parse(String(mock.mock.calls[2][1]?.body)).messages[0].content).toContain("Recheck");
+  });
+  it("never approves when evidence is absent or invented", async () => {
+    const { result } = run(candidate, { verdict: "revise", issues: [{ ...error, impact: "" }] },
+      { verdict: "approve", issues: [{ ...error, evidence: "not in source" }] });
+    expect(await result).toMatchObject({ ok: true, draft: { status: "review", review: { verdict: "unavailable" }, needsReview: [expect.stringContaining("substantiate")] } });
+  });
+  it("patches the cited region and reruns visual checks and review", async () => {
+    const { verifyVisual } = await import("../src/compose/visual");
+    vi.mocked(verifyVisual).mockClear();
+    const code = BADGE.replace("  return", Array.from({ length: 30 }, (_, i) => "  // status context " + i).join("\n") + "\n  return");
+    const { mock, result } = run({ ...candidate, code }, { verdict: "revise", issues: [error] },
+      { code: "New", reasoning: "It says New.", verdict: "real" }, { before: error.evidence, after: ">Active</span>" }, APPROVE);
+    expect(await result).toMatchObject({ ok: true, draft: { attempts: 2, code: expect.stringContaining(">Active</span>") } });
+    const edit = JSON.parse(String(mock.mock.calls[3][1]?.body));
+    expect(edit.response_format.json_schema.name).toBe("component_edit");
+    expect(JSON.stringify(edit.messages)).not.toContain("status context 0");
+    expect(verifyVisual).toHaveBeenCalledTimes(2);
+    expect(mock).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("compose resource boundaries", () => {
+  const request = { action: "draft" as const, description: "A badge", name: "Badge" };
+  const candidate = { name: "Badge", summary: "Status", code: BADGE };
+  it("counts a separate review against the same budget and never exposes the candidate in strict mode", async () => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(candidate));
+    serve(mock);
+    const service = createComposeService(root, { ...config, reviewer: { model: "judge" }, composeMaxCalls: 1, composeRequireCoverage: true }, createApplyService(root));
+    expect(await service.handle(request)).toMatchObject({ ok: false, error: expect.stringContaining("call limit") });
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(service.drafts()).toHaveLength(0);
+  });
+  it("rejects overload before inference and releases capacity after failure", async () => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("{}", { status: 401 }))
+      .mockResolvedValueOnce(reply(candidate)).mockResolvedValueOnce(reply(APPROVE));
+    serve(mock);
+    const service = createComposeService(root, { ...config, composeConcurrency: 1 }, createApplyService(root));
+    const running = service.handle(request);
+    expect(await service.handle(request)).toMatchObject({ ok: false, error: expect.stringContaining("busy") });
+    expect(await running).toMatchObject({ ok: false });
+    expect(await service.handle(request)).toMatchObject({ ok: true });
+    expect(mock).toHaveBeenCalledTimes(3);
+  });
+});
+
+it("retrieves named arrow exports by synonym and gives the reviewer the actual contract", async () => {
+  for (let i = 0; i < 10; i++)
+    fs.writeFileSync(path.join(root, "src/components", "Box"+i+".tsx"), "export function Box"+i+"(){ return <div/> }");
+  fs.writeFileSync(path.join(root, "src/components/CartDrawer.tsx"), "export const CartDrawer = ({ count }: { count: number }) => <p>{count}</p>");
+  const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ name: "Badge", summary: "basket",
+    code: 'import { CartDrawer } from "./CartDrawer";\nexport default function Badge(){return <CartDrawer count={2} />}' }))
+    .mockResolvedValueOnce(reply(APPROVE));
+  serve(mock);
+  const service = createComposeService(root, config, createApplyService(root));
+  const result = await service.handle({ action: "draft", name: "Badge", description: "Show my basket" });
+  expect(result.ok).toBe(true);
+  for (const call of mock.mock.calls)
+    expect(JSON.parse(String(call[1]?.body)).messages[1].content).toContain("CartDrawer(required: count)");
+});
+
+it("withholds a draft when complete coverage is required but no usable plan exists", async () => {
+  const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(reply({ checks: [] })).mockResolvedValueOnce(reply({ checks: [] }));
+  serve(mock);
+  const service = createComposeService(root, { ...config, plan:true, composeRequireCoverage:true }, createApplyService(root));
+  expect(await service.handle({ action:"draft", name:"Badge", description:"Form with undo" }))
+    .toMatchObject({ ok:false, attempts:0, error:expect.stringContaining("checklist") });
+  expect(mock).toHaveBeenCalledTimes(2);
+  expect(service.drafts()).toHaveLength(0);
 });

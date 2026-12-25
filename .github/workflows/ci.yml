@@ -30,6 +30,9 @@ jobs:
         run: npm run size
       - run: npx playwright install --with-deps chromium
       - run: npm run test:production
+      - run: node scripts/test-visual.mjs
+      - run: node scripts/test-observer.mjs
+      - run: node scripts/test-verify.mjs
       - run: npm run docs:build
       - run: npm run examples:build
       - run: npm run test:onboarding

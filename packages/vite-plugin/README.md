@@ -28,7 +28,7 @@ import { PointEdit } from "@point-edit/react";
 </>
 ```
 
-Needs Vite 5 or newer and Node 18 or newer. For AI answers, put `GROQ_API_KEY` in `.env.local`; set `POINT_EDIT_BASE_URL` and `POINT_EDIT_MODEL` too for another OpenAI-compatible provider. The key never reaches the browser.
+Needs Vite 5 or newer and Node 18 or newer. For AI answers, put `POINT_EDIT_API_KEY` in `.env.local`; set `POINT_EDIT_BASE_URL` and `POINT_EDIT_MODEL` too for another OpenAI-compatible provider. The key never reaches the browser.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Needs Vite 5 or newer and Node 18 or newer. For AI answers, put `GROQ_API_KEY` i
 | `tagInProduction` | `false` | Adds source tags to production builds. |
 | `network` | `false` | Lets other computers in, with an access token. |
 | `team`, `teams` | `"developer"` | Which tools each team sees. |
-| `ai` | from `.env.local` | `false` turns AI off, or pass `apiKey`, `model`, `baseUrl` and `demo`. |
+| `ai` | from `.env.local` | `false` turns AI off, or pass `apiKey`, `model`, `baseUrl`, `reasoning`, `demo` and up to two `fallbacks` with the same model settings. |
 | `aiEndpoint` | none | Who answers AI requests in a production build. |
 | `repoUrl`, `branch` | none, `"main"` | For links to your code on GitHub. |
 

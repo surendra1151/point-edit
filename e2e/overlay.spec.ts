@@ -351,7 +351,7 @@ test.describe("AI preview", () => {
     const bar = page.getByRole("combobox", { name: "Command bar" });
     await bar.fill("add a subtle noise texture");
     await bar.press("Enter");
-    const status = page.getByRole("status").filter({ hasText: "GROQ_API_KEY" });
+    const status = page.getByRole("status").filter({ hasText: "POINT_EDIT_API_KEY" });
     await expect(status).toBeVisible();
     await expect(status).toContainText('"make it stand out"');
   });

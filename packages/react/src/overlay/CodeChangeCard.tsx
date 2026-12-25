@@ -87,31 +87,39 @@ const MARK = { pass: "✓", fail: "✕", skipped: "–" } as const;
 
 /** Parses ✓ Types ✓ Lint – …, with what each check found or why it was skipped on hover. */
 export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "approve" | "revise" | "unavailable" }) {
+  const untested = checks.flatMap((c) => c.untested ?? []);
   return (
-    <ul aria-label="Checks" className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-      {checks.map((c) => (
-        <li
-          key={c.id}
-          title={[...c.problems, c.note].filter(Boolean).join("\n") || undefined}
-          className={`rounded px-1.5 py-0.5 ${
-            c.status === "pass"
-              ? "bg-emerald-400/15 text-emerald-200"
-              : c.status === "fail"
-                ? "bg-red-400/20 text-red-200"
-                : "bg-white/5 text-white/55"
-          }`}
-        >
-          {c.label} {MARK[c.status]}
-        </li>
-      ))}
-      {reviewed && (
-        <li
-          className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/55"}`}
-        >
-          AI review {reviewed === "approve" ? MARK.pass : MARK.skipped}
-        </li>
+    <>
+      <ul aria-label="Checks" className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+        {checks.map((c) => (
+          <li
+            key={c.id}
+            title={[...c.problems, c.note].filter(Boolean).join("\n") || undefined}
+            className={`rounded px-1.5 py-0.5 ${
+              c.status === "pass"
+                ? "bg-emerald-400/15 text-emerald-200"
+                : c.status === "fail"
+                  ? "bg-red-400/20 text-red-200"
+                  : "bg-white/5 text-white/55"
+            }`}
+          >
+            {c.label} {MARK[c.status]}
+          </li>
+        ))}
+        {reviewed && (
+          <li
+            className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/55"}`}
+          >
+            AI review {reviewed === "approve" ? MARK.pass : MARK.skipped}
+          </li>
+        )}
+      </ul>
+      {untested.length > 0 && (
+        <p className="mt-1.5 text-[11px] text-amber-100">
+          Not tested: {untested.join("; ")}. Try this yourself.
+        </p>
       )}
-    </ul>
+    </>
   );
 }
 

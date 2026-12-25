@@ -10,6 +10,7 @@ npx point-edit@beta <command>
 | --- | --- |
 | `init` | Shows the changes, asks, then sets up the app |
 | `doctor` | Checks the config, entry file and package versions. Changes nothing |
+| `verify <local-url>` | Compares a page with approved screenshots. [See below](#check-a-page-s-look) |
 | `--help` | Shows the help |
 | `--version` | Shows the version |
 
@@ -31,6 +32,16 @@ npx point-edit@beta <command>
 For anything else, [set it up by hand](/start/install#set-it-up-by-hand).
 
 **In a monorepo** where the app doesn't name its package manager, use `--no-install` and install from the root.
+
+## Check a page's look
+
+Install Playwright in your app once, with `npm install -D playwright` and `npx playwright install chromium`. With your app running:
+
+```sh
+npx point-edit@beta verify http://localhost:5173/cart
+```
+
+It takes a picture at phone, tablet and desktop size, and fails if the page changed, throws an error or runs off the side. The first run fails until you look at the pictures and approve them with `--update`. Screenshots are saved in `.point-edit/verification/` and may show private data.
 
 ## If installing fails
 

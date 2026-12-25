@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { CodeCheck, ComposeLine, ComposePlace, ComposeResponse, ComposeSpot, Draft } from "@point-edit/core";
+import type { CodeCheck, ComposeLayout, ComposeLine, ComposePlace, ComposeResponse, ComposeSpot, Draft } from "@point-edit/core";
 import { compose } from "./Compose";
 
 /**
@@ -11,7 +11,7 @@ import { compose } from "./Compose";
 export type Destination<At> = { at: At; position: ComposePlace["position"] } | "pick" | "draft";
 
 /** The page as the AI is told about it. `at` finds the component a place refers to. */
-export type Page<At> = { spots: ComposeSpot[]; at: (index: number) => At; on?: string; fileFor: (at: At) => string | undefined };
+export type Page<At> = { spots: ComposeSpot[]; at: (index: number) => At; on?: string; fileFor: (at: At) => string | undefined; layoutFor: (at: At, position: ComposePlace["position"]) => ComposeLayout | undefined };
 
 type Chat<At> = {
   lines: ComposeLine[];
@@ -115,6 +115,7 @@ export async function sendLine<At>(text: string | null, page: Page<At>) {
       name: step.name,
       near: (typeof to === "object" && page.fileFor(to.at)) || mine.near,
       details: lines.flatMap((l) => (l.role === "user" ? [l.text] : [])).join("\n"),
+      layout: typeof to === "object" ? page.layoutFor(to.at, to.position) : undefined,
     });
   } else if (step.do === "revise") r = await compose({ action: "revise", draftId: mine.draftId!, request: step.request });
   else r = await compose({ action: "list" });
@@ -125,5 +126,8 @@ export async function sendLine<At>(text: string | null, page: Page<At>) {
   if (step.do === "place") return void update({ todo: { draft, to } });
   const said = step.do === "revise" ? "Changed" : "Drafted";
   // Closed while it was being written: the draft is kept, and shows up on the canvas.
+  // One that wasn't approved is looked at first: it isn't placed on the page by itself.
+  if (step.do === "draft" && draft.needsReview?.length)
+    return void tell(`Drafted ${draft.name}, but it needs your review: ${draft.needsReview[0]}`, { draftId: draft.id, checks: draft.checks, todo: { draft, to: undefined } });
   tell(`${said} ${draft.name}: ${draft.summary}`, { draftId: draft.id, todo: { draft, to } });
 }

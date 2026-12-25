@@ -46,7 +46,7 @@ for (const dir of names) {
   const files = new Set(info.files.map((f) => f.path));
   const required = ["LICENSE", "package.json", "README.md"];
   if (cli) {
-    required.push("cli.mjs", "setup.mjs");
+    required.push("cli.mjs", "setup.mjs", "verify.mjs");
     assert.ok(info.files.find((f) => f.path === "cli.mjs")?.mode & 0o111, "CLI needs executable mode");
   } else {
     required.push("dist/index.js", "dist/index.d.ts");

@@ -198,8 +198,22 @@ export function DraftCard({
       <div className="space-y-1.5 border-t border-white/10 p-2 text-[11px]">
         <p className="text-white/80">{draft.summary}</p>
         {draft.owner && <p className="text-white/55">By {draft.owner}</p>}
-        <Checklist checks={draft.checks} reviewed={draft.review.verdict} />
-        {failed > 0 && <p className="text-red-200">{failed} check(s) failed.</p>}
+        <Checklist checks={draft.checks} reviewed={draft.review.verdict === "unavailable" ? undefined : draft.review.verdict} />
+        {draft.needsReview?.length ? (
+          <div role="note" aria-label="Needs review" className="rounded-md border border-amber-300/40 bg-amber-400/10 px-2 py-1.5 text-amber-100">
+            <p className="font-semibold">Needs review</p>
+            <p>This is the best version so far, but it wasn't approved. Try it before you use it.</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {draft.needsReview.map((problem) => (
+                <li key={problem} className="line-clamp-4" title={problem}>
+                  {problem}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          failed > 0 && <p className="text-red-200">{failed} check(s) failed.</p>
+        )}
         <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
           {busy ? <Loader2 size={12} className="animate-spin text-white/50" /> : <Sparkles size={12} className="text-white/55" />}
           <input

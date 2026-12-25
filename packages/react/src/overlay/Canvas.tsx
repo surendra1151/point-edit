@@ -8,6 +8,7 @@ import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard }
 import { flattenUi } from "../inspect/markers";
 import FocusView, { type DropResolver } from "./FocusView";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
+import { layoutAt } from "./compose/layout";
 import { ELEMENT_SIZE, componentSize, isPlacedFreely, type DropSize } from "./compose/free";
 import {
   checkBox,
@@ -888,6 +889,7 @@ export default function Canvas({
       on: el ? found.filter((f) => f.el.contains(el)).at(-1)?.spot.label : undefined,
       // Not the app's root: its file is often outside the folder components are kept in.
       fileFor: ({ end }) => ("file" in end && end.usage?.length ? end.file : undefined),
+      layoutFor: ({ el }, position) => layoutAt(el, position, (e) => found.find((f) => f.el === e)?.spot.label),
     };
   };
   /** A finished draft whose place is picked by clicking a card. */

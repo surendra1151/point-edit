@@ -41,6 +41,31 @@ it("gives a separate root the page's contexts, the nearest value first", () => {
   act(() => draft.root.render(withPageContext(<Draft />)));
   expect(draft.el.textContent).toBe("en dark");
   act(() => page.root.unmount());
+  act(() => draft.root.unmount());
   // With no page to read from, it renders as it is.
   expect(withPageContext("x")).toBe("x");
+});
+
+it("finds the app's contexts on a page made only of a library's parts, without the parts' own", () => {
+  const page = mount();
+  const Row = createContext("none");
+  act(() =>
+    page.root.render(
+      <Language.Provider value="en">
+        <Theme.Provider value="dark">
+          <h1 />
+          <p />
+          <button type="button" />
+          <Row.Provider value="inside a table">
+            <i />
+          </Row.Provider>
+        </Theme.Provider>
+      </Language.Provider>,
+    ),
+  );
+  const draft = mount();
+  const InRow = () => <b>{useContext(Row)}</b>;
+  act(() => draft.root.render(withPageContext(<><Draft /><InRow /></>)));
+  expect(draft.el.textContent).toBe("en darknone");
+  act(() => page.root.unmount());
 });

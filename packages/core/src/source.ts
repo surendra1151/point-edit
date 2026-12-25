@@ -36,16 +36,20 @@ export type CodeChangeRequest = {
 };
 
 export type CodeCheck = {
-  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout";
+  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout" | "design" | "plan";
   label: string;
   status: "pass" | "fail" | "skipped";
   problems: string[];
   note?: string;
+  /** Parts of the request whose test was left out, because the test itself was wrong. A person has to try them. */
+  untested?: string[];
 };
 
 export type CodeReview = {
   verdict: "approve" | "revise" | "unavailable";
   issues: { severity: "error" | "warning"; message: string }[];
+  /** The model that reviewed, when it isn't the one that wrote the code. */
+  model?: string;
 };
 
 /**

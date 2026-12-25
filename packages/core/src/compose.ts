@@ -69,6 +69,8 @@ export type Draft = {
   /** Who made it: their name in Git. */
   owner?: string;
   status: DraftStatus;
+  /** It wasn't approved: what is still wrong, or couldn't be checked. Gone once a person approves it. */
+  needsReview?: string[];
   /** Names the code that was approved: once it changes, the draft is in review again. */
   approvedCode?: string;
 };
@@ -104,6 +106,21 @@ export type ComposeSpot = {
   /** Where its code is. */
   file?: string;
 };
+/** The place a new component goes to, measured on the page, in pixels. */
+export type ComposeLayout = {
+  /** The width there is for it. */
+  width: number;
+  /** The window's. */
+  screen: number;
+  /** How the things there are placed. */
+  flow: "column" | "row" | "grid";
+  gap?: number;
+  background?: string;
+  color?: string;
+  beside: { label: string; width: number; height: number }[];
+  /** How the page's own buttons, fields and headings look, whatever they're made with. */
+  looks?: { of: string; css: Record<string, string> }[];
+};
 /** Around one of the spots that were sent, by index. */
 export type ComposePlace = { spot: number; position: PlacePosition };
 /** One message of the conversation about a new component. `on` is the label of what was selected when it was sent. */
@@ -125,6 +142,8 @@ export type ComposeRequest =
       details?: string;
       /** A component file to keep the new one next to and match in style. */
       near?: string;
+      /** The place it goes to, when there is one. */
+      layout?: ComposeLayout;
     }
   | { action: "revise"; draftId: string; request: string }
   | { action: "list" }
@@ -204,4 +223,4 @@ export type ComposeResponse =
       /** The file whose rendering proves the link worked (the target's file). */
       file: string;
     } & ApplyPlan)
-  | { ok: false; error: string; checks?: CodeCheck[] };
+  | { ok: false; error: string; checks?: CodeCheck[]; attempts?: number };

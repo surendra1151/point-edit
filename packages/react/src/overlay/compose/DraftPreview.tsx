@@ -96,7 +96,18 @@ export default function DraftPreview({ draft, exported = "default", revision, wi
     const adopt = () => (shadow.adoptedStyleSheets = [pageSheet(), extra, own]);
     adopt();
     window.addEventListener("pe:css", adopt);
-    return () => window.removeEventListener("pe:css", adopt);
+    // Many libraries write their styles into the page only while a component draws, so the draft's own come later.
+    let next = 0;
+    const late = new MutationObserver(() => {
+      cancelAnimationFrame(next);
+      next = requestAnimationFrame(adopt);
+    });
+    late.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => {
+      window.removeEventListener("pe:css", adopt);
+      late.disconnect();
+      cancelAnimationFrame(next);
+    };
   }, [draft.css]);
 
   // At full size, its elements can be selected and changed like the page's.

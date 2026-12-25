@@ -12,7 +12,7 @@ npm install @point-edit/server@beta
 // a serverless function, e.g. at /api/point-edit
 import { createPointEditHandler } from "@point-edit/server";
 
-export default createPointEditHandler({ apiKey: process.env.GROQ_API_KEY });
+export default createPointEditHandler({ apiKey: process.env.POINT_EDIT_API_KEY });
 ```
 
 **2. Point the plugin at it:**

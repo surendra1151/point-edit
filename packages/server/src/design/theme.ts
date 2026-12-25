@@ -1,3 +1,4 @@
+import { findPackage, sharedPackages, sharedStylesheet } from "./shared.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -120,12 +121,19 @@ export type AppTheme = {
   files: string[];
 };
 
-function locate(root: string, name: string): string | null {
-  for (let dir = root; ; dir = path.dirname(dir)) {
-    const file = path.join(dir, "node_modules", name);
-    if (fs.existsSync(file)) return file;
-    if (path.dirname(dir) === dir) return null;
+/**
+ * Part of the project's Tailwind. pnpm doesn't put it in the project's own `node_modules`: only what the project
+ * lists is there, so it's looked up from the plugin that brings it, as that plugin would.
+ */
+export function findTailwind(root: string, name: string): string | null {
+  const direct = findPackage(root, name);
+  if (direct) return direct;
+  for (const plugin of ["vite", "postcss", "webpack", "turbopack", "cli"]) {
+    const at = findPackage(root, `@tailwindcss/${plugin}`);
+    const found = at && findPackage(fs.realpathSync(at), name);
+    if (found) return found;
   }
+  return null;
 }
 
 const DECLARATION = /^(--[\w-]+\*?)\s*:\s*([\s\S]+)$/;
@@ -159,7 +167,8 @@ function definitions(list: Statement[], file: string, under: string): Definition
 }
 
 /** Reads the app's Tailwind setup from its stylesheets, following what they import from the project. */
-export function readAppTheme(root: string): AppTheme {
+export function readAppTheme(root: string, shared = false): AppTheme {
+  const packages = shared ? sharedPackages(root) : [];
   const values = new Map<string, string>();
   const own = new Set<string>();
   const files: string[] = [];
@@ -170,7 +179,7 @@ export function readAppTheme(root: string): AppTheme {
   let insert: AppTheme["insert"];
   let prefix = "";
 
-  const defaults = locate(root, "tailwindcss/theme.css");
+  const defaults = findTailwind(root, "tailwindcss/theme.css");
   if (defaults) {
     for (const s of statements(withoutComments(fs.readFileSync(defaults, "utf8")))) {
       if (s.body !== null && s.prelude.startsWith("@theme")) readTheme(s.body, values);
@@ -208,6 +217,7 @@ export function readAppTheme(root: string): AppTheme {
           const near = path.resolve(dir, spec);
           const target = [near, `${near}.css`].find((f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile());
           if (target) visit(target);
+          else setupOf(sharedStylesheet(packages, spec));
           if (insert && !insert.block && insert.file === here) insert.at = s.offset + s.prelude.length;
         }
       } else if (SETUP.test(s.prelude)) {
@@ -225,6 +235,20 @@ export function readAppTheme(root: string): AppTheme {
       for (const r of inner) if (r.body !== null) readTheme(r.body, rootVars);
     }
   };
+  // A shared package's theme counts, but isn't this project's to edit.
+  const sharedSeen = new Set<string>();
+  function setupOf(file: string | undefined) {
+    if (!file || sharedSeen.has(file)) return;
+    sharedSeen.add(file);
+    for (const s of statements(withoutComments(fs.readFileSync(file, "utf8")))) {
+      const spec = IMPORT.exec(s.prelude)?.[1];
+      if (spec) setupOf(spec.startsWith(".") ? [path.resolve(path.dirname(file), spec)].find((f) => fs.existsSync(f)) : sharedStylesheet(packages, spec));
+      else if (/^@(?:theme|utility|custom-variant|variant)\b/.test(s.prelude)) {
+        setup.push(s.body === null ? `${s.prelude};` : `${s.prelude} {${s.body}}`);
+        if (s.prelude.startsWith("@theme") && s.body !== null) readTheme(s.body, values, own, defaultValues);
+      } else if (s.body !== null && /(?:^|,)\s*(?::root|html)\s*(?:,|$)/.test(s.prelude)) readTheme(s.body, rootVars);
+    }
+  }
   // Only stylesheets that set Tailwind up (and what they import).
   for (const file of projectFiles(root, /\.css$/, 300)) {
     const full = path.join(root, file);

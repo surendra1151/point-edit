@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComposeLine, ComposeSpot } from "@point-edit/core";
 import { createApplyService, createComposeService, readTurn } from "../src/index";
 
+vi.mock("../src/compose/visual.js", () => ({
+  verifyVisual: vi.fn(async () => ({ id: "layout", status: "pass", label: "Chromium", problems: [] })),
+}));
+
 const SPOTS: ComposeSpot[] = [
   { label: "App", places: ["inside-start", "inside-end"], file: "src/App.tsx" },
   { label: "Stats", inside: "App", text: "Requests 1.28M", places: ["before", "after"], file: "src/Stats.tsx" },

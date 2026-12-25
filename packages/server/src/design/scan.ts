@@ -23,7 +23,7 @@ type Facts = {
   rendered: { name: string; use: DesignUse }[];
   classes: { token: string; use: DesignUse; at: number }[];
   /** Values written out. `fixed` says why a theme variable can't take its place. */
-  written: { found: Found; use: DesignUse; at: number; length: number; fixed?: string }[];
+  written: { found: Found; use: DesignUse; at: number; length: number; fixed?: string; data?: boolean }[];
   /** `--color-brand` in `var(--color-brand)`. `inside` is the variable it helps define. */
   variables: { name: string; use: DesignUse; at: number; inside?: string }[];
   /** `bg-${color}`. */
@@ -68,6 +68,16 @@ function innerFn(node: t.Node | null | undefined): Fn | null {
     if (callee.type === "Identifier" && /^(?:memo|forwardRef|observer)$/.test(callee.name)) return innerFn(node.arguments[0]);
   }
   return null;
+}
+
+/** Returns an element made by a call, as building blocks that can be any tag do: `return useRender({ … })`. */
+function rendersByCall(fn: Fn): boolean {
+  const returned = fn.body.type === "BlockStatement" ? fn.body.body.map((s) => (s.type === "ReturnStatement" ? s.argument : null)) : [fn.body];
+  return returned.some((r) => {
+    if (r?.type !== "CallExpression") return false;
+    const callee = r.callee.type === "MemberExpression" ? r.callee.property : r.callee;
+    return callee.type === "Identifier" && /^(?:useRender|createElement|cloneElement)$/.test(callee.name);
+  });
 }
 
 function rendersJsx(fn: Fn): boolean {
@@ -182,7 +192,7 @@ function readCode(file: string, code: string): Facts {
   // Importing these starts something, or brings this tool along.
   const starts = /\b(?:createRoot|hydrateRoot)\s*\(|["']@point-edit\/react["']/.test(code);
   for (const { name, node, fn, note } of locals) {
-    if (!/^[A-Z]/.test(name) || !rendersJsx(fn)) continue;
+    if (!/^[A-Z]/.test(name) || !(rendersJsx(fn) || rendersByCall(fn))) continue;
     const at = place(file, node);
     facts.components.push({
       name,
@@ -197,6 +207,7 @@ function readCode(file: string, code: string): Facts {
 
   // ── Styles, and what's rendered ──
   const locate = locator(file, code);
+  const styling = namesInStyles(ast.program);
   walk(ast.program, (n, ancestors) => {
     if (n.type === "JSXOpeningElement" && n.name.type === "JSXIdentifier") {
       if (/^[A-Z]/.test(n.name.name)) facts.rendered.push({ name: n.name.name, use: place(file, n) });
@@ -220,9 +231,11 @@ function readCode(file: string, code: string): Facts {
       if (found) {
         const at = from + text.indexOf("#");
         // The browser reads these as CSS; anywhere else (a canvas, a chart library) wouldn't know a variable.
-        const isCss = /^(?:style|fill|stroke|color|stopColor|floodColor)$/.test(name) && isHtml(ancestors);
+        const isCss = CSS_ATTRIBUTE.test(name) && isHtml(ancestors);
+        // A sample in a list or a field is something to show or edit. Only what ends up in a style is styling.
+        const data = !CSS_ATTRIBUTE.test(name) && !ancestors.some((a) => nameOf(a).some((x) => styling.has(x)));
         const fixed = isCss ? undefined : "it isn't in a class or a style, so a theme variable may not work there";
-        facts.written.push({ found, use: locate(at), at, length: text.trim().length, fixed });
+        facts.written.push({ found, use: locate(at), at, length: text.trim().length, fixed, ...(data && { data }) });
       }
       return;
     }
@@ -241,6 +254,43 @@ function readCode(file: string, code: string): Facts {
     }
   });
   return facts;
+}
+
+const CSS_ATTRIBUTE = /^(?:style|fill|stroke|color|stopColor|floodColor)$/;
+
+/** What this declares: a variable, a function, or a parameter with a default. */
+function nameOf(n: t.Node): string[] {
+  const id = n.type === "VariableDeclarator" ? n.id : n.type === "AssignmentPattern" ? n.left : n.type === "FunctionDeclaration" ? n.id : null;
+  return id?.type === "Identifier" ? [id.name] : [];
+}
+
+/** Names whose value goes into a style as it is: `style={{ color: ACCENT }}`, `style={card}`, `fill={COLORS[status]}`. */
+function namesInStyles(program: t.Node): Set<string> {
+  const names = new Set<string>();
+  const collect = (from: t.Node) => {
+    const add = (n: t.Node, parent?: t.Node) => {
+      if (n.type !== "Identifier") return;
+      if (parent?.type === "MemberExpression" && parent.property === n && !parent.computed) return;
+      if (parent?.type === "ObjectProperty" && parent.key === n && !parent.computed && !parent.shorthand) return;
+      names.add(n.name);
+    };
+    add(from);
+    walk(from, (n, ancestors) => add(n, ancestors[ancestors.length - 1] ?? from));
+  };
+  const given: { name: string; init: t.Node }[] = [];
+  walk(program, (n) => {
+    if (n.type === "JSXAttribute" && typeof n.name.name === "string" && CSS_ATTRIBUTE.test(n.name.name) && n.value) collect(n.value);
+    if (n.type !== "VariableDeclarator" || n.id.type !== "Identifier" || !n.init) return;
+    let called = false;
+    walk(n.init, (x) => void (called ||= x.type === "CallExpression"));
+    if (n.init.type !== "CallExpression" && !called) given.push({ name: n.id.name, init: n.init });
+  });
+  // `const tone = COLORS[status]`, and then `color: tone`.
+  for (let size = -1; size !== names.size; ) {
+    size = names.size;
+    for (const g of given) if (names.has(g.name)) collect(g.init);
+  }
+  return names;
 }
 
 /** The attribute is on an HTML or SVG element, not a component that may do anything with it. */

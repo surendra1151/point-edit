@@ -80,8 +80,8 @@ describe("agent hub", () => {
 });
 
 describe("MCP server", () => {
-  async function connect(hub = setup()) {
-    const server = createMcpServer(hub);
+  async function connect(hub = setup(), inspect?: Parameters<typeof createMcpServer>[2]) {
+    const server = createMcpServer(hub, undefined, inspect);
     const client = new Client({ name: "test-agent", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
@@ -94,6 +94,18 @@ describe("MCP server", () => {
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name).sort()).toEqual(["complete_change", "list_changes"]);
     expect(client.getInstructions()).toContain("complete_change waits while the page hot-reloads");
+  });
+
+  it("only exposes design metadata when enabled and filters results", async () => {
+    const { client } = await connect(setup(), () => ({
+      styles: [{ name: "brand", kind: "color", value: "#abcdef", from: "app", uses: [], count: 1 }],
+      components: [],
+    }));
+    for (const name of ["get_design_system", "find_reusable_components"]) {
+      const reply = await client.callTool({ name, arguments: { query: "BRAND" } });
+      expect(JSON.parse(textOf(reply)).total).toBe(name === "get_design_system" ? 1 : 0);
+    }
+    await client.close();
   });
 
   it("describes each change with its scope, reason and source", async () => {
