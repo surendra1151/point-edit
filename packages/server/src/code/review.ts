@@ -143,6 +143,7 @@ async function stands(reviewer: ResolvedProvider, source: string, claim: string,
 }
 
 const NUDGE = {
+  decide: "\nYour prior review asked for changes and named only warnings. Decide. If one of them breaks the request, the rules, safety, or something a person would see, mark it as an error and say what fails. If they are suggestions, or doubts about something you weren't shown, approve and keep them as warnings.",
   ground: "\nRecheck the original diff. Your prior review lacked grounded errors or was inconsistent. Give exact evidence and impact for every blocker, or approve if only optional concerns remain. A failure a user would see is an error, not a warning.",
   short: "\nYour prior review was cut off or malformed. Answer again with at most 3 issues and quotes under 80 characters.",
 };
@@ -268,6 +269,8 @@ export async function reviewChange(
       if (again || once("ground")) continue;
       return { verdict: "unavailable", issues: [{ severity: "warning", message: "Review could not substantiate the requested revision." }] };
     }
+    // It contradicts itself, so it's asked once which it is. If it still wants changes, they're made.
+    if (source === undefined && value.verdict === "revise" && !errors.length && !settled && issues.length && once("decide")) continue;
     if (value.verdict === "revise" && !errors.length && !settled)
       issues.unshift({ severity: "error", message: issues[0]?.message ?? "Reviewer requested revision. Recheck the requested scope and project conventions." });
     return {

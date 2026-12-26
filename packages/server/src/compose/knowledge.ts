@@ -5,6 +5,7 @@ import { findWrapper } from "../design/wrapper.js";
 import { projectGraph, type NodeId, type ProjectGraph } from "../graph/graph.js";
 import { assemble, pickComponents, readUi, stylingRule } from "./brief.js";
 import { projectComponents } from "./catalog.js";
+import { dataText, pagesText } from "./data.js";
 import { kitComponents } from "./kitParts.js";
 
 /** What the project has to build with, picked for one request. The same for a new component and for a change to one. */
@@ -70,7 +71,7 @@ const placesOf = (root: string, spots: CodeSpot[]) => {
 };
 
 /** For a change to code that's there: what it's connected to, what to build with, and the theme. */
-export function changeKnowledge(root: string, spots: CodeSpot[], request: string, max = 9000) {
+export function changeKnowledge(root: string, spots: CodeSpot[], request: string, max = 11_500) {
   const parts = projectParts(root, spots[0].file, request);
   const here = new Set(spots.flatMap((s) => [...(projectGraph(root).files.get(s.file)?.facts.defines.keys() ?? [])]));
   // A file can't import what it defines itself.
@@ -81,6 +82,8 @@ export function changeKnowledge(root: string, spots: CodeSpot[], request: string
     rule: [parts.kits.length ? stylingRule(usesTailwind(root), parts.kits) : "", reuseRule(root)].filter(Boolean).join("\n"),
     text: assemble([
       { tag: "connections", keep: 3, text: placesOf(root, spots) },
+      { tag: "data_and_state", keep: 2.5, text: dataText(root, spots[0].file, request) },
+      { tag: "pages", keep: 2.2, text: pagesText(root, request) },
       { tag: "components_to_reuse", keep: 2, text: [...reusable, parts.others].filter(Boolean).join("\n") },
       { tag: "theme", keep: 1, text: themeText(parts.theme) },
     ], max).text,

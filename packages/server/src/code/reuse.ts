@@ -187,12 +187,12 @@ export function reuseFindings(root: string, { file, before, after, request }: { 
   }).slice(0, 8);
 }
 
-/** What the AI is asked, once. It may be right that the component can't do it. */
+/** What the AI is asked, once. It may be right that what the project has can't do it. */
 export const reuseRequest = (found: string[]) =>
-  `It works, but it writes out what the project has components for:\n${found.map((f) => `- ${f}`).join("\n")}\nUse them. Keep a plain element only where the component can't do what the request needs.`;
+  `It works, but it does things its own way where the project has one:\n${found.map((f) => `- ${f}`).join("\n")}\nUse what the project has. Keep your own way only where that can't do what the request needs.`;
 
 export const reuseCheck = (found: string[]): CodeCheck => ({
-  id: "reuse", label: "Your components", status: found.length ? "skipped" : "pass", problems: [], ...(found.length && { advice: found }),
+  id: "reuse", label: "Fits your project", status: found.length ? "skipped" : "pass", problems: [], ...(found.length && { advice: found }),
 });
 
 /** Import lines by component, out of the catalog's `Name(props) — import …`. */

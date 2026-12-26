@@ -440,6 +440,17 @@ describe("review of a change that type-checks", () => {
   it("is still blocked by what the compiler can't see", async () => {
     expect((await run(true, prop, dead)).result).toEqual({ verdict: "revise", issues: [{ severity: "warning", message: prop }, error(dead)] });
   });
+  it("is asked once to decide when it wants changes and names only warnings", async () => {
+    const vague = () => answer({ verdict: "revise", issues: [{ severity: "warning", message: "Consider useMemo." }] });
+    const review = () => reviewChange(resolveProvider({ apiKey: "k", model: "vague" })!, { request: "x", file: "A.tsx", diff: "+a", rules: "", typed: true });
+    const { body } = stub(vague(), answer({ verdict: "approve", issues: [{ severity: "warning", message: "Consider useMemo." }] }));
+    expect(await review()).toEqual({ verdict: "approve", issues: [{ severity: "warning", message: "Consider useMemo." }] });
+    expect(body(1).messages[0].content).toContain("named only warnings");
+    // It stays with it: then it blocks.
+    const again = stub(vague(), vague());
+    expect(await review()).toMatchObject({ verdict: "revise", issues: [{ severity: "error" }, { severity: "warning" }] });
+    expect(again.mock).toHaveBeenCalledTimes(2);
+  });
   it("is blocked by both when no type check ran", async () => {
     const { result, system } = await run(false, prop);
     expect(result.verdict).toBe("revise");

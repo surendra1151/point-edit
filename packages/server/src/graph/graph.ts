@@ -47,6 +47,8 @@ export type ProjectGraph = {
   /** Edges by where they start, and by where they lead. */
   out: Map<NodeId, Edge[]>;
   into: Map<NodeId, Edge[]>;
+  /** What each file brings in from where: a file of the project, or `pkg:name`. */
+  imports: Map<string, { to: string; name: string }[]>;
 };
 
 const MAX_FILE = 512_000;
@@ -153,13 +155,17 @@ function link(root: string, files: Map<string, SourceFile>, aliases: Alias[]): P
     return packages.length === 1 ? `${packages[0].to}#${name}` : undefined;
   };
 
-  const graph: ProjectGraph = { files, nodes: new Map(), edges: [], out: new Map(), into: new Map() };
+  const graph: ProjectGraph = { files, nodes: new Map(), edges: [], out: new Map(), into: new Map(), imports: new Map() };
   const add = (index: Map<NodeId, Edge[]>, id: NodeId, edge: Edge) => {
     const list = index.get(id);
     if (list) list.push(edge);
     else index.set(id, [edge]);
   };
   for (const { file, facts } of files.values()) {
+    graph.imports.set(file, [...facts.imports.values()].flatMap(({ from, name }) => {
+      const to = resolve(file, from);
+      return to ? [{ to, name }] : [];
+    }));
     for (const d of facts.defines.values()) if (d.kind !== "other") graph.nodes.set(`${file}#${d.name}`, { ...d, file });
     for (const m of facts.mentions) {
       const to = m.inner ? undefined : here(file, m.name, m.member, new Set());
