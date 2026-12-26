@@ -233,6 +233,20 @@ test("double-click retypes text in place", async ({ page }) => {
   expect(welcome()).not.toContain("Nope");
 });
 
+test("double-click retypes text shown so small that its handles are as large", async ({ page }) => {
+  const full = await openFull(page, "Welcome");
+  let small = await spot(page, SECTION, "button", "Read the docs");
+  for (let i = 0; i < 12 && small.h > 8; i++) {
+    await full.getByTitle("Zoom out (−)").click();
+    await page.waitForTimeout(60);
+    small = await spot(page, SECTION, "button", "Read the docs");
+  }
+  expect(small.h).toBeLessThan(9);
+  await page.mouse.dblclick(small.x + small.w / 2, small.y + small.h * 0.7);
+  await expect(full.getByRole("textbox", { name: "Text" })).toHaveValue("Read the docs");
+  await page.keyboard.press("Escape");
+});
+
 test("duplicates a part, and drags an edge to a size on the scale", async ({ page }) => {
   const full = await openFull(page, "Welcome");
   const docs = await spot(page, SECTION, "button", "Read the docs");

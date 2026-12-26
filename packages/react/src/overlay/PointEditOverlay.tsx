@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
   childTarget,
@@ -22,6 +22,7 @@ import { holdKeys } from "../inspect/shield";
 import { originalOf, replacementFor } from "../inspect/twins";
 import { answerFinding } from "../inspect/question";
 import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
+import { later } from "./later";
 import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
 import type { Patch, PointEditEventType } from "@point-edit/core";
@@ -74,18 +75,18 @@ import { usePageRoom } from "./pageRoom";
 type Props = { onExit: () => void };
 
 // The canvas (cards on a pan-and-zoom board) loads with Dev Mode's first frame.
-const Canvas = lazy(() => import("./Canvas"));
+const Canvas = later(() => import("./Canvas"));
 // The warning and diff review for changes styling can't make; loads the first time one is needed.
 
-const CodeChangeCard = lazy(() => import("./CodeChangeCard"));
+const CodeChangeCard = later(() => import("./CodeChangeCard"));
 // Shown once a change is previewed.
-const PreviewCard = lazy(() => import("./PreviewCard"));
+const PreviewCard = later(() => import("./PreviewCard"));
 // Offered after a kept change, when other elements looked the same.
-const LiveText = lazy(() => import("./LiveText"));
-const TwinCard = lazy(() => import("./TwinCard"));
+const LiveText = later(() => import("./LiveText"));
+const TwinCard = later(() => import("./TwinCard"));
 // The code editor (CodeMirror) loads the first time you press Edit.
-const CodeEditor = lazy(() => import("./CodeEditor"));
-const ReviewDialog = lazy(() => import("./review/ReviewDialog"));
+const CodeEditor = later(() => import("./CodeEditor"));
+const ReviewDialog = later(() => import("./review/ReviewDialog"));
 const VIEW_KEY = "pe:view";
 
 type Selection = {
@@ -1406,25 +1407,23 @@ export default function PointEditOverlay({ onExit }: Props) {
   return (
     <>
       {onCanvas ? (
-        <Suspense fallback={null}>
-          <Canvas
-            selected={selected}
-            onPick={pickFromMap}
-            onSelectElement={(el) => select(el)}
-            query={mapQuery}
-            onQueryChange={setMapQuery}
-            onShowPage={() => setOnCanvas(false)}
-            rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
-            onReview={(job, ids) => setComposeJob(job && { job, ids, written: false, key: Date.now() })}
-            open={composeJob}
-            draftsVersion={draftsVersion}
-            creating={creating}
-            onCreating={() => setCreating(null)}
-            onChat={setChat}
-            chatSlot={chatSlot}
-            onSay={(text) => voiceRef.current && say(text)}
-          />
-        </Suspense>
+        <Canvas
+          selected={selected}
+          onPick={pickFromMap}
+          onSelectElement={(el) => select(el)}
+          query={mapQuery}
+          onQueryChange={setMapQuery}
+          onShowPage={() => setOnCanvas(false)}
+          rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
+          onReview={(job, ids) => setComposeJob(job && { job, ids, written: false, key: Date.now() })}
+          open={composeJob}
+          draftsVersion={draftsVersion}
+          creating={creating}
+          onCreating={() => setCreating(null)}
+          onChat={setChat}
+          chatSlot={chatSlot}
+          onSay={(text) => voiceRef.current && say(text)}
+        />
       ) : (
         <>
           <Highlighter elements={instanceList} variant="instance" />
@@ -1436,9 +1435,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       )}
 
       {typing && !onCanvas && (
-        <Suspense fallback={null}>
-          <LiveText key={typing.key} spot={typing} asWritten={asWritten} onRefuse={refuseText} onDone={(el, text) => void retype(el, text)} />
-        </Suspense>
+        <LiveText key={typing.key} spot={typing} asWritten={asWritten} onRefuse={refuseText} onDone={(el, text) => void retype(el, text)} />
       )}
 
       {selection && !onCanvas && !typing && (
@@ -1453,9 +1450,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       )}
 
       {editing && (
-        <Suspense fallback={null}>
-          <CodeEditor target={editing} onClose={() => setEditing(null)} onSaved={onCodeSaved} />
-        </Suspense>
+        <CodeEditor target={editing} onClose={() => setEditing(null)} onSaved={onCodeSaved} />
       )}
 
       {(selection || changesOpen) && !editing && (
@@ -1511,62 +1506,54 @@ export default function PointEditOverlay({ onExit }: Props) {
       )}
 
       {preview && (
-        <Suspense fallback={null}>
-          <PreviewCard
-            change={preview}
-            showingBefore={showingBefore}
-            onKeep={keepPreview}
-            onDiscard={discardPreview}
-            onToggleBefore={toggleBefore}
-            onRetry={retry}
-          />
-        </Suspense>
+        <PreviewCard
+          change={preview}
+          showingBefore={showingBefore}
+          onKeep={keepPreview}
+          onDiscard={discardPreview}
+          onToggleBefore={toggleBefore}
+          onRetry={retry}
+        />
       )}
 
       {twins && !preview && (
-        <Suspense fallback={null}>
-          <TwinCard
-            tag={twins.change.tag}
-            groups={twins.groups}
-            onSkip={() => setTwins(null)}
-            onUpdate={() => void updateTwins()}
-          />
-        </Suspense>
+        <TwinCard
+          tag={twins.change.tag}
+          groups={twins.groups}
+          onSkip={() => setTwins(null)}
+          onUpdate={() => void updateTwins()}
+        />
       )}
 
       {codeOffer && (
-        <Suspense fallback={null}>
-          <CodeChangeCard
-            key={`${codeOffer.file}:${codeOffer.request}`}
-            offer={codeOffer}
-            onClose={() => setCodeOffer(null)}
-            onWritten={(summary) => {
-              notify(`Written to ${fileName(codeOffer.file)}: ${summary}`);
-              emit("apply");
-            }}
-          />
-        </Suspense>
+        <CodeChangeCard
+          key={`${codeOffer.file}:${codeOffer.request}`}
+          offer={codeOffer}
+          onClose={() => setCodeOffer(null)}
+          onWritten={(summary) => {
+            notify(`Written to ${fileName(codeOffer.file)}: ${summary}`);
+            emit("apply");
+          }}
+        />
       )}
 
       {composeJob && (
-        <Suspense fallback={null}>
-          <CodeChangeCard
-            key={composeJob.key}
-            job={composeJob.job}
-            spent={composeJob.written ? composeJob.ids : undefined}
-            onClose={() => {
-              setComposeJob(null);
-              // Only a write changes which drafts exist.
-              if (composeJob.written) setDraftsVersion((v) => v + 1);
-            }}
-            onWritten={(summary) => {
-              notify(`Written: ${summary}`);
-              emit("apply");
-              setComposeJob((j) => (j ? { ...j, written: true } : j));
-            }}
-            onUndone={() => setComposeJob((j) => (j ? { ...j, written: false } : j))}
-          />
-        </Suspense>
+        <CodeChangeCard
+          key={composeJob.key}
+          job={composeJob.job}
+          spent={composeJob.written ? composeJob.ids : undefined}
+          onClose={() => {
+            setComposeJob(null);
+            // Only a write changes which drafts exist.
+            if (composeJob.written) setDraftsVersion((v) => v + 1);
+          }}
+          onWritten={(summary) => {
+            notify(`Written: ${summary}`);
+            emit("apply");
+            setComposeJob((j) => (j ? { ...j, written: true } : j));
+          }}
+          onUndone={() => setComposeJob((j) => (j ? { ...j, written: false } : j))}
+        />
       )}
 
       <CommandBar
@@ -1590,20 +1577,18 @@ export default function PointEditOverlay({ onExit }: Props) {
       />
 
       {reviewing && (
-        <Suspense fallback={null}>
-          <ReviewDialog
-            requests={changes
-              .filter((c) => c.status === "kept")
-              .map((c) => ({
-                summary: c.patch.summary || c.request,
-                target: c.target,
-                file: c.file,
-                line: c.line,
-                details: c.patch.ops.flatMap(describeOp).join(" ") || undefined,
-              }))}
-            onClose={() => setReviewing(false)}
-          />
-        </Suspense>
+        <ReviewDialog
+          requests={changes
+            .filter((c) => c.status === "kept")
+            .map((c) => ({
+              summary: c.patch.summary || c.request,
+              target: c.target,
+              file: c.file,
+              line: c.line,
+              details: c.patch.ops.flatMap(describeOp).join(" ") || undefined,
+            }))}
+          onClose={() => setReviewing(false)}
+        />
       )}
 
       <p className="sr-only" aria-live="polite">

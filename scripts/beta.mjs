@@ -51,6 +51,7 @@ for (const dir of names) {
   } else {
     required.push("dist/index.js", "dist/index.d.ts");
     if (dir === "react") required.push("THIRD-PARTY-NOTICES.md");
+    if (dir === "vite-plugin") required.push("index.cjs");
   }
   for (const file of required) assert.ok(files.has(file), name + " missing " + file);
   for (const file of files) {

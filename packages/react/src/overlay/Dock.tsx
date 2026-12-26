@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
@@ -11,6 +11,7 @@ import {
   type SourceLocation,
 } from "../inspect/componentInfo";
 import { contrastOf } from "../inspect/contrast";
+import { later } from "./later";
 import { copyText } from "./CopyButton";
 import {
   EDITOR_OPTIONS,
@@ -30,12 +31,12 @@ import { isCanvas } from "./describe";
 import { canvasDetail } from "../inspect/canvas";
 import { diagnose, type Fix } from "../inspect/diagnose";
 
-const Diagnose = lazy(() => import("./Diagnose"));
+const Diagnose = later(() => import("./Diagnose"));
 // The code view loads only once something with source is selected.
-const CodeView = lazy(() => import("./CodeView"));
+const CodeView = later(() => import("./CodeView"), <p className="text-xs text-white/50">Loading code…</p>);
 // The change lists load with the first change worth listing.
-const ChangesPanel = lazy(() => import("./ChangesPanel"));
-const ChangeItem = lazy(() => import("./ChangesPanel").then((m) => ({ default: m.ChangeItem })));
+const ChangesPanel = later(() => import("./ChangesPanel"));
+const ChangeItem = later(async () => ({ default: (await import("./ChangesPanel")).ChangeItem }));
 
 export type DockTab = "inspect" | "diagnose" | "changes" | "history";
 /** "component": edits change the component's source, so every instance changes. "instance": just this one. */
@@ -330,24 +331,20 @@ function ElementDock({
 
       <div className="flex-1 overflow-y-auto pb-2">
         {tab === "diagnose" && (
-          <Suspense fallback={null}>
-            <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
-          </Suspense>
+          <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
         )}
         {tab === "changes" && (
-          <Suspense fallback={null}>
-            <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
-          </Suspense>
+          <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
         )}
         {tab === "history" &&
           (history.length === 0 ? (
             <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
           ) : (
-            <Suspense fallback={null}><ul>
+            <ul>
               {history.map((c) => (
                 <ChangeItem key={c.id} change={c} />
               ))}
-            </ul></Suspense>
+            </ul>
           ))}
         {tab === "inspect" && (<>
         {info.chain.length > 0 && (
@@ -399,12 +396,10 @@ function ElementDock({
 
         {info.source && runtimeConfig().sourceEndpoint && (
           <Section title="Code">
-            <Suspense fallback={<p className="text-xs text-white/50">Loading code…</p>}>
-              <CodeView
-                source={info.source}
-                onEdit={runtimeConfig().editEndpoint && can("code") ? () => onEditCode(info.source!) : undefined}
-              />
-            </Suspense>
+            <CodeView
+              source={info.source}
+              onEdit={runtimeConfig().editEndpoint && can("code") ? () => onEditCode(info.source!) : undefined}
+            />
           </Section>
         )}
 
@@ -533,17 +528,15 @@ function ChangesOnly({
       </div>
       <div className="flex-1 overflow-y-auto pb-2">
         {current === "changes" ? (
-          <Suspense fallback={null}>
-            <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
-          </Suspense>
+          <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
         ) : history.length === 0 ? (
           <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
         ) : (
-          <Suspense fallback={null}><ul>
+          <ul>
             {history.map((c) => (
               <ChangeItem key={c.id} change={c} />
             ))}
-          </ul></Suspense>
+          </ul>
         )}
       </div>
     </aside>

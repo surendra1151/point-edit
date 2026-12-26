@@ -75,3 +75,15 @@ test("restores files and lockfile on failed installation", () => {
   expect(read("src/main.tsx")).not.toContain("PointEdit");
   expect(fs.existsSync(at("vite.config.mjs"))).toBe(false);
 });
+test("writes in each file's own style, so its lint rules still pass", () => {
+  write("vite.config.ts", "import react from '@vitejs/plugin-react'\n\nexport default {\n\tplugins: [react()],\n}\n");
+  write(
+    "src/main.tsx",
+    "import { createRoot } from 'react-dom/client'\n\nfunction start() {\n\tcreateRoot(document.body).render(\n\t\t<App />,\n\t)\n}\nstart()\n",
+  );
+  apply(plan(root));
+  expect(read("vite.config.ts")).toMatch(/^import pointEdit from '@point-edit\/vite-plugin'\n/);
+  expect(read("src/main.tsx")).toMatch(/^import \{ PointEdit \} from '@point-edit\/react'\n/);
+  expect(read("src/main.tsx")).toContain("\t\t<>\n\t\t\t<App />\n\t\t\t<PointEdit />\n\t\t</>,\n");
+  expect(plan(root).changes).toHaveLength(0);
+});

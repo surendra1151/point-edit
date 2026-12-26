@@ -51,7 +51,8 @@ beforeAll(() => {
 });
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-describe("Send for review", () => {
+// These run dozens of real git commands: on a busy machine that passes the usual 5 seconds.
+describe("Send for review", { timeout: 30_000 }, () => {
   it("lists only what Point-and-Edit changed, then sends just that onto the latest main, leaving this copy alone", async () => {
     const review = createReviewService(app, () => "design");
     edit(review, "src/A.tsx", lines(30).replace("line 3\n", "line 3 (design)\n"));

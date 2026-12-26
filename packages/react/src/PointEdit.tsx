@@ -1,6 +1,7 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MousePointerClick } from "lucide-react";
+import { later } from "./overlay/later";
 import css from "./styles.css?inline";
 import { DEV_SESSION_ENDPOINT } from "@point-edit/core";
 import { POINT_EDIT, configure, onDevServer, runtimeConfig, setAccessToken } from "./config";
@@ -10,7 +11,7 @@ import { shieldEvents } from "./inspect/shield";
 import { save } from "./inspect/storage";
 
 // The overlay is its own chunk: visitors who never open Dev Mode download none of it.
-const PointEditOverlay = lazy(() => import("./overlay/PointEditOverlay"));
+const PointEditOverlay = later(() => import("./overlay/PointEditOverlay"));
 
 export type PointEditProps = {
   /** Repository for "View on GitHub". Defaults to the Vite plugin's `repoUrl`. */
@@ -226,9 +227,7 @@ export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, en
         </button>
       )}
       {active && (
-        <Suspense fallback={null}>
-          <PointEditOverlay onExit={() => setActive(false)} />
-        </Suspense>
+        <PointEditOverlay onExit={() => setActive(false)} />
       )}
     </Boundary>,
     mount,

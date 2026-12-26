@@ -43,15 +43,17 @@ export function ResizeHandles({ el, box, scale, onResize }: HandlesProps) {
         if (size) onResize(el, size);
       }}
       onPointerCancel={() => setDrag(null)}
-      onDoubleClick={(e) => e.stopPropagation()}
+      // A double-click goes on to the preview: on a small part, a handle that came with the first click is under the second.
     />
   );
   const width = drag?.size?.w !== undefined ? drag.size.w * scale : box.width;
   const height = drag?.size?.h !== undefined ? drag.size.h * scale : box.height;
   const left = box.left + (sign.x < 0 ? box.width - width : 0);
   const top = box.top + (sign.y < 0 ? box.height - height : 0);
-  const atX = sign.x < 0 ? { left: -5 } : { right: -5 };
-  const atY = sign.y < 0 ? { top: -5 } : { bottom: -5 };
+  // Mostly outside, and more so on a small part, so there's room left to click it.
+  const outside = (length: number) => Math.min(3, length / 6) - 8;
+  const atX = { [sign.x < 0 ? "left" : "right"]: outside(width) };
+  const atY = { [sign.y < 0 ? "top" : "bottom"]: outside(height) };
   return (
     <div
       className="pointer-events-none absolute"

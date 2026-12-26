@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { Draft } from "@point-edit/core";
 import { draftRoots } from "../../inspect/componentInfo";
 import { withPageContext } from "../../inspect/providers";
-import { pageSheet } from "../../inspect/snapshot";
+import { matchTextSize, pageSheet, pinText, surroundings } from "../../inspect/snapshot";
 
 /**
  * A draft rendered for real: the dev server serves its file from
@@ -14,14 +14,6 @@ import { pageSheet } from "../../inspect/snapshot";
 
 export const FRAME_W = 720;
 const PREVIEW_CSS = `:host { all: initial; display: block; } [data-frame] { width: ${FRAME_W}px; padding: 24px; box-sizing: border-box; }`;
-
-/** The page's own text styles, so text inherits them here as it would on the page (not the overlay's). */
-function pageText(frame: HTMLElement) {
-  const body = getComputedStyle(document.body);
-  for (const prop of ["color", "font-family", "font-size", "line-height", "font-weight", "letter-spacing"] as const) {
-    frame.style.setProperty(prop, body.getPropertyValue(prop));
-  }
-}
 
 class Boundary extends Component<{ onError: (message: string) => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -68,8 +60,12 @@ export default function DraftPreview({ draft, exported = "default", revision, wi
     const shadow = el.shadowRoot ?? el.attachShadow({ mode: "open" });
     const frame = document.createElement("div");
     frame.setAttribute("data-frame", "");
-    pageText(frame);
-    shadow.replaceChildren(frame);
+    // The page's own text styles, so text inherits them here as it would on the page (not the overlay's).
+    pinText(frame, document.body);
+    // Inside copies of <html> and <body>, so a theme set on either applies here too.
+    const page = surroundings(document.body);
+    page?.inner.append(frame);
+    shadow.replaceChildren(page?.top ?? frame);
     const react = createRoot(frame);
     root.current = { react, frame };
     const observer = new ResizeObserver(() => setHeight(frame.offsetHeight));
@@ -93,7 +89,10 @@ export default function DraftPreview({ draft, exported = "default", revision, wi
     } catch {
       // Unparsable CSS just leaves classes unstyled.
     }
-    const adopt = () => (shadow.adoptedStyleSheets = [pageSheet(), extra, own]);
+    const adopt = () => {
+      shadow.adoptedStyleSheets = [pageSheet(), extra, own];
+      if (root.current) matchTextSize(root.current.frame, document.body);
+    };
     adopt();
     window.addEventListener("pe:css", adopt);
     // Many libraries write their styles into the page only while a component draws, so the draft's own come later.

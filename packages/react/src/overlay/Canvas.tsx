@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
 import { atPosition, type ComposeSpot, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
@@ -6,6 +6,7 @@ import { POINT_EDIT, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
+import { later } from "./later";
 import FocusView, { type DropResolver } from "./FocusView";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
 import { layoutAt } from "./compose/layout";
@@ -59,7 +60,12 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
  */
 
 // Loads when the Design system tab is opened.
-const DesignView = lazy(() => import("./design/DesignView"));
+const DesignView = later(
+  () => import("./design/DesignView"),
+  <p role="status" className="absolute inset-0 grid place-items-center bg-[#18181b] text-xs text-white/60">
+    Opening the design system…
+  </p>,
+);
 
 type Props = {
   selected: Element | null;
@@ -157,6 +163,8 @@ function usePageVersion(): number {
       attributes: true,
       attributeFilter: ["class", "style", "src", "value"],
     });
+    // A theme is often a class or an attribute on <html>.
+    observer.observe(document.documentElement, { attributes: true });
     return () => {
       observer.disconnect();
       window.clearTimeout(timer);
@@ -1536,36 +1544,28 @@ export default function Canvas({
       </div>
 
       {mode === "design" && (
-        <Suspense
-          fallback={
-            <p role="status" className="absolute inset-0 grid place-items-center bg-[#18181b] text-xs text-white/60">
-              Opening the design system…
-            </p>
+        <DesignView
+          query={query}
+          onPage={components}
+          version={version}
+          background={background}
+          top={(toolbar.current?.offsetHeight ?? 40) + 32}
+          right={rightInset}
+          onReview={(job) => onReview(job, [])}
+          say={setNote}
+          onNewComponent={
+            composeOn
+              ? () => {
+                  setMode("components");
+                  startChat();
+                }
+              : undefined
           }
-        >
-          <DesignView
-            query={query}
-            onPage={components}
-            version={version}
-            background={background}
-            top={(toolbar.current?.offsetHeight ?? 40) + 32}
-            right={rightInset}
-            onReview={(job) => onReview(job, [])}
-            say={setNote}
-            onNewComponent={
-              composeOn
-                ? () => {
-                    setMode("components");
-                    startChat();
-                  }
-                : undefined
-            }
-            onShow={(el) => {
-              setMode("components");
-              onSelectElement(el);
-            }}
-          />
-        </Suspense>
+          onShow={(el) => {
+            setMode("components");
+            onSelectElement(el);
+          }}
+        />
       )}
 
       {mode !== "design" && focusCard && focusEl && (
