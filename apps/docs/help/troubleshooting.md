@@ -17,8 +17,7 @@ npx point-edit@beta doctor
 ## An element shows no file or line
 
 - Check that `pointEdit()` comes **before** `react()` in your Vite config.
-- It may come from a library. Select the component around it with <kbd>↑</kbd>.
-- Styled components from another file show the nearest component instead.
+- It may be a small piece inside a library's component. Select the component around it with <kbd>↑</kbd>.
 
 ## AI doesn't answer
 

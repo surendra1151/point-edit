@@ -3,6 +3,7 @@ import { MonitorPlay, X } from "lucide-react";
 import type { MapNode } from "../inspect/pageMap";
 import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
+import { wholeOf } from "../inspect/notes";
 import { describe } from "./describe";
 import { useZoom, ZoomControls } from "./zoom";
 import type { Insertion } from "./compose/elements";
@@ -179,7 +180,10 @@ export default function FocusView(props: Props) {
   }, [resolve, registerDrop]);
   const hit = (x: number, y: number, among = boxes) => {
     const r = screen.current?.getBoundingClientRect();
-    return r ? hitTest(among, (x - r.left) / scale, (y - r.top) / scale) : null;
+    const at = r ? hitTest(among, (x - r.left) / scale, (y - r.top) / scale) : null;
+    // A library's own piece means the component it's in, as on the live page.
+    const whole = at && wholeOf(at);
+    return whole && el.contains(whole) ? whole : at;
   };
   const parts = usePartDrag({
     id: node.key,

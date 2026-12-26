@@ -1,4 +1,5 @@
-import { parsePeId, queryTagged } from "../inspect/componentInfo";
+import { instancesOf, parsePeId, queryTagged } from "../inspect/componentInfo";
+import { isMore } from "../inspect/notes";
 import { POINT_EDIT } from "../config";
 import type { ChangeRecord } from "./changes";
 
@@ -10,11 +11,12 @@ import type { ChangeRecord } from "./changes";
  */
 export function locate(change: ChangeRecord): Element[] {
   if (!change.peId) return [];
-  const exact = queryTagged(change.peId);
+  const exact = instancesOf(change.peId);
   if (exact.length || !change.file || !change.line) return exact;
 
   const groups = new Map<string, Element[]>();
   for (const el of queryTagged()) {
+    if (isMore(el)) continue;
     const id = el.getAttribute(POINT_EDIT.attr)!;
     const loc = parsePeId(id);
     if (!loc || loc.file !== change.file || loc.component !== change.component) continue;

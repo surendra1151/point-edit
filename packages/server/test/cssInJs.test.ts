@@ -63,7 +63,7 @@ describe("style changes in a styled component", () => {
     ["<StyledTwice", "gap", "used in 2 places"],
     ["<StyledOut", "gap", "is exported"],
     ["<StyledObject", "gap", "isn't written as styled CSS"],
-    ["<Far", "gap", "defined in another file"],
+    ["<Far", "gap", "defined in another file or a library"],
     ["<p>6", "gap", "aren't written in this file"],
   ])("refuses %s %s: it %s", (marker, property, why) => {
     const { code, outcome } = run(marker, [property, "1px"]);

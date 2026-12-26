@@ -1,4 +1,5 @@
 import { POINT_EDIT } from "../config";
+import { isMore } from "./notes";
 
 export type SourceLocation = {
   id: string;
@@ -68,14 +69,17 @@ export function componentChain(el: Element): ChainEntry[] {
 /** Shadow roots that show drafts at full size: their elements are selected, changed and checked like the page's. */
 export const draftRoots = new Set<ShadowRoot>();
 
+/** The page, and each draft shown at full size. */
+export const scopes = (): (Document | ShadowRoot)[] => [document, ...draftRoots];
+
 /** Tagged elements on the page, and in an open draft. */
 export function queryTagged(id?: string): Element[] {
   const selector = id === undefined ? `[${POINT_EDIT.attr}]` : `[${POINT_EDIT.attr}="${CSS.escape(id)}"]`;
-  return [document, ...draftRoots].flatMap((root) => Array.from(root.querySelectorAll(selector)));
+  return scopes().flatMap((root) => Array.from(root.querySelectorAll(selector)));
 }
 
-/** Every element rendered from the same JSX line (e.g. each card in a .map()). */
-export const instancesOf = (id: string): Element[] => queryTagged(id);
+/** Every element rendered from the same JSX line (e.g. each card in a .map()), once per copy. */
+export const instancesOf = (id: string): Element[] => queryTagged(id).filter((el) => !isMore(el));
 
 /** The draft an element belongs to, when it's in a draft's preview. */
 export const draftIdOf = (file: string | undefined) => /(?:^|\/)\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file ?? "")?.[1];

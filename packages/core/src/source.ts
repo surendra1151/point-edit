@@ -82,3 +82,10 @@ export type CodeWriteResponse =
   /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
   /** `applyId`: the write is still in the code and can be undone. */
   | { ok: false; error: string; undone?: boolean; again?: boolean; applyId?: string };
+
+/** Global that holds the notes the Vite plugin leaves for components (dev server only), read by the overlay. */
+export const NOTES_KEY = "__POINT_EDIT_NOTES__";
+/** Where a component's tag is written. `id` is like a data-pe-id; `tag` is its name there, such as `Menu.Item`. */
+export type ComponentNote = { id: string; tag: string };
+/** Notes by props object. `on` is called when one is written. */
+export type ComponentNotes = { at: WeakMap<object, ComponentNote>; on?: () => void };

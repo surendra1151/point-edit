@@ -12,6 +12,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - For a code change, the AI sees the hooks and stores your files share that fit the request: what they give, how to import them, and a real use. For links it sees your pages. A new component uses them only when you ask for your app's own data.
 - The AI reviewer sees those hooks and pages too. When it asks for changes but names only warnings, it's asked once to decide.
 - A link to a page that doesn't exist, or a package your project keeps behind a file of its own, goes back to the AI once. A blocked request now says what the project loads its data with.
+- Elements from a component library (Mantine, Chakra, MUI, Ant Design or any other) can be selected. A click on a library's button selects that button, with the line it's written on, and its text can be typed over. Style changes to them still go to the AI, your editor or an agent.
 - Projects with more than 300 component files are read whole.
 
 ## 0.1.0-beta.2
