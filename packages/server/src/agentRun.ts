@@ -9,7 +9,7 @@ import { isInProject, type ApplyService, type FileChange } from "./apply.js";
 import { createGuide, UI_RULES } from "./code/guide.js";
 import { runChecks, failed as failures } from "./code/checks.js";
 import { gatherCodeContext } from "./code/context.js";
-import { describeTask } from "./mcp.js";
+import { describeTask } from "./describeTask.js";
 
 /**
  * Starts the person's own coding agent (Claude Code or Codex) on what they sent, when they ask for it.

@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { AgentTask, DesignSystem } from "@point-edit/core";
+import type { DesignSystem } from "@point-edit/core";
 import * as z from "zod";
 import type { AgentHub } from "./agent.js";
+import { describeTask } from "./describeTask.js";
 
 /**
  * Point-and-Edit's MCP server, for Claude Code, Cursor, Codex and other
@@ -15,60 +16,6 @@ const INSTRUCTIONS = `Point-and-Edit shares UI changes the user previewed and ke
 Workflow: call list_changes, edit the source for each change, then call complete_change with its id.
 complete_change waits while the page hot-reloads and checks the element, and tells you whether the change is now on the page or what is still missing. If something is missing, fix it and call complete_change again.
 Follow each change's scope: "all instances" means edit the component; "only this instance" means change it where that one instance is used (for example pass a className or prop), not the shared component.`;
-
-/** "ProjectCard (2 of 6)" from the target when it names the component, else "Hero (Get started)". */
-function elementName(task: AgentTask): string {
-  const component = task.component ?? "?";
-  if (!task.target || task.target === component) return component;
-  return task.target.startsWith(component) ? task.target : `${component} (${task.target})`;
-}
-
-export function describeTask(task: AgentTask, snippet?: string): string {
-  const where = task.file ? `${task.file}:${task.line}${task.column ? `:${task.column}` : ""}` : "unknown file";
-  const lines = [
-    `## ${task.id}: ${task.summary}`,
-    `Status: ${task.status}`,
-    `Element: <${task.tag ?? "?"}> in ${elementName(task)}, at ${where}`,
-    `User's request: "${task.request}"`,
-  ];
-  if (task.ops.length) {
-    lines.push(
-      `Exact change (previewed and kept by the user): ${task.ops
-        .map((op) =>
-          op.op === "addClass"
-            ? `add classes ${op.classes.join(" ")}`
-            : op.op === "removeClass"
-              ? `remove classes ${op.classes.join(" ")}`
-              : op.op === "setStyle"
-                ? `set ${op.property}: ${op.value}`
-                : `set text to "${op.text}"`,
-        )
-        .join("; ")}`,
-    );
-  }
-  lines.push(
-    task.instances > 1
-      ? task.scope === "instance"
-        ? `Scope: only this instance (${task.instanceIndex + 1} of ${task.instances}); the other instances must not change.`
-        : `Scope: all ${task.instances} instances (edit the component).`
-      : "Scope: this element.",
-  );
-  if (task.scope === "instance" && task.instances > 1 && task.usedIn) {
-    lines.push(`This instance is rendered by ${task.usedIn.component} (${task.usedIn.file}, around line ${task.usedIn.line}); make the instance-only change there.`);
-  }
-  if (task.reason) lines.push(`Why Point-and-Edit didn't write it itself: ${task.reason}`);
-  if (task.note) lines.push(`Note: ${task.note}`);
-  if (task.element) {
-    lines.push(`Element now: classes "${task.element.classes.join(" ")}"${task.element.text ? `, text "${task.element.text}"` : ""}`);
-    if (task.element.chain.length) lines.push(`Component chain: ${task.element.chain.join(" > ")}`);
-  }
-  if (task.agentSummary) lines.push(`Your last update: ${task.agentSummary}`);
-  if (task.check && !task.check.ok) {
-    lines.push(`Last page check: still missing ${task.check.missing.join(", ") || "nothing"}${task.check.extra.length ? `; changed where it shouldn't: ${task.check.extra.join(", ")}` : ""}`);
-  }
-  if (snippet) lines.push("", "Source around the element:", "```", snippet, "```");
-  return lines.join("\n");
-}
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 

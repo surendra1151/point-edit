@@ -81,7 +81,7 @@ describe("agent hub", () => {
 
 describe("MCP server", () => {
   async function connect(hub = setup(), inspect?: Parameters<typeof createMcpServer>[2]) {
-    const server = createMcpServer(hub, undefined, inspect);
+    const server = await createMcpServer(hub, undefined, inspect);
     const client = new Client({ name: "test-agent", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);

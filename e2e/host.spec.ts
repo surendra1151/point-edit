@@ -429,3 +429,36 @@ test("a draft that wasn't approved says what to check, and approving it settles 
   await card.getByRole("combobox", { name: "Status of Plans" }).selectOption("approved");
   await expect(note).toHaveCount(0);
 });
+
+for (const [kind, capture] of [
+  ["while the event bubbles", false],
+  ["before anything else hears it", true],
+] as const)
+  test(`an open dialog that keeps focus inside itself lets you type in Dev Mode (${kind})`, async ({ page }) => {
+    await open(page);
+    await page.evaluate((capture) => {
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      dialog.innerHTML = `<input aria-label="Name">`;
+      dialog.style.cssText = "position:fixed;top:80px;left:80px;z-index:50;background:#fff";
+      document.body.append(dialog);
+      const field = dialog.querySelector("input")!;
+      const back = (at: unknown) => {
+        if (at && !dialog.contains(at as Node)) field.focus();
+      };
+      document.addEventListener("focusin", (e) => back(e.target), capture);
+      document.addEventListener("focus", (e) => back(e.target), true);
+      document.addEventListener("focusout", (e) => back(e.relatedTarget), capture);
+      // As dialogs do to everything beside them.
+      for (const other of document.body.children) if (other !== dialog) other.setAttribute("inert", "");
+      field.focus();
+    }, capture);
+    await bar(page).click();
+    await expect(bar(page)).toBeFocused();
+    await page.keyboard.type("bigger", { delay: 5 });
+    await expect(bar(page)).toHaveValue("bigger");
+    // The app's own field still works after.
+    await page.getByRole("textbox", { name: "Name", exact: true }).focus();
+    await page.keyboard.type("Ada");
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Ada");
+  });

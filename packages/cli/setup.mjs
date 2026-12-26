@@ -12,6 +12,18 @@ const fail = (message) => {
   throw new Error(message);
 };
 
+/** How this file is written, since many projects' lint rules turn another style into an error. */
+function styleOf(text, imports) {
+  const last = imports.at(-1);
+  const unit = text.match(/^(\t| +)\S/m)?.[1];
+  return {
+    quote: last?.source.extra?.raw[0] ?? '"',
+    end: last && text[last.end - 1] !== ";" ? "" : ";",
+    // A lone space starts the middle line of a block comment.
+    unit: unit && unit !== " " ? unit : "  ",
+  };
+}
+
 function transform(text, file, pkg) {
   const config = pkg === plugin;
   const options = { sourceType: "module", plugins: ["typescript", "jsx"] };
@@ -25,6 +37,7 @@ function transform(text, file, pkg) {
   if (existing && !binding) fail("Unrecognized import in " + file);
   const name = binding?.local.name ?? (config ? "pointEdit" : "PointEdit");
   const nl = text.includes("\r\n") ? "\r\n" : "\n";
+  const { quote, end, unit } = styleOf(text, imports);
   let result = text;
   const insert = (at, value) => {
     result = result.slice(0, at) + value + result.slice(at);
@@ -38,7 +51,7 @@ function transform(text, file, pkg) {
     if (node?.type !== "ObjectExpression" || node.properties.some((p) => p.computed || p.type === "SpreadElement"))
       fail("Expected a static default Vite config object in " + file);
     const keys = node.properties.filter((p) => (p.key.name ?? p.key.value) === "plugins");
-    if (!keys.length) insert(node.start + 1, nl + "  plugins: [" + name + "()]," + nl);
+    if (!keys.length) insert(node.start + 1, nl + unit + "plugins: [" + name + "()]," + nl);
     else {
       const list = keys[0].value;
       if (keys.length !== 1 || list?.type !== "ArrayExpression") fail("Expected a literal plugins array in " + file);
@@ -77,12 +90,12 @@ function transform(text, file, pkg) {
     if (binding && mounted) return text;
     if (!binding && (mounted || mount.scope.hasBinding(name))) fail("PointEdit is already in use in " + file);
     const indent = text.slice(text.lastIndexOf("\n", arg.start - 1) + 1, arg.start).match(/^\s*/)[0];
-    insert(arg.end, nl + indent + "  <" + name + " />" + nl + indent + "</>");
-    insert(arg.start, "<>" + nl + indent + "  ");
+    insert(arg.end, nl + indent + unit + "<" + name + " />" + nl + indent + "</>");
+    insert(arg.start, "<>" + nl + indent + unit);
   }
   if (!binding) {
     const at = ast.program.body[0].start;
-    insert(at, "import " + (config ? name : "{ PointEdit }") + ' from "' + pkg + '";' + nl);
+    insert(at, "import " + (config ? name : "{ PointEdit }") + " from " + quote + pkg + quote + end + nl);
   }
   parse(result, options);
   return result;
