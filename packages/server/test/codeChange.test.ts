@@ -68,6 +68,8 @@ describe("suggestCodeChange", () => {
     expect(result.checks.filter((c) => c.status === "fail")).toEqual([]);
     expect(result.context).toContain("Dropdown menu pattern");
     expect(result.files[0].diff).toContain("+  const [open, setOpen] = useState(false);");
+    const formats = fetchMock.mock.calls.map((c) => JSON.parse(String(c[1]?.body)).response_format.json_schema.name);
+    expect(formats).toEqual(["code_change", "review"]);
     const prompt = sent(fetchMock, 0)[1].content;
     expect(prompt).toContain("Pattern to follow: Dropdown menu");
     expect(prompt).toContain("Packages you may import (nothing else): react");

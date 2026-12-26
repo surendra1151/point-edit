@@ -47,6 +47,7 @@ import {
   createComposeService,
   createDesignService,
   createEditor,
+  styleKnowledge,
   suggestPatch,
   usesTailwind,
   writeCodeChange,
@@ -573,7 +574,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const { context, again } = await readJson<{ context: ElementContext; again?: boolean }>(req);
           // The browser never sends file contents; the dev server adds them from disk.
           const enriched: ElementContext = { ...context, sourceSnippet: sourceSnippet(root, context?.file, context?.line) };
-          const patterns = provider.apiKey ? (await guide()).text : "";
+          const knowledge = provider.apiKey && context?.file && context.line ? styleKnowledge(root, { file: context.file, line: context.line, component: context.component }) : "";
+          const patterns = provider.apiKey ? [(await guide()).text, knowledge].filter(Boolean).join("\n") : "";
           const key = JSON.stringify([enriched, patterns]);
           const result: AiResponse = (!again && answers.get(key)) || (await suggestPatch(enriched, provider, again === true, patterns));
           if (result.ok) answers.set(key, result);

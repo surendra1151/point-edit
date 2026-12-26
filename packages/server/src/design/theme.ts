@@ -14,18 +14,18 @@ const SKIP = new Set(["node_modules", "dist", "build", "coverage", "public"]);
 export const MAX_FILES = 20_000;
 
 /** Files of the project with this kind of name, as paths from the root. Hidden folders are left out. */
-export function projectFiles(root: string, match: RegExp, limit = MAX_FILES): string[] {
+export function projectFiles(root: string, match: RegExp, limit = MAX_FILES, skip: (name: string, depth: number) => boolean = (name) => SKIP.has(name)): string[] {
   const out: string[] = [];
-  const visit = (dir: string) => {
+  const visit = (dir: string, depth: number) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (out.length >= limit) return;
-      if (entry.name.startsWith(".") || SKIP.has(entry.name)) continue;
+      if (entry.name.startsWith(".") || skip(entry.name, depth)) continue;
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) visit(full);
+      if (entry.isDirectory()) visit(full, depth + 1);
       else if (entry.isFile() && match.test(entry.name)) out.push(path.relative(root, full).split(path.sep).join("/"));
     }
   };
-  visit(root);
+  visit(root, 0);
   return out;
 }
 

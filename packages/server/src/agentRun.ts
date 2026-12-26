@@ -8,6 +8,7 @@ import type { AgentHub } from "./agent.js";
 import { isInProject, type ApplyService, type FileChange } from "./apply.js";
 import { createGuide, UI_RULES } from "./code/guide.js";
 import { runChecks, failed as failures } from "./code/checks.js";
+import { changeKnowledge } from "./compose/knowledge.js";
 import { gatherCodeContext } from "./code/context.js";
 import { describeTask } from "./describeTask.js";
 
@@ -201,7 +202,9 @@ export function createAgentRunner(root: string, hub: AgentHub, apply: ApplyServi
     const label = AGENT_LABELS[now.agent];
     const tasks = now.ids.flatMap((id) => hub.get(id) ?? []);
     const patterns = await createGuide(root)();
-    const prompt = [INTRO, UI_RULES, "Project design data: " + patterns.text, ...tasks.map((t) => describeTask(t, hub.snippet(t)))].join("\n\n");
+    const spots = tasks.flatMap((t) => (t.file && t.line ? [{ file: t.file, line: t.line, component: t.component }] : []));
+    const known = spots.length ? changeKnowledge(root, spots, tasks.map((t) => t.request).join(" ")) : undefined;
+    const prompt = [INTRO, UI_RULES, ...(known?.rule ? [known.rule] : []), "Project design data: " + patterns.text, ...(known?.text ? [known.text] : []), ...tasks.map((t) => describeTask(t, hub.snippet(t)))].join("\n\n");
     const before = await snapshot(root);
     const edited = new Set<string>();
     let error: string | undefined;
