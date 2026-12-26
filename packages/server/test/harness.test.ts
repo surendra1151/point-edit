@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGuide } from "../src/code/guide";
-import { conditionsAt, locateQuote, reviewChange } from "../src/code/review";
+import { compilerSettles, conditionsAt, locateQuote, reviewChange } from "../src/code/review";
 import { correctDraft } from "../src/compose/correct";
 import { createMemory, failingLines } from "../src/compose/feedback";
 import { draftGuidance } from "../src/compose/guidance";
@@ -408,6 +408,71 @@ it("uses native messages only for the direct Anthropic endpoint and excludes rea
   expect(fetch.mock.calls[0][0]).toBe("https://api.anthropic.com/v1/messages");
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({system:"rules",thinking:{type:"disabled"},messages:[{role:"user",content:"request"}]});
   expect(report.mock.calls[0][0]).toMatchObject({input:10,output:12,truncated:true});
+});
+
+it("asks every kind of model for the format of the answer, the native Anthropic endpoint too", async () => {
+  const schemaOf = (b: { response_format?: { json_schema?: { schema: unknown } }; output_config?: { format?: { schema: unknown } } }) =>
+    b.response_format?.json_schema?.schema ?? b.output_config?.format?.schema;
+  for (const baseUrl of ["https://api.anthropic.com/v1", "https://llm.test/v1"]) {
+    const native = baseUrl.includes("anthropic");
+    const said = (value: unknown) => (native ? Response.json({ content: [{ type: "text", text: JSON.stringify(value) }], stop_reason: "end_turn" }) : answer(value));
+    const { body } = stub(said({ verdict: "approve", issues: [] }));
+    const provider = resolveProvider({ apiKey: "test", model: "format-" + native, baseUrl })!;
+    expect(await reviewChange(provider, { request: "x", file: "A.tsx", diff: "+a", rules: "" })).toEqual({ verdict: "approve", issues: [] });
+    expect(schemaOf(body(0))).toMatchObject({ required: ["verdict", "issues"], properties: { issues: { items: { required: ["severity", "message"] } } } });
+  }
+});
+
+describe("review of a change that type-checks", () => {
+  const error = (message: string) => ({ severity: "error", message });
+  const run = async (typed: boolean, ...messages: string[]) => {
+    const { body } = stub(answer({ verdict: "revise", issues: messages.map(error) }));
+    const result = await reviewChange(resolveProvider({ apiKey: "k", model: "typed" })!, { request: "x", file: "A.tsx", diff: "+a", rules: "", typed });
+    return { result, system: body(0).messages[0].content as string };
+  };
+  const prop = "`Alert` from acme does not support a `title` prop, so it will fail TypeScript checking.";
+  const dead = "The menu items have no onClick handlers, so they do nothing.";
+  it("isn't blocked by what the compiler has answered, and still says it", async () => {
+    const { result, system } = await run(true, prop);
+    expect(result).toEqual({ verdict: "approve", issues: [{ severity: "warning", message: prop }] });
+    expect(system).toContain("already parses and type-checks");
+  });
+  it("is still blocked by what the compiler can't see", async () => {
+    expect((await run(true, prop, dead)).result).toEqual({ verdict: "revise", issues: [{ severity: "warning", message: prop }, error(dead)] });
+  });
+  it("is blocked by both when no type check ran", async () => {
+    const { result, system } = await run(false, prop);
+    expect(result.verdict).toBe("revise");
+    expect(system).not.toContain("already parses");
+  });
+  it.each([
+    "The diff uses React.ChangeEvent without importing React; with strict TypeScript this may not resolve.",
+    "`handleOpen` is typed with `React.MouseEvent`, but `React` is not imported.",
+    "Form.Item does not accept an htmlFor prop.",
+    "role is not a valid Dialog.Root prop.",
+  ])("counts as answered: %s", (message) => expect(compilerSettles(message)).toBe(true));
+  it.each([
+    dead,
+    "The dialog does not have a close button.",
+    "The switch does not support keyboard use.",
+    "The menu does not have an aria-label prop, so it has no name.",
+    "The menu is never closed after choosing an item.",
+    "The new state is never included in the submit flow.",
+    "The Remove action does not work when the list is empty.",
+    "The important message is not announced to screen readers.",
+  ])("can still block: %s", (message) => expect(compilerSettles(message)).toBe(false));
+});
+
+it("reads JSON in a code fence, and only when that's the whole answer", async () => {
+  const send = async (text: string, name: string) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ choices: [{ message: { content: text } }] })));
+    const reply = await chat(resolveProvider({ apiKey: "test", model: name })!, [], false);
+    return reply.ok && reply.content;
+  };
+  expect(await send('```json\n{"a":"`b`"}\n```\n', "fence-1")).toBe('{"a":"`b`"}');
+  expect(await send('```\n{"a":1}\n```', "fence-2")).toBe('{"a":1}');
+  expect(await send('Here:\n```json\n{}\n```', "fence-3")).toContain("Here:");
+  expect(await send('{"a":"```json\\n1\\n```"}', "fence-4")).toBe('{"a":"```json\\n1\\n```"}');
 });
 
 it("bounds output against configured context and fails closed when full", async () => {

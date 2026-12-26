@@ -219,7 +219,9 @@ async function chatOnce(
     if (json.truncated && (typeof content !== "string" || !content.trim()))
       return { ok: false, status: 422, truncated: true, error: "The output limit was reached before a usable answer." };
     if (typeof content !== "string" || !content.trim() || content.length > 100_000) return { ok: false, status: 502, error: "The model returned an empty answer." };
-    return { ok: true, content, ...(json.truncated && { truncated: true }) };
+    // Without a schema, some models put the JSON in a code fence.
+    const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n\s*```\s*$/i.exec(content)?.[1];
+    return { ok: true, content: fenced ?? content, ...(json.truncated && { truncated: true }) };
   } catch (err) {
     if (controller.signal.aborted && budget?.deadline !== undefined && Date.now() >= budget.deadline) return expired;
     const aborted = err instanceof Error && err.name === "AbortError";
@@ -265,7 +267,7 @@ export async function suggestPatch(context: ElementContext, config: ProviderConf
 
   const tries = Math.max(2, 1 + (resolved.remaining?.length ?? 0));
   for (let attempt = 1; ; attempt++) {
-    const answer = await chat(resolved, messages, attempt === 1);
+    const answer = await chat(resolved, messages, true);
     if (!answer.ok) return { ok: false, error: answer.error };
     const parsed = parsePatch(answer.content);
     if (parsed.ok) return { ok: true, patch: parsed.patch, model: resolved.model };

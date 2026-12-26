@@ -2,6 +2,14 @@
 
 The CLI and four `@point-edit/*` packages share one version number. While it starts with 0, a new minor version (0.2.0) can change how things work; those changes are marked **Breaking**.
 
+## Unreleased
+
+- Changes to existing code know the project as well as new components do: the component library's parts, the theme, and what the component is connected to (who renders it, what it's made of and the hooks it uses).
+- What a library's part accepts is listed without plain CSS values, so choices such as `variant` and `size` show.
+- Every AI answer has a set format, for Claude models too. Code changes and the chat only asked for JSON in words, and failed with "not valid JSON".
+- The AI reviewer can't block a code change over types, imports or props once the project's own type check has passed. It's shown as a warning.
+- Projects with more than 300 component files are read whole.
+
 ## 0.1.0-beta.2
 
 - Edits work in apps with TypeScript 7.1, which new Vite apps come with. They failed with "Cannot read properties of undefined (reading 'fileExists')".

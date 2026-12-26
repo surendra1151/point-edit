@@ -82,6 +82,7 @@ describe("suggestPatch", () => {
     const result = await suggestPatch(context, { apiKey: "k" });
     expect(result.ok).toBe(true);
     const repair = bodyOf(fetch, 1).messages;
+    expect(bodyOf(fetch, 1).response_format.type).toBe("json_schema");
     expect(repair.at(-2).role).toBe("assistant");
     expect(repair.at(-1).content).toContain("Invalid patch");
   });

@@ -1,4 +1,5 @@
 export { createGuide } from "./code/guide.js";
+export { styleKnowledge } from "./compose/knowledge.js";
 export { usesTailwind } from "./code/context.js";
 export { suggestPatch, createPointEditHandler, DEFAULT_MODEL, GROQ_BASE_URL, resolveProvider, resolveReviewer, type ModelOption, type ProviderConfig } from "./handler.js";
 export { classCandidates, compileUtilities } from "./tailwind.js";

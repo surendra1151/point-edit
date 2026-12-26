@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ComposeSpot } from "@point-edit/core";
 import { resolveProjectFile } from "../apply.js";
+import { projectKits } from "../design/kits.js";
 import { contextFiles, gatherCodeContext } from "../code/context.js";
 import { createScanner } from "../design/scan.js";
 import { projectFiles } from "../design/theme.js";
@@ -67,11 +68,13 @@ export function createPageContext(root: string, reusable: () => string[]) {
     for (const s of scan().styles) styles.set(s.kind, [...(styles.get(s.kind) ?? []), s.name]);
     const design = [...styles].map(([kind, names]) => `- ${kind}: ${names.sort().slice(0, 30).join(", ")}`);
     const components = reusable();
+    const kits = projectKits(root);
     project = {
       stamp,
       text: [
         gatherCodeContext(root, path.join(root, "src", "New.tsx"), "").text,
         design.length ? `Styles the project uses:\n${design.join("\n")}` : "",
+        kits.length ? `Component library: ${kits.join(", ")}` : "",
         components.length ? `Components in the project:\n${components.join("\n")}` : "",
       ]
         .filter(Boolean)

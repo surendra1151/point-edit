@@ -2,9 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type * as TS from "typescript";
 import { projectRequire } from "../code/checks.js";
-import { NOT_APP } from "./scan.js";
+import { projectGraph } from "../graph/graph.js";
 import { findPackage, sharedPackages } from "./shared.js";
-import { projectFiles } from "./theme.js";
 
 /**
  * Component libraries a project is built with, whichever they are. Nothing here
@@ -59,7 +58,7 @@ export function findKits(root: string, files: { file: string; code: string }[], 
 
 /** The libraries a project is built with, by name. */
 export function projectKits(root: string): string[] {
-  const files = projectFiles(root, /\.[jt]sx$/, 300).filter((f) => !NOT_APP.test(f)).map((file) => ({ file, code: fs.readFileSync(path.join(root, file), "utf8") }));
+  const files = [...projectGraph(root).files.values()].filter((f) => /\.[jt]sx$/.test(f.file));
   const own = new Set(files.flatMap((f) => [...f.code.matchAll(/\b(?:function|const|class)\s+([A-Z]\w*)/g)].map(([, name]) => name)));
   return findKits(root, files.filter((f) => !BLOCKS.test(f.file)), own).map((k) => k.name);
 }
@@ -69,7 +68,9 @@ export type PartTypes = { options: string; required: string[]; parts: string[] }
 type KitTypes = { names: string[]; parts: Map<string, PartTypes> };
 
 const known = new Map<string, KitTypes>();
-const MOST_CHOICES = 14;
+const MOST_CHOICES = 24;
+/** Only a CSS property's type has these. Such a prop says nothing about the part. */
+const ANY_CSS = new Set(["-moz-initial", "revert-layer"]);
 
 /**
  * Reads a library's types with the project's own TypeScript. `wanted` are the
@@ -87,7 +88,7 @@ export function readKit(root: string, kit: string, wanted: (names: string[]) => 
     const ts = projectRequire(root)("typescript") as typeof TS;
     if (typeof ts.createProgram !== "function") return null;
     const file = path.join(root, "point-edit-kit.ts");
-    const code = `import * as Kit from ${JSON.stringify(kit)};\nexport default Kit;`;
+    const code = `import * as Kit from ${JSON.stringify(kit)};\nexport default Kit;\nimport type { CSSProperties } from "react";\nexport type Css = CSSProperties;`;
     const options: TS.CompilerOptions = {
       jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true, noEmit: true, types: [],
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -101,6 +102,8 @@ export function readKit(root: string, kit: string, wanted: (names: string[]) => 
     const source = program.getSourceFile(file)!;
     const module = checker.getSymbolAtLocation((source.statements[0] as TS.ImportDeclaration).moduleSpecifier);
     if (!module) return null;
+    // Empty without React's types.
+    const css = new Set(checker.getTypeAtLocation(source.statements[3]).getProperties().map((p) => p.name));
     const outdated = (s: TS.Symbol) => s.getJsDocTags(checker).some((t) => t.name === "deprecated");
     const target = (s: TS.Symbol) => (s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s);
 
@@ -122,10 +125,11 @@ export function readKit(root: string, kit: string, wanted: (names: string[]) => 
       });
     };
     type Row = { name: string; said: string; mine: boolean };
-    const describe = (type: TS.Type, used: string): { rows: Row[]; required: string[] } => {
+    const describe = (type: TS.Type, used: string): { rows: Row[]; required: string[]; others: string[] } => {
       const props = propsOf(type);
       const rows: { name: string; said: string }[] = [];
       const required: string[] = [];
+      const others: string[] = [];
       for (const prop of props ? checker.getPropertiesOfType(checker.getApparentType(props)) : []) {
         const decl = prop.declarations?.[0];
         const from = decl?.getSourceFile().fileName ?? "";
@@ -136,11 +140,13 @@ export function readKit(root: string, kit: string, wanted: (names: string[]) => 
         if (!(prop.flags & ts.SymbolFlags.Optional) && prop.name !== "children") required.push(prop.name);
         const its = checker.getTypeOfSymbolAtLocation(prop, source);
         const choices = (its.isUnion() ? its.types : [its]).flatMap((t) => (t.isStringLiteral() ? [t.value] : []));
+        if (choices.some((c) => ANY_CSS.has(c))) continue;
         if (choices.length > 1 && choices.length <= MOST_CHOICES) rows.push({ name: prop.name, said: `${prop.name}: ${choices.join(" | ")}` });
+        else if (!css.has(prop.name) && !/^(?:children|className|style|id|key|ref|css|sx|as|name|value|tabIndex|html[A-Z].*|on[A-Z].*)$/.test(prop.name)) others.push(prop.name);
       }
       const mine = (r: { name: string }) => Number(new RegExp(`\\b${r.name}=`).test(used));
       rows.sort((a, b) => mine(b) - mine(a));
-      return { rows: rows.map((row) => ({ ...row, mine: !!mine(row) })), required: required.slice(0, 8) };
+      return { rows: rows.map((row) => ({ ...row, mine: !!mine(row) })), required: required.slice(0, 8), others: others.sort((a, b) => mine({ name: b }) - mine({ name: a })) };
     };
 
     const found = new Map<string, TS.Symbol>();
@@ -151,8 +157,10 @@ export function readKit(root: string, kit: string, wanted: (names: string[]) => 
       if (propsOf(checker.getTypeOfSymbolAtLocation(symbol, source)) || partsOf(symbol).length) found.set(s.name, symbol);
     }
     const result: KitTypes = { names: [...found.keys()], parts: new Map(kept?.parts) };
-    const looked: { name: string; on: string; rows: Row[]; required: string[]; parts: string[] }[] = [];
-    for (const name of wanted(result.names)) {
+    const looked: { name: string; on: string; rows: Row[]; required: string[]; others: string[]; parts: string[] }[] = [];
+    const asked = wanted(result.names);
+    const uses = asked.map(usedProps).join(" ");
+    for (const name of asked) {
       const symbol = found.get(name);
       if (!symbol) {
         result.parts.set(name, { options: "", required: [], parts: [] });
@@ -163,14 +171,18 @@ export function readKit(root: string, kit: string, wanted: (names: string[]) => 
       // Without one of its own, what it accepts is on its outer part.
       const outer = own.rows.length || !inner.length ? undefined : inner.find(([n]) => n === "Root") ?? inner[0];
       const more = outer && describe(outer[1], usedProps(name));
-      looked.push({ name, on: more?.rows.length ? `on ${name}.${outer![0]}: ` : "", rows: more?.rows ?? own.rows, required: own.required, parts: inner.map(([n]) => `${name}.${n}`) });
+      looked.push({ name, on: more?.rows.length ? `on ${name}.${outer![0]}: ` : "", rows: more?.rows ?? own.rows, others: more?.others ?? own.others, required: own.required, parts: inner.map(([n]) => `${name}.${n}`) });
     }
-    // What nearly every part accepts, and this project never sets, tells nothing about any of them.
+    // What nearly every part accepts with the same choices, and this project never sets, tells nothing about any of them.
     const count = new Map<string, number>();
-    for (const p of looked) for (const { name } of p.rows) count.set(name, (count.get(name) ?? 0) + 1);
-    const common = (row: Row) => looked.length > 6 && count.get(row.name)! > looked.length * 0.6 && !looked.some((p) => p.rows.some((r) => r.name === row.name && r.mine));
+    const choicesOf = (r: Row) => `${r.name}: ${r.said.slice(r.name.length + 2).split(" | ").sort().join()}`;
+    for (const p of looked) for (const key of [...p.rows.map(choicesOf), ...p.others]) count.set(key, (count.get(key) ?? 0) + 1);
+    const common = (key: string, name: string) => looked.length > 6 && count.get(key)! > looked.length * 0.6 && !new RegExp(`\\b${name}=`).test(uses);
     for (const p of looked) {
-      const telling = p.rows.filter((r) => !common(r) && !/: (?:yes \| no|ltr \| rtl)$/.test(r.said)).slice(0, 6).map((r) => r.said);
+      const telling = p.rows.filter((r) => !common(choicesOf(r), r.name) && !/: (?:yes \| no|ltr \| rtl)$/.test(r.said)).slice(0, 6).map((r) => r.said);
+      // Some types only say "a string". Then at least which props there are.
+      const others = p.others.filter((name) => !common(name, name));
+      if (telling.length < 3 && others.length) telling.push(`takes: ${others.slice(0, 12).join(", ")}`);
       result.parts.set(p.name, { options: telling.length ? (p.on + telling.join("; ")).slice(0, 420) : "", required: p.required, parts: p.parts });
     }
     known.set(key, result);

@@ -79,6 +79,17 @@ describe("a component library, whichever it is", () => {
     expect(context.text).toContain(`use the project's Modal (import { Modal } from "acme-kit";)`);
     expect(context.text).not.toContain("showModal");
   });
+  it("leaves out CSS values, and names the props of a part whose types don't list choices", () => {
+    write("node_modules/acme-kit/index.d.ts", `export interface Element { type: string }
+type Any = "inherit" | "-moz-initial" | "revert-layer";
+interface System { marginTop?: "auto" | Any; clip?: string }
+interface Themed { tone?: string; size?: string }
+${["Button", "Text", "TextInput", "Modal", "Badge", "Tag", "Avatar", "Alert"].map((n) => `export declare function ${n}(p: System & Themed & { ${n === "Button" ? "busy?: boolean; onPress?(): void; " : ""}children?: unknown }): Element;`).join("\n")}`);
+    const { ui } = offered("a modal with a badge, a tag, an avatar and an alert");
+    // Every part takes `clip`, and nothing here sets it. They all take `tone` too, which is used.
+    expect(ui.options.get("Button")).toBe("takes: tone, size, busy");
+    expect(ui.options.get("Badge")).toBe("takes: tone, size");
+  });
   it("goes by the project's uses alone without types", () => {
     fs.rmSync(path.join(root, "node_modules/typescript"));
     const { rows, kit } = offered("a plan overview");

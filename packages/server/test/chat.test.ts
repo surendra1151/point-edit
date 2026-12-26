@@ -38,7 +38,7 @@ describe("readTurn", () => {
 
   it("never drafts without a place that's really there, nor touches a draft that isn't", () => {
     const draft = { say: "On it.", do: "draft", brief: "A team list" };
-    for (const place of [undefined, null, { spot: 9, position: "after" }, { spot: 1, position: "after" }, "somewhere"])
+    for (const place of [undefined, null, "none", { spot: 9, position: "after" }, { spot: 1, position: "after" }, "somewhere"])
       expect(read({ ...draft, place })).toHaveProperty("problem");
     expect(read({ say: "Ok", do: "revise", request: "denser" })).toHaveProperty("problem");
     expect(read({ say: "Ok", do: "place", place: "pick" })).toHaveProperty("problem");
