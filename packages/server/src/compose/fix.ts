@@ -67,7 +67,7 @@ export function compare(next: Judged, best: Judged): "better" | "moved" | "worse
   return reached(next, keys) > reached(best, keys) ? "better" : "worse";
 }
 
-const ORDER = ["types", "react", "lint", "layout", "a11y", "design", "plan", "review"];
+const ORDER = ["types", "react", "lint", "layout", "a11y", "design", "plan", "review", "reuse"];
 
 /** What a draft has wrong that the other one doesn't. */
 export function added(next: Judged, best: Judged): Problem[] {

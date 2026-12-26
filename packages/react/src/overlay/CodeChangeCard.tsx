@@ -88,13 +88,14 @@ const MARK = { pass: "✓", fail: "✕", skipped: "–" } as const;
 /** Parses ✓ Types ✓ Lint – …, with what each check found or why it was skipped on hover. */
 export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?: "approve" | "revise" | "unavailable" }) {
   const untested = checks.flatMap((c) => c.untested ?? []);
+  const advice = checks.flatMap((c) => c.advice ?? []);
   return (
     <>
       <ul aria-label="Checks" className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
         {checks.map((c) => (
           <li
             key={c.id}
-            title={[...c.problems, c.note].filter(Boolean).join("\n") || undefined}
+            title={[...c.problems, ...(c.advice ?? []), c.note].filter(Boolean).join("\n") || undefined}
             className={`rounded px-1.5 py-0.5 ${
               c.status === "pass"
                 ? "bg-emerald-400/15 text-emerald-200"
@@ -114,6 +115,13 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
           </li>
         )}
       </ul>
+      {advice.length > 0 && (
+        <ul aria-label="Your components" className="mt-1.5 list-disc pl-4 text-[11px] text-amber-100">
+          {advice.map((a) => (
+            <li key={a}>{a}</li>
+          ))}
+        </ul>
+      )}
       {untested.length > 0 && (
         <p className="mt-1.5 text-[11px] text-amber-100">
           Not tested: {untested.join("; ")}. Try this yourself.

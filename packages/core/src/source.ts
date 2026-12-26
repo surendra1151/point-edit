@@ -36,13 +36,15 @@ export type CodeChangeRequest = {
 };
 
 export type CodeCheck = {
-  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout" | "design" | "plan";
+  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout" | "design" | "reuse" | "plan";
   label: string;
   status: "pass" | "fail" | "skipped";
   problems: string[];
   note?: string;
   /** Parts of the request whose test was left out, because the test itself was wrong. A person has to try them. */
   untested?: string[];
+  /** Worth a look, and no reason to refuse: plain elements where the project has a component. */
+  advice?: string[];
 };
 
 export type CodeReview = {

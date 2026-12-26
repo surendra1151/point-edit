@@ -9,3 +9,8 @@ it("tells which parts of the request nothing tested", () => {
   expect(shown).toContain("Not tested: undo; limits.");
   expect(shown).toContain("Try this yourself");
 });
+
+it("shows where one of the project's own components would do", () => {
+  const shown = renderToStaticMarkup(<Checklist checks={[{ id: "reuse", label: "Your components", status: "skipped", problems: [], advice: ["Line 3 adds a plain button."] }]} />);
+  expect(shown).toContain("<li>Line 3 adds a plain button.</li>");
+});

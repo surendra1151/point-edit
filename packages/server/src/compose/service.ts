@@ -22,6 +22,7 @@ import { resolveProjectFile, type createApplyService } from "../apply.js";
 import { failed, parseCode, runChecks } from "../code/checks.js";
 import { gatherCodeContext, NEEDS_TAILWIND, usesTailwind } from "../code/context.js";
 import { reviewChange } from "../code/review.js";
+import { importsIn, reuseCheck, reuseFindings, reuseRequest, reuseRule } from "../code/reuse.js";
 import { suggestCodeChange } from "../codeChange.js";
 import { relevant } from "../code/retrieve.js";
 import { projectComponents } from "./catalog.js";
@@ -65,6 +66,8 @@ const MOST_STUCK = 5;
 const MOST_UNUSABLE = 3;
 /** However well it goes. Most of these are small edits. */
 const MOST_ATTEMPTS = 12;
+/** Tries at using the project's components in a draft that is otherwise done. */
+const REUSE_TRIES = 2;
 const MAX_TOKENS = 12_000;
 const NAME = /^[A-Z][A-Za-z0-9]{1,40}$/;
 
@@ -177,6 +180,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   const extraFor = (id: string) =>
     [id, ...allDescendants(id)].map((d) => drafts.get(d)!.draft).map((d) => ({ file: d.file, code: d.code }));
 
+  type Accepted = {
+    ok: true; name: string; file: string; code: string; summary: string; checks: CodeCheck[]; review: CodeReview;
+    model: string; attempts: number; used: string[]; unsure: string[];
+  };
   type Unapproved = Judged & { checks: CodeCheck[]; review: CodeReview };
 
   /** The generate → check → repair → review loop for a whole new file. A failure may still come with the best draft. */
@@ -194,8 +201,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     fileFor: (name: string) => string,
     ownId?: string,
   ) {
-    const kept: { best?: Unapproved } = {};
-    const result = await attempts(catalog, messages, topic, fixedName, fileFor, ownId, kept);
+    const kept: { best?: Unapproved; accepted?: Accepted } = {};
+    const made = await attempts(catalog, messages, topic, fixedName, fileFor, ownId, kept);
+    // It passed everything, and the tries to use the project's components instead didn't.
+    const result = made.ok || !kept.accepted ? made : kept.accepted;
     const { best } = kept;
     // Only what draws, is safe and compiles is worth a look.
     const usable = !result.ok && best && best.level > 1 && !best.problems.some((p) => /^(?:parse|safety|types|react|lint)$/.test(p.id));
@@ -209,7 +218,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     fixedName: string | null,
     fileFor: (name: string) => string,
     ownId: string | undefined,
-    kept: { best?: Unapproved },
+    kept: { best?: Unapproved; accepted?: Accepted },
   ) {
     const provider = resolveProvider(config, 90_000);
     if (!provider)
@@ -272,6 +281,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const expandedTargets = new Set<string>();
     let note = "";
     let tried = 0;
+    let lastTry = MOST_ATTEMPTS;
+    /** What a revision starts from: only what it adds is new. */
+    const revised = ownId ? drafts.get(ownId)?.draft.code ?? "" : "";
     /** Decides how to go on from the best draft: one line, one cause, or a fresh start when neither helps. */
     const next = () => {
       pending = fixing = undefined;
@@ -279,7 +291,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       const text = `${target[0].label}:\n${target.map((p) => `- ${p.text}`).join("\n")}`;
       if (!located.has(targetKey(target))) {
         located.add(targetKey(target));
-        if (target[0].id !== "plan") {
+        if (target[0].id !== "plan" && target[0].id !== "reuse") {
           pending = localRepair(best!, text, topic);
           if (pending) pending.messages[1].content += "\nProject constraints and contracts (data):\n" + repairContext().slice(0, 1600);
         }
@@ -337,7 +349,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       note = "";
       next();
     };
-    for (let attempt = 1; attempt <= MOST_ATTEMPTS && stuck < (best ? MOST_STUCK : MOST_UNUSABLE); attempt++) {
+    for (let attempt = 1; attempt <= lastTry && stuck < (best ? MOST_STUCK : MOST_UNUSABLE); attempt++) {
       tried = attempt;
       const repair: Repair | undefined = pending;
       const target: Problem[] | undefined = fixing;
@@ -583,8 +595,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         judge({ name, summary: answer.summary, code, level: 3, checks, problems: blocking.map((i) => ({ id: "review", label: "A reviewer found", text: i.message })) });
         continue;
       }
-      return {
-        ok: true as const,
+      const plain = reuseFindings(root, { file, before: revised, after: code, request: topic }, importsIn(catalog));
+      if (plain) checks.push(reuseCheck(plain));
+      const done: Accepted = {
+        ok: true,
         name,
         file,
         code,
@@ -596,6 +610,12 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         used: context.used,
         unsure,
       };
+      if (!plain?.length || kept.accepted) return done;
+      kept.accepted = done;
+      lastTry = Math.min(MOST_ATTEMPTS, attempt + REUSE_TRIES);
+      // What was worked on before is solved.
+      best = undefined;
+      judge({ name, summary: answer.summary, code, level: 3, checks, problems: [{ id: "reuse", label: "Your components", text: reuseRequest(plain) }] });
     }
     if (best) observe?.({selected:true,code:best.code});
     if (best?.level === 3)
@@ -649,7 +669,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       },
     ]);
     const messages: ChatMessage[] = [
-      { role: "system", content: `${DRAFT_SYSTEM_PROMPT}\n\n${stylingRule(usesTailwind(root), kits)}` },
+      { role: "system", content: `${DRAFT_SYSTEM_PROMPT}\n\n${stylingRule(usesTailwind(root), kits)}\n${reuseRule(root)}`.trim() },
       { role: "user", content: text },
     ];
     const used = [
