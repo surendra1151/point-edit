@@ -364,3 +364,29 @@ describe("checkSyntax", () => {
     expect(checkSyntax("const x = <div", "a.tsx")).toMatch(/./);
   });
 });
+
+it("rotates on a rejected edit and refuses to plan if review is malformed", async () => {
+  const api = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(reply({ summary: "bad", edits: [] }))
+    .mockResolvedValueOnce(reply({ summary: "menu", edits: GOOD_EDITS }))
+    .mockResolvedValueOnce(reply({}))
+    .mockResolvedValueOnce(reply({ verdict: "approve", issues: [{ severity: "unknown" }] }));
+  vi.stubGlobal("fetch", api);
+  const result = await suggestCodeChange(root, request, { ...config, fallbacks: [{ model: "repair" }, { model: "third" }] }, createApplyService(root));
+  expect(result).toMatchObject({ ok: false, error: expect.stringContaining("review") });
+  expect(api.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model)).toEqual(["test-model", "repair", "repair", "third"]);
+  expect(read()).toBe(BEFORE);
+});
+
+it("refuses to plan against source changed during the review", async () => {
+  const updated = BEFORE.replace("New project", "My change");
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(reply({ summary: "menu", edits: GOOD_EDITS }))
+    .mockImplementationOnce(async () => {
+      fs.writeFileSync(path.join(root, request.file), updated);
+      return reply(APPROVE);
+    }));
+  expect(await suggestCodeChange(root, request, config, createApplyService(root)))
+    .toMatchObject({ ok: false, error: expect.stringContaining("changed during generation") });
+  expect(read()).toBe(updated);
+});

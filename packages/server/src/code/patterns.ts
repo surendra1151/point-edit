@@ -73,3 +73,16 @@ export const EXAMPLE_MARKERS: Record<string, RegExp> = {
   "Toggle switch": /role=["']switch["']/,
   "Form field": /<label\b/,
 };
+
+/** Names a project gives its own component for a pattern. With one, the general advice would only compete with it. */
+export const OWN_PARTS: Record<string, RegExp> = {
+  "Dropdown menu": /^(?:Dropdown|DropdownMenu|Menu|Popover)$/,
+  "Modal dialog": /^(?:Dialog|Modal|AlertDialog)$/,
+  Tabs: /^Tabs$/,
+  Tooltip: /^Tooltip$/,
+  "Accordion / disclosure": /^(?:Accordion|Collapsible|Disclosure)$/,
+  "Toggle switch": /^(?:Switch|Toggle)$/,
+};
+
+/** A component of this name comes with parts of its own, such as a dialog with its title. */
+export const isPattern = (name: string) => Object.values(OWN_PARTS).some((p) => p.test(name));

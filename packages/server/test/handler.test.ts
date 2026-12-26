@@ -57,7 +57,7 @@ describe("suggestPatch", () => {
   it("explains a missing key without calling the provider", async () => {
     const fetch = mockFetch();
     const result = await suggestPatch(context, { demo: false });
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("GROQ_API_KEY") });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("POINT_EDIT_API_KEY") });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -164,5 +164,30 @@ describe("createPointEditHandler", () => {
     mockFetch();
     const res = await post(JSON.stringify({ context: { ...context, request: "" } }));
     expect(res.status).toBe(422);
+  });
+});
+
+describe("bounded model retries", () => {
+  it("moves through three models on rate limit and invalid output with isolated credentials", async () => {
+    const api = mockFetch(reply("busy", 429), reply("bad patch"), reply(JSON.stringify(patch)));
+    const result = await suggestPatch(context, {
+      apiKey: "primary", model: "one", reasoning: "off",
+      fallbacks: [{ model: "two", reasoning: "medium" }, { model: "three", baseUrl: "https://third.test/v1", apiKey: "other" }],
+    });
+    expect(result).toMatchObject({ ok: true, model: "three" });
+    expect(api.mock.calls.map((_, i) => bodyOf(api, i).model)).toEqual(["one", "two", "three"]);
+    expect(bodyOf(api, 1).reasoning_effort).toBe("medium");
+    expect(bodyOf(api, 2).reasoning_effort).toBeUndefined();
+    expect(api.mock.calls[2][0]).toBe("https://third.test/v1/chat/completions");
+    expect(api.mock.calls[2][1]?.headers).toMatchObject({ Authorization: "Bearer other" });
+    expect(api.mock.calls[2][1]?.body).not.toContain("primary");
+  });
+
+  it("stops on authentication failures and does not expose the response body", async () => {
+    const api = mockFetch(reply("private diagnostic", 401));
+    const r = await suggestPatch(context, { apiKey: "key", fallbacks: [{ model: "fallback" }] });
+    expect(r).toMatchObject({ ok: false });
+    expect(JSON.stringify(r)).not.toContain("private diagnostic");
+    expect(api).toHaveBeenCalledTimes(1);
   });
 });

@@ -119,11 +119,12 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
   }
 
   /** A plan for a whole new file (an AI code change), reviewed and written like any other plan. */
-  function planRewrite(file: string, after: string): ApplyPlan | { error: string } {
+  function planRewrite(file: string, after: string, expected?: string): ApplyPlan | { error: string } {
     const absolute = resolveProjectFile(root, file);
     if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
     const before = readOrNull(absolute);
     if (before === null) return { error: `Couldn't read ${file}.` };
+    if (expected !== undefined && expected !== before) return { error: `${file} changed during generation. Retry with the latest source.` };
     if (before === after) return { error: "The AI returned the file unchanged." };
     const planId = randomUUID();
     remember(plans, planId, { at: Date.now(), changes: [{ absolute, file, before, after }] });
@@ -135,9 +136,9 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
    * parent that renders it). New files must not exist yet and may not live in
    * a hidden folder. `after: null` deletes the file.
    */
-  function planFiles(entries: { file: string; after: string | null; create?: boolean }[]): ApplyPlan | { error: string } {
+  function planFiles(entries: { file: string; after: string | null; create?: boolean; expected?: string }[]): ApplyPlan | { error: string } {
     const changes: FileChange[] = [];
-    for (const { file, after, create } of entries) {
+    for (const { file, after, create, expected } of entries) {
       const absolute = resolveProjectFile(root, file);
       if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
       if (
@@ -149,6 +150,7 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
         return { error: `${file} is in a hidden folder.` };
       }
       const before = readOrNull(absolute);
+      if (expected !== undefined && expected !== before) return { error: `${file} changed during generation. Retry with the latest source.` };
       if (create && before !== null) return { error: `${file} already exists. Pick another name.` };
       if (!create && before === null) return { error: `Couldn't read ${file}.` };
       if (before === after) continue;

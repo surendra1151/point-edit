@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const suggestPatch = vi.fn();
 vi.mock("@point-edit/server", async (original) => ({
-  isInProject: (await original<typeof import("@point-edit/server")>()).isInProject,
+  ...(await original<typeof import("@point-edit/server")>()),
   DEFAULT_MODEL: "default-model",
   usesTailwind: () => false,
   suggestPatch: (...args: unknown[]) => suggestPatch(...args),

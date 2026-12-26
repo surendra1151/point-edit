@@ -8,12 +8,14 @@ const usage = `Point-and-Edit ${version}
 
 point-edit init [--local <folder>] [--dry-run] [--no-install] [--yes]
 point-edit doctor
+point-edit verify <local-url> [--update]
 
 Run inside a Vite + React app. Preview with --dry-run. Use --no-install
 to update files without running your package manager. Doctor is read-only.`;
 async function main() {
   if (!command || ["--help", "-h"].includes(command)) return console.log(usage);
   if (command === "--version") return console.log(version);
+  if (command === "verify") return (await import("./verify.mjs")).verify(flags);
   const index = flags.indexOf("--local");
   const local = index >= 0 ? flags.splice(index, 2)[1] : undefined;
   if (index >= 0 && (!local || local.startsWith("-") || command !== "init")) throw new Error(usage);

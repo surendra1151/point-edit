@@ -1,3 +1,4 @@
+import { aliased, readAliases } from "./aliases.js";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -300,11 +301,13 @@ function exportsOf(ast: t.File): Set<string> {
 
 const packageName = (source: string) => (source.startsWith("@") ? source.split("/").slice(0, 2).join("/") : source.split("/")[0]);
 
-function resolvesLocally(fromFile: string, source: string, extra?: Map<string, string>): boolean {
-  const base = path.resolve(path.dirname(fromFile), source);
+const resolvesLocally = (fromFile: string, source: string, extra?: Map<string, string>) => !!fileAt(path.resolve(path.dirname(fromFile), source), extra);
+
+/** The file an import without its extension leads to. */
+export function fileAt(base: string, extra?: Map<string, string>): string | undefined {
   const candidates = [base, ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".css", ".json", ".svg", ".png"].map((e) => base + e)];
   candidates.push(...[".ts", ".tsx", ".js", ".jsx"].map((e) => path.join(base, `index${e}`)));
-  return candidates.some((c) => extra?.has(path.normalize(c)) || (fs.existsSync(c) && fs.statSync(c).isFile()));
+  return candidates.map((c) => path.normalize(c)).find((c) => extra?.has(c) || (fs.existsSync(c) && fs.statSync(c).isFile()));
 }
 
 function changedLines(before: string, after: string): number {
@@ -377,7 +380,7 @@ function a11yFindings(ast: t.File): Findings {
 
 // ── TypeScript and ESLint from the project ───────────────────────────────────
 
-function projectRequire(root: string) {
+export function projectRequire(root: string) {
   return createRequire(path.join(root, "package.json"));
 }
 
@@ -603,12 +606,19 @@ export async function runChecks(input: CheckInput): Promise<Check[]> {
   // Safety: no new unsafe calls, no unknown imports, nothing exported goes missing, no sprawling rewrite.
   const safety = introduced(safetyFindings(beforeAst), safetyFindings(afterAst));
   const known = new Set(importsOf(beforeAst).map((i) => i.source));
+  const aliases = readAliases(input.root);
   for (const { source, line } of importsOf(afterAst)) {
     if (known.has(source)) continue;
     if (source.startsWith(".")) {
       if (!resolvesLocally(input.absolute, source, input.extraFiles))
         safety.push(`imports "${source}", which doesn't exist (line ${line})`);
     } else if (!input.packages.has(packageName(source))) {
+      const own = aliased(aliases, source);
+      if (own.some((base) => fileAt(base, input.extraFiles))) continue;
+      if (own.length) {
+        safety.push(`imports "${source}", which doesn't exist (line ${line})`);
+        continue;
+      }
       safety.push(`imports "${source}", which isn't installed in this project (line ${line})`);
     }
   }

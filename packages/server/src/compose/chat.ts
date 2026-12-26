@@ -1,5 +1,5 @@
 import type { ComposeLine, ComposePlace, ComposeSpot, ComposeStep, PlacePosition } from "@point-edit/core";
-import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "../handler.js";
+import { advance, chat, resolveProvider, type ChatMessage, type ProviderConfig } from "../handler.js";
 import { usableSpots, type createPageContext } from "./pageContext.js";
 
 /**
@@ -175,6 +175,7 @@ export async function converse(
       if (turn.step?.do === "draft" && turn.step.name && !mentions(said, turn.step.name)) delete turn.step.name;
       return { ok: true as const, action: "chat" as const, ...turn };
     }
+    advance(provider);
     if (attempt === 3) return { ok: false as const, error: "The AI's answer couldn't be used. Try again, or say it another way." };
     messages.push(
       { role: "assistant", content: reply.content },

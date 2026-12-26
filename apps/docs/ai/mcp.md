@@ -29,6 +29,17 @@ Nothing is shared until you send it. **Cancel** or **Take back** withdraws it.
 
 Keep the page open while the agent works, so the result can be checked.
 
+## Let it read your design system
+
+Turn on `pointEdit({ mcpDesign: true })` and restart. Agents then get two more tools, without waiting for you to send something:
+
+| Tool | Input | What it does |
+| --- | --- | --- |
+| `get_design_system` | `query`, `offset` | Lists your colors, spacing and other design values |
+| `find_reusable_components` | `query`, `offset` | Lists your components and their options |
+
+Both only read. They share file paths, names and values, so use them with agents you trust.
+
 ## From another computer
 
 Turn on [`network`](/teams/access#let-other-computers-in) and send the token as a header:

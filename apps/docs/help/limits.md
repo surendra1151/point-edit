@@ -24,6 +24,12 @@ Point-and-Edit is in beta. This is what it can't do yet.
 - After you resize a part, its canvas preview may not show the new size until you open it again. The code is right.
 - Diagnose doesn't report plain CSS padding that overrides Tailwind's `px-` and `py-` classes.
 
+## New components
+
+- The checks need Chromium on the dev computer.
+- Without TypeScript, or with TypeScript 7, the AI learns a component library from your examples only, not its list of options.
+- A theme that needs a login or live data can't be loaded in the check. The draft says so.
+
 ## Undo
 
 - It ends when the dev server restarts.

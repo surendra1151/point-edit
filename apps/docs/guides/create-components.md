@@ -8,7 +8,17 @@ Click **New component** on the canvas, or type `/create a pricing card with thre
 
 Say what you need, and where it goes if you know. The AI reads your page first, and asks one question at a time only if something is missing. Then it drafts the component, and you can keep talking: "make it denser", "put it below the stats".
 
-This needs [an AI key](/ai/setup).
+This needs [an AI key](/ai/setup), and a browser for the checks. Install it once with `npx playwright install chromium`.
+
+## It uses what your project has
+
+The AI gets your own components and design values first, with real examples from your code. That includes packages your team shares in a monorepo, and the component library you use, whichever it is. The library's parts and their options are read from your imports and its types, and your theme is passed on too.
+
+## It's checked before you see it
+
+Each draft is checked for type errors, accessibility, unsafe code and values that don't match your design. Then it's drawn in a real browser at phone, tablet and desktop widths, and its buttons and fields are tried. If something fails, the AI is told what and where, and fixes it.
+
+A draft that still has a problem is marked **Needs review**, with what to look at. The checks can't tell if it does what your business needs, so try it before you use it.
 
 ## Start blank
 

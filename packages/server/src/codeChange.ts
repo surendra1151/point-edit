@@ -1,3 +1,4 @@
+import { projectComponents } from "./compose/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeReview, CodeWriteResponse } from "@point-edit/core";
@@ -5,9 +6,10 @@ import { resolveProjectFile, type createApplyService } from "./apply.js";
 import { failed, parseCode, runChecks } from "./code/checks.js";
 import { gatherCodeContext } from "./code/context.js";
 import { applyEdits, MAX_EDITS } from "./code/edits.js";
+import { createGuide, UI_RULES } from "./code/guide.js";
 import { reviewChange } from "./code/review.js";
 import { unifiedDiff } from "./diff.js";
-import { chat, resolveProvider, type ChatMessage, type ProviderConfig } from "./handler.js";
+import { advance, chat, resolveProvider, resolveReviewer, type ChatMessage, type ProviderConfig } from "./handler.js";
 
 /**
  * Changes styling can't make (a dropdown, a modal, a new field), made in the
@@ -97,14 +99,18 @@ export async function suggestCodeChange(
   if (before.length > MAX_FILE_CHARS)
     return { ok: false, error: `${request.file} is too long to change safely here. Use /agent instead.` };
 
-  const context = gatherCodeContext(root, absolute, request.request);
+  if (checkSyntax(before, request.file))
+    return { ok: false, error: "Fix the existing syntax errors before asking for a code change." };
+  const context = gatherCodeContext(root, absolute, request.request, false, () => projectComponents(root, request.file, 300));
+  const patterns = await createGuide(root)({ file: request.file, code: before });
   const lineText = before.split("\n")[request.line - 1]?.trim() ?? "";
   const messages: ChatMessage[] = [
-    { role: "system", content: CODE_SYSTEM_PROMPT },
+    { role: "system", content: CODE_SYSTEM_PROMPT + "\n" + UI_RULES },
     {
       role: "user",
       content: [
         context.text,
+        "Project data: " + patterns.text,
         ...extra.map((x) => `New file ${x.file}, created with this change (don't edit it; import it as written):\n${x.code}`),
         `File: ${request.file}`,
         `Selected element: line ${request.line}, column ${request.column}${request.component ? ` in ${request.component}` : ""}: ${lineText}`,
@@ -124,6 +130,7 @@ export async function suggestCodeChange(
     if (!reply.ok) return { ok: false, error: reply.error, checks: lastChecks, attempts: attempt };
     messages.push({ role: "assistant", content: reply.content });
     const retry = (problem: string) => {
+      advance(provider);
       lastProblem = problem;
       messages.push({
         role: "user",
@@ -156,6 +163,7 @@ export async function suggestCodeChange(
       packages: context.packages,
       extraFiles: new Map(extra.map((x) => [path.resolve(root, x.file), x.code])),
     });
+    checks.push(patterns.check(request.file, after, before));
     lastChecks = checks;
     if (failed(checks).length) {
       retry(describeFailures(checks));
@@ -163,12 +171,14 @@ export async function suggestCodeChange(
     }
 
     const diff = unifiedDiff(request.file, before, after, 4).diff;
-    const review: CodeReview = await reviewChange(provider, {
+    const review: CodeReview = await reviewChange((config.reviewer && resolveReviewer(config, 90_000)) || provider, {
       request: request.request,
       file: request.file,
       diff,
-      rules: context.text,
+      rules: patterns.text + "\n" + context.text,
     });
+    if (review.verdict === "unavailable")
+      return { ok: false as const, error: review.issues[0]?.message ?? "Review unavailable. No change was planned.", checks, attempts: attempt };
     const blocking = review.issues.filter((i) => i.severity === "error");
     if (blocking.length && attempt < MAX_ATTEMPTS) {
       retry(`A reviewer found:\n${blocking.map((i) => `- ${i.message}`).join("\n")}`);
@@ -184,8 +194,8 @@ export async function suggestCodeChange(
     }
 
     const plan = extra.length
-      ? apply.planFiles([...extra.map((x) => ({ file: x.file, after: x.code, create: true })), { file: request.file, after }])
-      : apply.planRewrite(request.file, after);
+      ? apply.planFiles([...extra.map((x) => ({ file: x.file, after: x.code, create: true })), { file: request.file, after, expected: before }])
+      : apply.planRewrite(request.file, after, before);
     if ("error" in plan) return { ok: false, error: plan.error, checks, attempts: attempt };
     return {
       ok: true,

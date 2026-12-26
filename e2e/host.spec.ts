@@ -410,3 +410,22 @@ test("/agent shows it's waiting, and can be cancelled there", async ({ page }) =
   await expect(page.getByText("Taken back. Your agent won't get it.").first()).toBeVisible();
   await expect(dock(page).getByRole("list", { name: "Changes with your agent" })).toHaveCount(0);
 });
+
+test("a draft that wasn't approved says what to check, and approving it settles that", async ({ page }) => {
+  const problem = '"upgrade": agreed: Choosing Team moves the badge to Team. What happened instead: the badge stayed on Pro, after: press "Upgrade".';
+  let draft: Record<string, unknown> = { id: "plans", name: "Plans", file: "src/Plans.tsx", description: "", summary: "Three plans", code: "", previewUrl: "/src/components/Settings.tsx", css: null, checks: [{ id: "plan", label: "Works as asked", status: "fail", problems: [problem] }], review: { verdict: "revise", issues: [] }, model: "test-model", attempts: 3, context: [], children: [], status: "review", needsReview: [problem, "Couldn't be tried: annual prices"] };
+  await page.route("**/__point-edit/compose", (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action !== "status") return route.fulfill({ json: { ok: true, action: "list", drafts: [draft] } });
+    draft = { ...draft, status: body.status, needsReview: undefined };
+    return route.fulfill({ json: { ok: true, action: "draft-updated", draft } });
+  });
+  await open(page, "canvas");
+  const card = page.getByRole("article", { name: "Draft Plans" });
+  const note = card.getByRole("note", { name: "Needs review" });
+  await expect(note).toContainText("Try it before you use it.");
+  await expect(note.getByRole("listitem")).toHaveCount(2);
+  if (process.env.PE_SHOT) await card.screenshot({ path: process.env.PE_SHOT });
+  await card.getByRole("combobox", { name: "Status of Plans" }).selectOption("approved");
+  await expect(note).toHaveCount(0);
+});

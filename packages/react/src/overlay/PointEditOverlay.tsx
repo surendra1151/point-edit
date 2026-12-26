@@ -499,12 +499,14 @@ export default function PointEditOverlay({ onExit }: Props) {
     const label = selectionLabel(sel).split(" · ");
     const { source, own } = nearestSource(sel.el);
     const missingCss = await ensureCss(addedClasses(patch));
-    const applied = applyPatch(patch, targets);
+
     // How the element looks in the code now, so an edit made elsewhere before Apply is noticed.
     const looked =
       source && own
         ? await lookUp([{ id: "look", file: source.file, line: source.line, column: source.column }])
         : null;
+    // Publish the visible edit and its undo record together, after the asynchronous source lookup.
+    const applied = applyPatch(patch, targets);
     const look = looked?.ok && looked.action === "look" && looked.looks[0]?.status === "same" ? looked.looks[0].look : undefined;
     return {
       id: newChangeId(),

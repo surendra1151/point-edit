@@ -60,6 +60,6 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     // No real AI calls in tests: the AI endpoint is mocked per test, and Claude Code is a stand-in.
-    env: { GROQ_API_KEY: "", POINT_EDIT_CLAUDE: path.resolve(import.meta.dirname, "e2e/fake-agent.mjs"), POINT_EDIT_CODEX: "/none" },
+    env: { POINT_EDIT_API_KEY: "", GROQ_API_KEY: "", POINT_EDIT_CLAUDE: path.resolve(import.meta.dirname, "e2e/fake-agent.mjs"), POINT_EDIT_CODEX: "/none" },
   },
 });

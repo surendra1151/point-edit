@@ -1,6 +1,7 @@
+export { createGuide } from "./code/guide.js";
 export { usesTailwind } from "./code/context.js";
-export { suggestPatch, createPointEditHandler, DEFAULT_MODEL, GROQ_BASE_URL, type ProviderConfig } from "./handler.js";
-export { compileUtilities } from "./tailwind.js";
+export { suggestPatch, createPointEditHandler, DEFAULT_MODEL, GROQ_BASE_URL, resolveProvider, resolveReviewer, type ModelOption, type ProviderConfig } from "./handler.js";
+export { classCandidates, compileUtilities } from "./tailwind.js";
 export { SYSTEM_PROMPT } from "./prompt.js";
 export { createApplyService, isInProject, resolveProjectFile } from "./apply.js";
 export { createReviewService } from "./review.js";
@@ -19,10 +20,12 @@ export { gatherCodeContext } from "./code/context.js";
 export { applyEdits } from "./code/edits.js";
 export { PATTERNS, patternFor } from "./code/patterns.js";
 export { reviewChange, REVIEW_SYSTEM_PROMPT } from "./code/review.js";
-export { createComposeService, classCandidates, draftDir, DRAFT_SYSTEM_PROMPT } from "./compose/service.js";
+export { createComposeService, draftDir, DRAFT_SYSTEM_PROMPT } from "./compose/service.js";
 export { readTurn } from "./compose/chat.js";
 export { placeJsx, exportKind, importPath } from "./compose/place.js";
 export { moveJsx } from "./compose/move.js";
 export { elementJsx, blankComponent, ELEMENT_TEMPLATES } from "./compose/elements.js";
 export { createDesignService } from "./design/service.js";
 export { readAppTheme } from "./design/theme.js";
+
+export { providerHealth } from "./health.js";

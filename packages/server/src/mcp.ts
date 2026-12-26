@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { AgentTask } from "@point-edit/core";
+import type { AgentTask, DesignSystem } from "@point-edit/core";
 import * as z from "zod";
 import type { AgentHub } from "./agent.js";
 
@@ -72,8 +72,30 @@ export function describeTask(task: AgentTask, snippet?: string): string {
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 
-export function createMcpServer(hub: AgentHub, version = "0.1.0"): McpServer {
-  const server = new McpServer({ name: "point-edit", version }, { instructions: INSTRUCTIONS });
+export function createMcpServer(hub: AgentHub, version = "0.1.0", inspect?: () => DesignSystem | Promise<DesignSystem>): McpServer {
+  const server = new McpServer({ name: "point-edit", version }, { instructions: INSTRUCTIONS + (inspect ? " Inspect get_design_system and find_reusable_components before editing. Prefer approved tokens, elements and project components. Validate only the requested scope." : "") });
+
+  if (inspect) {
+    const tools = {
+      get_design_system: "List discovered design tokens, values and approval status.",
+      find_reusable_components: "Find project components, required props, export names and usage counts.",
+    };
+    for (const [name, description] of Object.entries(tools)) {
+      server.registerTool(name, {
+        description,
+        inputSchema: { query: z.string().max(100).optional(), offset: z.number().int().nonnegative().optional() },
+        annotations: { readOnlyHint: true },
+      }, async ({ query, offset = 0 }) => {
+        const system = await inspect();
+        const rows = name === "get_design_system" ? system.styles.map(({ kind, name, value, count, approved }) =>
+            ({ kind, name, value, count, approved: !!approved && !approved.changed }))
+          : system.components.map(({ name, file, line, required, exported, count, approved }) =>
+            ({ name, file, line, required, exported, count, approved: !!approved && !approved.changed }));
+        const hits = query ? rows.filter(row => JSON.stringify(row).toLowerCase().includes(query.toLowerCase())) : rows;
+        return text(JSON.stringify({ total: hits.length, offset, items: hits.slice(offset, offset + 50) }));
+      });
+    }
+  }
 
   server.registerTool(
     "list_changes",
@@ -138,7 +160,7 @@ export function createMcpServer(hub: AgentHub, version = "0.1.0"): McpServer {
 }
 
 /** A Node request handler for the MCP endpoint (POST only; this server keeps no sessions). */
-export function createMcpHandler(hub: AgentHub, version?: string) {
+export function createMcpHandler(hub: AgentHub, version?: string, inspect?: () => DesignSystem | Promise<DesignSystem>) {
   return async (req: IncomingMessage, res: ServerResponse, body: unknown) => {
     if (req.method !== "POST") {
       res.statusCode = 405;
@@ -147,7 +169,7 @@ export function createMcpHandler(hub: AgentHub, version?: string) {
       res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }));
       return;
     }
-    const server = createMcpServer(hub, version);
+    const server = createMcpServer(hub, version, inspect);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       void transport.close();

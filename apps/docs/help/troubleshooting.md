@@ -22,9 +22,10 @@ npx point-edit@beta doctor
 
 ## AI doesn't answer
 
-- Check that `GROQ_API_KEY` is in `.env.local`, next to `vite.config.ts`, and restart the dev server.
+- Check that `POINT_EDIT_API_KEY` is in `.env.local`, next to `vite.config.ts`, and restart the dev server.
 - Requests can be up to 500 characters. Send longer ones [to an agent](/ai/agents).
 - With another provider, check `POINT_EDIT_BASE_URL` and `POINT_EDIT_MODEL`.
+- If a new component says it needs Chromium, run `npx playwright install chromium`.
 
 ## A change can't be written
 

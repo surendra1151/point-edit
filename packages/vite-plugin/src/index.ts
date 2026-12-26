@@ -32,6 +32,8 @@ import {
   type Ability,
 } from "@point-edit/core";
 import {
+  type ProviderConfig,
+  createGuide,
   compileUtilities,
   createAgentHub,
   createAgentRunner,
@@ -50,6 +52,7 @@ import {
   writeCodeChange,
   DEFAULT_MODEL,
 } from "@point-edit/server";
+import { providerSettings } from "./provider.js";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
 import { accessToken, hasAccess, isLocal, unlockByLink } from "./access.js";
 import { refusal, resolveTeam, type Team, type TeamsOption } from "./teams.js";
@@ -109,12 +112,14 @@ export type PointEditOptions = {
    */
   teams?: TeamsOption;
   /**
-   * AI in dev. By default the dev server reads GROQ_API_KEY (and optionally
+   * AI in dev. By default the dev server reads POINT_EDIT_API_KEY (and optionally
    * POINT_EDIT_MODEL, POINT_EDIT_BASE_URL for any OpenAI-compatible provider)
    * from your .env files and serves the AI endpoint. The key never reaches the
    * browser. Pass `false` to turn AI off.
    */
-  ai?: false | { apiKey?: string; model?: string; baseUrl?: string; demo?: boolean };
+  ai?: false | ProviderConfig;
+  /** Share project token and component metadata with authorized MCP clients. */
+  mcpDesign?: boolean;
   /**
    * AI endpoint for production builds, e.g. a serverless function built with
    * createPointEditHandler from @point-edit/server. Unset means no AI there.
@@ -524,15 +529,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       const root = server.config.root;
       teamNow(server.config.mode, server.config.envDir || root);
       const env = loadEnv(server.config.mode, server.config.envDir || root, "");
-      const provider =
-        ai === false
-          ? null
-          : {
-              apiKey: ai.apiKey ?? env.GROQ_API_KEY ?? process.env.GROQ_API_KEY,
-              model: ai.model ?? env.POINT_EDIT_MODEL ?? process.env.POINT_EDIT_MODEL,
-              baseUrl: ai.baseUrl ?? env.POINT_EDIT_BASE_URL ?? process.env.POINT_EDIT_BASE_URL,
-              demo: ai.demo,
-            };
+      const provider = ai === false ? null : providerSettings(ai, env);
+      const guide = createGuide(root);
       if (provider?.apiKey) answeredBy = { model: provider.model ?? DEFAULT_MODEL };
       else if (provider && provider.demo !== false) answeredBy = { model: "demo", demo: true };
 
@@ -575,8 +573,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           const { context, again } = await readJson<{ context: ElementContext; again?: boolean }>(req);
           // The browser never sends file contents; the dev server adds them from disk.
           const enriched: ElementContext = { ...context, sourceSnippet: sourceSnippet(root, context?.file, context?.line) };
-          const key = JSON.stringify(enriched);
-          const result: AiResponse = (!again && answers.get(key)) || (await suggestPatch(enriched, provider, again === true));
+          const patterns = provider.apiKey ? (await guide()).text : "";
+          const key = JSON.stringify([enriched, patterns]);
+          const result: AiResponse = (!again && answers.get(key)) || (await suggestPatch(enriched, provider, again === true, patterns));
           if (result.ok) answers.set(key, result);
           if (answers.size > 50) answers.delete(answers.keys().next().value!);
           sendJson(res, result.ok ? 200 : 422, result);
@@ -746,7 +745,11 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           sendError(res, err);
         }
       });
-      const mcp = createMcpHandler(hub);
+      const mcp = createMcpHandler(hub, undefined, options.mcpDesign ? async () => {
+        const response = await design.handle({ action: "read" });
+        if (!response.ok || !("system" in response)) throw new Error("Project metadata unavailable.");
+        return response.system;
+      } : undefined);
       guarded(DEV_MCP_ENDPOINT, async (req, res) => {
         // Agents send no Origin; a web page would. Vite's allowedHosts already guards against DNS rebinding.
         if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are refused." });

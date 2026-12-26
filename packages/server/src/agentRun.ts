@@ -6,6 +6,9 @@ import path from "node:path";
 import type { AgentName, AgentPollResponse, AgentRequest, AgentRun } from "@point-edit/core";
 import type { AgentHub } from "./agent.js";
 import { isInProject, type ApplyService, type FileChange } from "./apply.js";
+import { createGuide, UI_RULES } from "./code/guide.js";
+import { runChecks, failed as failures } from "./code/checks.js";
+import { gatherCodeContext } from "./code/context.js";
 import { describeTask } from "./mcp.js";
 
 /**
@@ -67,6 +70,7 @@ export function findAgent(name: AgentName, dirs = (process.env.PATH ?? "").split
 /** When the dev server itself was started by Claude Code, that session's settings aren't for this one. */
 function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
+  for (const key of Object.keys(env)) if (/^(?:POINT_EDIT_API_KEY(?:_\d+)?|GROQ_API_KEY)$/.test(key)) delete env[key];
   if (!env.CLAUDECODE) return env;
   const keep = /^CLAUDE_(?:CONFIG_DIR|CODE_OAUTH_TOKEN|CODE_USE_\w+)$/;
   for (const key of Object.keys(env)) if (key.startsWith("CLAUDE") && !keep.test(key)) delete env[key];
@@ -196,7 +200,8 @@ export function createAgentRunner(root: string, hub: AgentHub, apply: ApplyServi
   async function work(now: AgentRun, command: string) {
     const label = AGENT_LABELS[now.agent];
     const tasks = now.ids.flatMap((id) => hub.get(id) ?? []);
-    const prompt = [INTRO, ...tasks.map((t) => describeTask(t, hub.snippet(t)))].join("\n\n");
+    const patterns = await createGuide(root)();
+    const prompt = [INTRO, UI_RULES, "Project design data: " + patterns.text, ...tasks.map((t) => describeTask(t, hub.snippet(t)))].join("\n\n");
     const before = await snapshot(root);
     const edited = new Set<string>();
     let error: string | undefined;
@@ -233,9 +238,29 @@ export function createAgentRunner(root: string, hub: AgentHub, apply: ApplyServi
     if (changes.length) Object.assign(now, apply.record(changes));
 
     const problems: string[] = [];
+    if (changes.length && !ended) now.step = "Validating edits";
     for (const c of changes) {
-      if (!compile || c.after === null || !CODE.test(c.file)) continue;
-      await compile(c.file).catch((err: unknown) => problems.push(`${c.file} no longer builds: ${(err instanceof Error ? err.message : String(err)).split("\n")[0].slice(0, 200)}`));
+      if (ended || !CODE.test(c.file)) continue;
+      if (c.after === null) {
+        problems.push(`${c.file} was removed. Review the deletion before continuing.`);
+        continue;
+      }
+      try {
+        await compile?.(c.file);
+      } catch (err) {
+        problems.push(`${c.file} no longer builds: ${(err instanceof Error ? err.message : String(err)).split("\n")[0].slice(0, 200)}`);
+        continue;
+      }
+      try {
+        const checks = await runChecks({ root, file: c.file, absolute: c.absolute, before: c.before ?? "", after: c.after,
+          packages: gatherCodeContext(root, c.absolute, "").packages });
+        if (checks.some(check => check.id === "parse" && check.status !== "pass"))
+          problems.push(`${c.file}: cannot verify syntax against the original file.`);
+        const issues = [...failures(checks), patterns.check(c.file, c.after, c.before ?? "")].flatMap(check => check.problems);
+        if (issues.length) problems.push(`${c.file}: ${issues.slice(0, 3).join(" ").slice(0, 500)}`);
+      } catch {
+        problems.push(`Could not validate ${c.file}. Review the diff.`);
+      }
     }
     if (others.length)
       problems.push(`Also changed while it worked, and not covered by Undo: ${others.slice(0, 5).join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}.`);
@@ -250,6 +275,12 @@ export function createAgentRunner(root: string, hub: AgentHub, apply: ApplyServi
       ].join(" ").trim();
       now.state = ended === "stopped" ? "stopped" : "failed";
       tasks.forEach((t) => hub.mark(t.id, "pending"));
+      return;
+    }
+    if (problems.length) {
+      now.state = "failed";
+      now.error = "Validation requires attention. Check the diff and undo unwanted edits.";
+      tasks.forEach(t => hub.mark(t.id, "failed", now.problem));
       return;
     }
     now.state = "done";

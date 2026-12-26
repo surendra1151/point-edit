@@ -1,6 +1,7 @@
+import { relevant } from "./retrieve.js";
 import fs from "node:fs";
 import path from "node:path";
-import { EXAMPLE_MARKERS, patternFor } from "./patterns.js";
+import { EXAMPLE_MARKERS, OWN_PARTS, patternFor } from "./patterns.js";
 
 /**
  * What the AI should know about this project before it writes code: the
@@ -10,8 +11,12 @@ import { EXAMPLE_MARKERS, patternFor } from "./patterns.js";
  */
 
 export type CodeContext = {
+  /** The project's own component for what the request is about, such as `Dialog`. */
+  own?: string;
   /** Sections for the prompt. */
   text: string;
+  /** Only the team's own rules and skills, for prompts with little room. */
+  rules: string;
   /** What was used, for the review card ("AGENTS.md", "Dropdown menu pattern", …). */
   used: string[];
   /** Package names the project can import. */
@@ -89,8 +94,9 @@ function nearest(dirs: string[], name: string): string | null {
 }
 
 /** Package names the project can import: dependencies of every package.json from the file up to the repo top. */
-function installedPackages(dirs: string[]): { names: Set<string>; versions: Record<string, string> } {
+function installedPackages(dirs: string[]): { names: Set<string>; runtime: Set<string>; versions: Record<string, string> } {
   const names = new Set<string>();
+  const runtime = new Set<string>();
   const versions: Record<string, string> = {};
   for (const dir of dirs) {
     const raw = read(path.join(dir, "package.json"));
@@ -100,6 +106,7 @@ function installedPackages(dirs: string[]): { names: Set<string>; versions: Reco
       for (const group of ["dependencies", "devDependencies", "peerDependencies"]) {
         for (const [name, version] of Object.entries(pkg[group] ?? {})) {
           names.add(name);
+          if (group !== "devDependencies") runtime.add(name);
           versions[name] ??= version;
         }
       }
@@ -107,7 +114,7 @@ function installedPackages(dirs: string[]): { names: Set<string>; versions: Reco
       // A broken package.json just adds nothing.
     }
   }
-  return { names, versions };
+  return { names, runtime, versions };
 }
 
 const UTILITY_CSS = /tailwind|unocss|windicss|twind/;
@@ -148,6 +155,10 @@ function isStrict(tsconfig: string | null, depth = 0): boolean {
   return parent?.startsWith(".") ? isStrict(path.resolve(path.dirname(tsconfig!), parent), depth + 1) : false;
 }
 
+/** Whether pages are rendered on the server first, so that interactive files have to say they aren't. */
+export const usesNextApp = (root: string) =>
+  installedPackages(dirsUp(root)).names.has("next") && ["app", "src/app"].some((dir) => fs.existsSync(path.join(root, dir)));
+
 /** Every file outside the app's own code that the context is made from, to tell when it changed. */
 export function contextFiles(root: string): string[] {
   const dirs = dirsUp(root);
@@ -157,7 +168,7 @@ export function contextFiles(root: string): string[] {
   ];
 }
 
-export function gatherCodeContext(root: string, absoluteFile: string, request: string): CodeContext {
+export function gatherCodeContext(root: string, absoluteFile: string, request: string, compact = false, catalog?: () => string[]): CodeContext {
   const dirs = dirsUp(path.dirname(absoluteFile));
   const sections: string[] = [];
   const used: string[] = [];
@@ -200,8 +211,10 @@ export function gatherCodeContext(root: string, absoluteFile: string, request: s
     used.push(`skill: ${skill.name}`);
   }
 
+  const rules = sections.join("\n\n");
+
   // 3. Facts from the repo.
-  const { names, versions } = installedPackages(dirs);
+  const { names, runtime, versions } = installedPackages(dirs);
   const facts: string[] = [];
   if (versions.react) facts.push(`React ${versions.react}`);
   if (versions.typescript) facts.push(`TypeScript ${versions.typescript}`);
@@ -209,14 +222,21 @@ export function gatherCodeContext(root: string, absoluteFile: string, request: s
   if (isStrict(nearest(dirs, "tsconfig.json"))) {
     facts.push("TypeScript strict mode: type every state and ref (useRef<HTMLDivElement>(null)), no implicit any");
   }
-  const packages = [...names].filter((n) => !n.startsWith("@types/")).sort();
-  facts.push(`Packages you may import (nothing else): ${packages.slice(0, 60).join(", ")}`);
+  if (versions.next && usesNextApp(root)) facts.push('Next.js App Router: a file with state, effects or event handlers starts with "use client"');
+  // Test and build tools don't belong in a component. Some projects list everything as a dev dependency.
+  const packages = [...(runtime.has("react") ? runtime : names)].filter((n) => !n.startsWith("@types/")).sort();
+  facts.push(`Packages you may import (nothing else): ${(compact ? relevant(packages, "react " + request, name => name, 12) : packages.slice(0, 60)).join(", ")}`);
   sections.push(`About this project:\n- ${facts.join("\n- ")}`);
   used.push("package.json");
 
   // 4. A built-in pattern, and the same pattern already in this codebase.
   const pattern = patternFor(request);
-  if (pattern) {
+  const mine = pattern && OWN_PARTS[pattern.name] ? (catalog?.() ?? []).filter((line) => OWN_PARTS[pattern.name].test(line.split("(")[0])).slice(0, 2) : [];
+  if (pattern && mine.length) {
+    const names = mine.map((line) => `${line.split("(")[0]} (${line.slice(line.indexOf(" — ") + 3)})`);
+    sections.push(`${pattern.name}: use the project's ${names.join(" or ")}${mine.length > 1 ? ", whichever fits the request" : ""}. It works with the parts that belong to it. Don't write a new one.`);
+    used.push(`the project's ${mine[0].split("(")[0]}`);
+  } else if (pattern) {
     sections.push(`Pattern to follow: ${pattern.name}\n${pattern.guide}`);
     used.push(`${pattern.name} pattern`);
     const marker = EXAMPLE_MARKERS[pattern.name];
@@ -229,11 +249,11 @@ export function gatherCodeContext(root: string, absoluteFile: string, request: s
           .sort((a, b) => a.text.length - b.text.length)[0]
       : undefined;
     if (example) {
-      const lines = example.text.split("\n").slice(0, MAX_EXAMPLE_LINES).join("\n");
+      const lines = example.text.split("\n").slice(0, compact ? 40 : MAX_EXAMPLE_LINES).join("\n").slice(0, compact ? 1600 : undefined);
       sections.push(`How this codebase already does it (${path.relative(root, example.f)}); match its style:\n${lines}`);
       used.push(`example: ${path.relative(root, example.f)}`);
     }
   }
 
-  return { text: sections.join("\n\n"), used, packages: names };
+  return { text: sections.join("\n\n"), rules, used, packages: names, ...(mine.length && { own: mine.map((line) => line.split("(")[0]).join(" ") }) };
 }

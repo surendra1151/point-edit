@@ -188,3 +188,17 @@ describe("the agent's command", () => {
     expect(hear("codex", '{"type":"turn.started"}')).toEqual({});
   });
 });
+
+it("gives agents project patterns without provider keys and blocks completion for unsafe changes", async () => {
+  vi.stubEnv("POINT_EDIT_API_KEY", "private");
+  vi.stubEnv("POINT_EDIT_API_KEY_2", "other");
+  const unsafe = BEFORE.replace("Hi", "{eval('1')}");
+  const t = setup(`fs.writeFileSync("prompt.txt", prompt); edit("src/Card.tsx", ${JSON.stringify(unsafe)});
+    done(process.env.POINT_EDIT_API_KEY || process.env.POINT_EDIT_API_KEY_2 || "clean");`);
+  t.start(task("a"));
+  const run = await t.finished();
+  expect(t.read("prompt.txt")).toContain('"div":"p-4"');
+  expect(run).toMatchObject({ state: "failed", problem: expect.stringContaining("eval"), summary: "clean" });
+  expect(t.hub.get("a")!.status).toBe("failed");
+  expect(t.apply.undo(run.applyId!)).toEqual({ files: ["src/Card.tsx"] });
+});

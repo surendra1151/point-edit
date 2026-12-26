@@ -31,3 +31,23 @@ The local option uses all four library tarballs as file dependencies. Keep that 
 - Doctor checks the recognized configuration, entry and installed package versions without starting a server. For custom setups follow the [manual integration](https://github.com/surendra1151/point-edit#usage).
 
 MIT
+
+## Visual verification
+
+Start a local app with deterministic data. From the app directory, install Playwright and its Chromium binary once. Use the CLI from this checkout or an installed package containing the verify command.
+
+```sh
+npm install -D playwright
+npx playwright install chromium
+point-edit verify http://localhost:5173/cart
+# Inspect the three PNGs before accepting the baseline
+point-edit verify http://localhost:5173/cart --update
+# Repeat this command in CI
+point-edit verify http://localhost:5173/cart
+```
+
+The first check fails until you approve a baseline. Each run opens a fresh Chromium context per viewport (390×844, 768×1024 and 1440×900). Use the exact final URL, including the port. Set `POINT_EDIT_READY` to a selector that appears when asynchronous data is ready. The browser has no saved login. Use only trusted local apps and test data.
+
+The command prints the artifact directory and saves full-page PNGs and a JSON report under `.point-edit/verification/<url-hash>/`. Screenshots may contain sensitive data. Keep actuals and reports private. Share only reviewed baseline PNGs with CI. Missing baselines, changed image dimensions, any pixel with an RGB channel difference above 16, uncaught page errors, document overflow and suspected horizontal clipping fail the check. An update skips image comparison but refuses to replace baselines when layout or runtime checks fail.
+
+Use identical browser versions, fonts and OS for comparisons. CSS animations are disabled during capture. Freeze live charts, timers and remote data in the fixture. These tests check the initial rendered state of the specified route and can flag intentional clipping. They do not exercise interactions or guarantee accessibility.
