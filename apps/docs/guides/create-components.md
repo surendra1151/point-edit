@@ -14,6 +14,8 @@ This needs [an AI key](/ai/setup), and a browser for the checks. Install it once
 
 The AI gets your own components and design values first, with real examples from your code. That includes packages your team shares in a monorepo, and the component library you use, whichever it is. The library's parts and their options are read from your imports and its types, and your theme is passed on too.
 
+A new component comes with sample content, so it works on its own. To use your real data, ask for it: "a list of the app's unread notes". It then reads your store directly. If your data needs a provider or a request, the component takes it as props instead.
+
 ## It's checked before you see it
 
 Each draft is checked for type errors, accessibility, unsafe code and values that don't match your design. Then it's drawn in a real browser at phone, tablet and desktop widths, and its buttons and fields are tried. If something fails, the AI is told what and where, and fixes it.

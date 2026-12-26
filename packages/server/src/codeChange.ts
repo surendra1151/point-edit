@@ -8,6 +8,7 @@ import { applyEdits, MAX_EDITS } from "./code/edits.js";
 import { createGuide, UI_RULES } from "./code/guide.js";
 import { reviewChange } from "./code/review.js";
 import { importsIn, reuseCheck, reuseFindings, reuseRequest } from "./code/reuse.js";
+import { pagesText, requestHint, usedText, wayFindings } from "./compose/data.js";
 import { changeKnowledge } from "./compose/knowledge.js";
 import { unifiedDiff } from "./diff.js";
 import { advance, chat, resolveProvider, resolveReviewer, type ChatMessage, type ProviderConfig, type ResponseSchema } from "./handler.js";
@@ -144,7 +145,7 @@ export async function suggestCodeChange(
   ];
 
   let lastChecks: CodeCheck[] | undefined;
-  /** Passed everything, and only writes out what the project has components for. Good enough if the next tries aren't better. */
+  /** Passed everything, and only does something its own way that the project has a way for. Good enough if the next tries aren't better. */
   let accepted: (() => CodeChangeResponse) | undefined;
   let asked = false;
   let lastProblem = "";
@@ -187,7 +188,10 @@ export async function suggestCodeChange(
       extraFiles: new Map(extra.map((x) => [path.resolve(root, x.file), x.code])),
     });
     checks.push(patterns.check(request.file, after, before));
-    const plain = reuseFindings(root, { file: request.file, before, after, request: request.request }, importsIn(known.catalog));
+    const change = { file: request.file, before, after, request: request.request };
+    const elements = reuseFindings(root, change, importsIn(known.catalog));
+    const ways = wayFindings(root, change);
+    const plain = elements || ways.length ? [...(elements ?? []), ...ways] : null;
     if (plain) checks.push(reuseCheck(plain));
     /** With anything else that has to change, so it doesn't take a try of its own. */
     const also = () => {
@@ -197,7 +201,10 @@ export async function suggestCodeChange(
     };
     lastChecks = checks;
     if (failed(checks).length) {
-      retry(describeFailures(checks) + also());
+      const loads = checks.some((c) => c.id === "safety" && c.problems.some((p) => p.includes("network call")));
+      const mistyped = checks.some((c) => c.id === "types" && c.status === "fail");
+      const hint = loads ? requestHint(root, request.file, request.request) : mistyped ? usedText(root, request.file, after, request.request) : "";
+      retry([describeFailures(checks), hint].filter(Boolean).join("\n") + also());
       continue;
     }
 
@@ -206,7 +213,8 @@ export async function suggestCodeChange(
       request: request.request,
       file: request.file,
       diff,
-      rules: patterns.text + "\n" + context.text,
+      // What the change was written from, or the reviewer takes the project's own hooks and pages for made up.
+      rules: [patterns.text, usedText(root, request.file, after, request.request), pagesText(root, request.request), context.text].filter(Boolean).join("\n"),
       // Skipped without TypeScript or its types. Then the reviewer is all there is.
       typed: checks.some((c) => c.id === "types" && c.status === "pass"),
     });

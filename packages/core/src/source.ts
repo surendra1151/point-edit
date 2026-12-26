@@ -43,7 +43,7 @@ export type CodeCheck = {
   note?: string;
   /** Parts of the request whose test was left out, because the test itself was wrong. A person has to try them. */
   untested?: string[];
-  /** Worth a look, and no reason to refuse: plain elements where the project has a component. */
+  /** Worth a look, and no reason to refuse: something done its own way where the project has a way for it. */
   advice?: string[];
 };
 

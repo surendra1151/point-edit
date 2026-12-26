@@ -39,6 +39,16 @@ The AI edits that component's file, and you see the diff and the checks before a
 
 After writing, the page must still show the component. If it doesn't, the change is undone for you.
 
+## Your data and pages
+
+The AI looks up the hooks and stores your files share, and gets the ones that fit your request. Say what you mean in your project's words:
+
+```
+/code show the number of unread notes here
+```
+
+If you ask for a link, it gets the list of your pages. A link to a page that doesn't exist goes back to the AI once. If it stays, you see a note.
+
 ## Teach it your rules
 
 Code changes follow your project's own instructions. The AI reads `AGENTS.md`, `CLAUDE.md`, matching skills in `.claude/skills/`, and any `.md` file in `.point-edit/skills/`.

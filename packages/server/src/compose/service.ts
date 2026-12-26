@@ -26,6 +26,7 @@ import { importsIn, reuseCheck, reuseFindings, reuseRequest, reuseRule } from ".
 import { suggestCodeChange } from "../codeChange.js";
 import { relevant } from "../code/retrieve.js";
 import { projectComponents } from "./catalog.js";
+import { draftDataText, usedText, wayFindings } from "./data.js";
 import { projectParts, themeText } from "./knowledge.js";
 import { correctDraft } from "./correct.js";
 import { usesNextApp } from "../code/context.js";
@@ -574,6 +575,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         diff: code,
         rules: [
           context.rules,
+          usedText(root, file, code, topic),
           selectComponents(catalog, topic).filter(line => code.includes("<" + line.split("(")[0])).join("\n"),
           context.text.replace(context.rules, "").trim().slice(0, 2400),
           patterns.brief(6000),
@@ -595,7 +597,11 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         judge({ name, summary: answer.summary, code, level: 3, checks, problems: blocking.map((i) => ({ id: "review", label: "A reviewer found", text: i.message })) });
         continue;
       }
-      const plain = reuseFindings(root, { file, before: revised, after: code, request: topic }, importsIn(catalog));
+      const change = { file, before: revised, after: code, request: topic };
+      const elements = reuseFindings(root, change, importsIn(catalog));
+      // Its links are samples: where they lead is set when it's placed.
+      const ways = wayFindings(root, { ...change, links: false });
+      const plain = elements || ways.length ? [...(elements ?? []), ...ways] : null;
       if (plain) checks.push(reuseCheck(plain));
       const done: Accepted = {
         ok: true,
@@ -615,7 +621,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       lastTry = Math.min(MOST_ATTEMPTS, attempt + REUSE_TRIES);
       // What was worked on before is solved.
       best = undefined;
-      judge({ name, summary: answer.summary, code, level: 3, checks, problems: [{ id: "reuse", label: "Your components", text: reuseRequest(plain) }] });
+      judge({ name, summary: answer.summary, code, level: 3, checks, problems: [{ id: "reuse", label: "Fits your project", text: reuseRequest(plain) }] });
     }
     if (best) observe?.({selected:true,code:best.code});
     if (best?.level === 3)
@@ -651,6 +657,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       { tag: "project_rules", keep: 9, text: context.rules },
       { tag: "about_project", keep: 8, text: context.text.replace(context.rules, "") },
       { tag: "components_to_reuse", keep: 7, text: [...reusable, others].filter(Boolean).join("\n") },
+      { tag: "app_data", keep: 6.5, text: draftDataText(root, sample, [description, details].filter(Boolean).join(" ")) },
       { tag: "theme", keep: 5, text: themeText(theme) },
       { tag: "place_on_page", keep: 6, text: layout ? describeLayout(layout) : "" },
       {
@@ -674,6 +681,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     ];
     const used = [
       ...(tags.includes("components_to_reuse") ? ["project components"] : []),
+      ...(tags.includes("app_data") ? ["your app's data"] : []),
       ...(tags.includes("theme") ? [`theme: ${theme.file}`] : []),
       ...(tags.includes("neighbour_file") ? [`style: ${nearFile}`] : []),
       ...(tags.includes("good_example") ? [`example: ${example!.file}`] : []),

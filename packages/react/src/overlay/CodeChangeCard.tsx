@@ -116,7 +116,7 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
         )}
       </ul>
       {advice.length > 0 && (
-        <ul aria-label="Your components" className="mt-1.5 list-disc pl-4 text-[11px] text-amber-100">
+        <ul aria-label="Fits your project" className="mt-1.5 list-disc pl-4 text-[11px] text-amber-100">
           {advice.map((a) => (
             <li key={a}>{a}</li>
           ))}

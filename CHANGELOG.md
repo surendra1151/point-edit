@@ -9,6 +9,9 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - Every AI answer has a set format, for Claude models too. Code changes and the chat only asked for JSON in words, and failed with "not valid JSON".
 - The AI reviewer can't block a code change over types, imports or props once the project's own type check has passed. It's shown as a warning.
 - When the AI writes out a button, field, menu or dialog that the project has a component for, it's asked once to use that. If it keeps the plain one, the change is still offered, with a note. Only where the project has a clear habit.
+- For a code change, the AI sees the hooks and stores your files share that fit the request: what they give, how to import them, and a real use. For links it sees your pages. A new component uses them only when you ask for your app's own data.
+- The AI reviewer sees those hooks and pages too. When it asks for changes but names only warnings, it's asked once to decide.
+- A link to a page that doesn't exist, or a package your project keeps behind a file of its own, goes back to the AI once. A blocked request now says what the project loads its data with.
 - Projects with more than 300 component files are read whole.
 
 ## 0.1.0-beta.2
