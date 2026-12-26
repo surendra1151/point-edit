@@ -1,4 +1,5 @@
 import { usesTailwind } from "../code/context.js";
+import { reuseRule } from "../code/reuse.js";
 import { projectKits } from "../design/kits.js";
 import { findWrapper } from "../design/wrapper.js";
 import { projectGraph, type NodeId, type ProjectGraph } from "../graph/graph.js";
@@ -77,7 +78,7 @@ export function changeKnowledge(root: string, spots: CodeSpot[], request: string
   return {
     catalog: parts.catalog,
     /** For the rules: how to style with the library this project is built with. */
-    rule: parts.kits.length ? stylingRule(usesTailwind(root), parts.kits) : "",
+    rule: [parts.kits.length ? stylingRule(usesTailwind(root), parts.kits) : "", reuseRule(root)].filter(Boolean).join("\n"),
     text: assemble([
       { tag: "connections", keep: 3, text: placesOf(root, spots) },
       { tag: "components_to_reuse", keep: 2, text: [...reusable, parts.others].filter(Boolean).join("\n") },

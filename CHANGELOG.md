@@ -8,6 +8,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - What a library's part accepts is listed without plain CSS values, so choices such as `variant` and `size` show.
 - Every AI answer has a set format, for Claude models too. Code changes and the chat only asked for JSON in words, and failed with "not valid JSON".
 - The AI reviewer can't block a code change over types, imports or props once the project's own type check has passed. It's shown as a warning.
+- When the AI writes out a button, field, menu or dialog that the project has a component for, it's asked once to use that. If it keeps the plain one, the change is still offered, with a note. Only where the project has a clear habit.
 - Projects with more than 300 component files are read whole.
 
 ## 0.1.0-beta.2

@@ -35,6 +35,7 @@ The AI edits that component's file, and you see the diff and the checks before a
 - It must parse, pass your TypeScript settings, and pass ESLint if you use it.
 - It must follow the rules of React, stay accessible, and avoid unsafe code.
 - Failed checks go back to the AI, up to four tries in all. If it still fails, nothing changes.
+- If it writes out a button, field, menu or dialog that your project has a component for, it's asked once to use yours. If it keeps the plain one, you still get the change, with a note.
 
 After writing, the page must still show the component. If it doesn't, the change is undone for you.
 

@@ -7,6 +7,7 @@ import { gatherCodeContext } from "./code/context.js";
 import { applyEdits, MAX_EDITS } from "./code/edits.js";
 import { createGuide, UI_RULES } from "./code/guide.js";
 import { reviewChange } from "./code/review.js";
+import { importsIn, reuseCheck, reuseFindings, reuseRequest } from "./code/reuse.js";
 import { changeKnowledge } from "./compose/knowledge.js";
 import { unifiedDiff } from "./diff.js";
 import { advance, chat, resolveProvider, resolveReviewer, type ChatMessage, type ProviderConfig, type ResponseSchema } from "./handler.js";
@@ -143,10 +144,13 @@ export async function suggestCodeChange(
   ];
 
   let lastChecks: CodeCheck[] | undefined;
+  /** Passed everything, and only writes out what the project has components for. Good enough if the next tries aren't better. */
+  let accepted: (() => CodeChangeResponse) | undefined;
+  let asked = false;
   let lastProblem = "";
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const reply = await chat(provider, messages, editSchema, MAX_TOKENS);
-    if (!reply.ok) return { ok: false, error: reply.error, checks: lastChecks, attempts: attempt };
+    if (!reply.ok) return accepted?.() ?? { ok: false, error: reply.error, checks: lastChecks, attempts: attempt };
     messages.push({ role: "assistant", content: reply.content });
     const retry = (problem: string) => {
       advance(provider);
@@ -183,9 +187,17 @@ export async function suggestCodeChange(
       extraFiles: new Map(extra.map((x) => [path.resolve(root, x.file), x.code])),
     });
     checks.push(patterns.check(request.file, after, before));
+    const plain = reuseFindings(root, { file: request.file, before, after, request: request.request }, importsIn(known.catalog));
+    if (plain) checks.push(reuseCheck(plain));
+    /** With anything else that has to change, so it doesn't take a try of its own. */
+    const also = () => {
+      if (!plain?.length || asked) return "";
+      asked = true;
+      return `\n${reuseRequest(plain)}`;
+    };
     lastChecks = checks;
     if (failed(checks).length) {
-      retry(describeFailures(checks));
+      retry(describeFailures(checks) + also());
       continue;
     }
 
@@ -199,14 +211,14 @@ export async function suggestCodeChange(
       typed: checks.some((c) => c.id === "types" && c.status === "pass"),
     });
     if (review.verdict === "unavailable")
-      return { ok: false as const, error: review.issues[0]?.message ?? "Review unavailable. No change was planned.", checks, attempts: attempt };
+      return accepted?.() ?? { ok: false as const, error: review.issues[0]?.message ?? "Review unavailable. No change was planned.", checks, attempts: attempt };
     const blocking = review.issues.filter((i) => i.severity === "error");
     if (blocking.length && attempt < MAX_ATTEMPTS) {
-      retry(`A reviewer found:\n${blocking.map((i) => `- ${i.message}`).join("\n")}`);
+      retry(`A reviewer found:\n${blocking.map((i) => `- ${i.message}`).join("\n")}${also()}`);
       continue;
     }
     if (blocking.length) {
-      return {
+      return accepted?.() ?? {
         ok: false,
         error: `The AI reviewer still found problems, so nothing was changed: ${blocking[0].message}`,
         checks,
@@ -214,21 +226,28 @@ export async function suggestCodeChange(
       };
     }
 
-    const plan = extra.length
-      ? apply.planFiles([...extra.map((x) => ({ file: x.file, after: x.code, create: true })), { file: request.file, after, expected: before }])
-      : apply.planRewrite(request.file, after, before);
-    if ("error" in plan) return { ok: false, error: plan.error, checks, attempts: attempt };
-    return {
-      ok: true,
-      summary: answer.summary,
-      model: provider.model,
-      checks,
-      review,
-      context: context.used,
-      attempts: attempt,
-      ...plan,
+    const finish = (): CodeChangeResponse => {
+      const plan = extra.length
+        ? apply.planFiles([...extra.map((x) => ({ file: x.file, after: x.code, create: true })), { file: request.file, after, expected: before }])
+        : apply.planRewrite(request.file, after, before);
+      if ("error" in plan) return { ok: false, error: plan.error, checks, attempts: attempt };
+      return {
+        ok: true,
+        summary: answer.summary,
+        model: provider.model,
+        checks,
+        review,
+        context: context.used,
+        attempts: attempt,
+        ...plan,
+      };
     };
+    const reuse = attempt < MAX_ATTEMPTS && also();
+    if (!reuse) return finish();
+    accepted = finish;
+    retry(reuse.trim());
   }
+  if (accepted) return accepted();
   const first = lastProblem.split("\n").find((l) => l.trim().startsWith("-")) ?? lastProblem.split("\n")[0];
   return {
     ok: false,
