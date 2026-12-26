@@ -4,7 +4,8 @@ import { readAppTheme } from "../design/theme.js";
 import { findWrapper, type Wrapper } from "../design/wrapper.js";
 import { aliased, readAliases } from "../code/aliases.js";
 import { fileAt } from "../code/checks.js";
-import { checkConfirmation, checkTotal, checkUndo, pressEverything, promisesConfirmation, promisesTotal, promisesUndo } from "./behavior.js";
+import { checkRemoval, checkStart, checkToggles, promisesRemoval, startingTexts, checkConfirmation, checkTotal, checkUndo, pressEverything, promisesConfirmation, promisesTotal, promisesUndo } from "./behavior.js";
+import { wiring } from "./wiring.js";
 import { interact } from "./interact.js";
 import type { Finding, Fresh } from "./observer.js";
 import { checkRecovery, runCheck, type PlanCheck, type Trail } from "./plan.js";
@@ -284,6 +285,9 @@ export async function verifyVisual(root: string, absolute: string, code: string,
         ? [(page: Page, crashed: () => boolean) => checkConfirmation(page, crashed, true)]
         : promisesConfirmation(topic) ? [checkConfirmation] : []),
       ...(promisesUndo(topic) ? [checkUndo] : []),
+      ...(startingTexts(topic).length ? [(page: Page) => checkStart(page, topic)] : []),
+      ...(/type=.checkbox|Checkbox|Switch|role=.switch/.test(code) ? [checkToggles] : []),
+      ...(promisesRemoval(topic) ? [checkRemoval] : []),
       ...plan.map((check, i) => async (page: Page, crashed: () => boolean) => {
         planned[i] = `"${check.requirement}": trying it took more than 10 seconds.`;
         const trail: Trail = {};
@@ -307,6 +311,7 @@ export async function verifyVisual(root: string, absolute: string, code: string,
       }
       return issues;
     }))).flat();
+    if (topic) used.push(...wiring(code, absolute, topic));
     if (incomplete) note += `; browser checks not tested to completion: ${incomplete}`;
     if (promisesTotal(topic) && !/quantit|qty|count|amount/i.test(code))
       used.push("Behavior: the request needs a quantity people can change, but there is none. Add a labelled quantity control.");
