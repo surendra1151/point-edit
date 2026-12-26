@@ -1,6 +1,4 @@
 import type * as t from "@babel/types";
-import fs from "node:fs";
-import path from "node:path";
 import type { ComposeLayout } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
 import { relevant, words } from "../code/retrieve.js";
@@ -8,7 +6,7 @@ import { NOT_APP } from "../design/scan.js";
 import { isPattern } from "../code/patterns.js";
 import { BLOCKS, findKits, type Kit } from "../design/kits.js";
 import { sharedFiles } from "../design/shared.js";
-import { projectFiles } from "../design/theme.js";
+import { perFile, projectGraph, type SourceFile } from "../graph/graph.js";
 
 /**
  * What the builder is told about the project, picked for one request: which
@@ -17,7 +15,6 @@ import { projectFiles } from "../design/theme.js";
  * Everything here is measured or read, never guessed, and has a size limit.
  */
 
-const MAX_FILES = 300;
 const MAX_BYTES = 200_000;
 
 type UiFile = { file: string; code: string; tags: Set<string>; renders: Set<string>; defines: Set<string>; /** From a shared package: a building block, not one of the app's files. */ shared?: true };
@@ -36,51 +33,71 @@ export type ProjectUi = {
 /** What shows how a project looks. A `div` or `span` can be anything, so its classes teach nothing. */
 const TELLING = ["button", "input", "select", "textarea", "label", "fieldset", "table", "th", "td", "section", "article", "h2", "h3", "ul", "li"];
 
+type Uses = ProjectUi["uses"];
+/** One file's share of the above. */
+type FileUi = { file: UiFile; counts: Map<string, Map<string, number>>; uses: Uses; options: Map<string, string> };
+
+const uiOf = perFile(({ file, code }: SourceFile): FileUi => {
+  const seen: UiFile = { file, code, tags: new Set(), renders: new Set(), defines: new Set() };
+  const counts: FileUi["counts"] = new Map();
+  const uses: Uses = new Map();
+  for (const [, name] of code.matchAll(/\b(?:function|const|class)\s+([A-Z]\w*)/g)) seen.defines.add(name);
+  const ast = parseCode(code, file);
+  walk(ast, (node) => {
+    if (node.type === "JSXElement") return composed(node, code, uses);
+    if (node.type !== "JSXOpeningElement") return;
+    // `<Card.Root>` is a use of Card.
+    const outer = node.name.type === "JSXMemberExpression" ? node.name.object : node.name;
+    if (outer.type !== "JSXIdentifier") return;
+    const name = outer.name;
+    if (/^[A-Z]/.test(name)) {
+      if (seen.defines.has(name)) return;
+      const use = uses.get(name) ?? { files: 0, example: "" };
+      if (!seen.renders.has(name)) use.files++;
+      seen.renders.add(name);
+      // The fullest one says the most about its props.
+      const example = code.slice(node.start!, node.end!).replace(/\s+/g, " ");
+      if (example.length <= 160 && example.length > use.example.length) use.example = example;
+      uses.set(name, use);
+      return;
+    }
+    seen.tags.add(name);
+    for (const a of node.attributes) {
+      if (a.type !== "JSXAttribute" || a.name.name !== "className" || a.value?.type !== "StringLiteral") continue;
+      const classes = a.value.value.trim().replace(/\s+/g, " ");
+      if (!classes || classes.length > 240 || /url\(|https?:|data:/i.test(classes)) continue;
+      const own = counts.get(name) ?? new Map<string, number>();
+      own.set(classes, (own.get(classes) ?? 0) + 1);
+      counts.set(name, own);
+    }
+  });
+  return { file: seen, counts, uses, options: optionsOf(ast, code) };
+});
+
 export function readUi(root: string): ProjectUi {
   const files: UiFile[] = [];
   const counts = new Map<string, Map<string, number>>();
-  const uses: ProjectUi["uses"] = new Map();
+  const uses: Uses = new Map();
   const options: ProjectUi["options"] = new Map();
-  for (const file of projectFiles(root, /\.[jt]sx$/, MAX_FILES)) {
-    if (NOT_APP.test(file)) continue;
-    try {
-      const code = fs.readFileSync(path.join(root, file), "utf8");
-      if (code.length > MAX_BYTES) continue;
-      const seen: UiFile = { file, code, tags: new Set(), renders: new Set(), defines: new Set() };
-      for (const [, name] of code.matchAll(/\b(?:function|const|class)\s+([A-Z]\w*)/g)) seen.defines.add(name);
-      const ast = parseCode(code, file);
-      for (const [name, said] of optionsOf(ast, code)) if (!options.has(name)) options.set(name, said);
-      walk(ast, (node) => {
-        if (node.type === "JSXElement") return composed(node, code, uses);
-        if (node.type !== "JSXOpeningElement") return;
-        // `<Card.Root>` is a use of Card.
-        const outer = node.name.type === "JSXMemberExpression" ? node.name.object : node.name;
-        if (outer.type !== "JSXIdentifier") return;
-        const name = outer.name;
-        if (/^[A-Z]/.test(name)) {
-          if (seen.defines.has(name)) return;
-          const use = uses.get(name) ?? { files: 0, example: "" };
-          if (!seen.renders.has(name)) use.files++;
-          seen.renders.add(name);
-          // The fullest one says the most about its props.
-          const example = code.slice(node.start!, node.end!).replace(/\s+/g, " ");
-          if (example.length <= 160 && example.length > use.example.length) use.example = example;
-          uses.set(name, use);
-          return;
-        }
-        seen.tags.add(name);
-        for (const a of node.attributes) {
-          if (a.type !== "JSXAttribute" || a.name.name !== "className" || a.value?.type !== "StringLiteral") continue;
-          const classes = a.value.value.trim().replace(/\s+/g, " ");
-          if (!classes || classes.length > 240 || /url\(|https?:|data:/i.test(classes)) continue;
-          const own = counts.get(name) ?? new Map<string, number>();
-          own.set(classes, (own.get(classes) ?? 0) + 1);
-          counts.set(name, own);
-        }
+  for (const source of projectGraph(root).files.values()) {
+    if (!/\.[jt]sx$/.test(source.file) || source.code.length > MAX_BYTES) continue;
+    const its = uiOf(source);
+    files.push(its.file);
+    for (const [name, said] of its.options) if (!options.has(name)) options.set(name, said);
+    for (const [tag, seen] of its.counts) {
+      const all = counts.get(tag) ?? new Map<string, number>();
+      for (const [classes, n] of seen) all.set(classes, (all.get(classes) ?? 0) + n);
+      counts.set(tag, all);
+    }
+    for (const [name, use] of its.uses) {
+      const all = uses.get(name);
+      const inside = new Set([...(all?.inside ?? []), ...(use.inside ?? [])]);
+      const whole = fuller(use.whole, all?.whole) ? use.whole : all?.whole;
+      uses.set(name, {
+        files: (all?.files ?? 0) + use.files,
+        example: all && all.example.length >= use.example.length ? all.example : use.example,
+        ...(inside.size && { inside }), ...(whole && { whole }),
       });
-      files.push(seen);
-    } catch {
-      // A file being edited may be incomplete.
     }
   }
   for (const { file, code, from } of sharedFiles(root)) {
@@ -102,6 +119,10 @@ export function readUi(root: string): ProjectUi {
   return { files, controls, uses, options, kits };
 }
 
+type Whole = { code: string; parts: number };
+/** Shows more of the parts that go together, or as many in less code. */
+const fuller = (a: Whole | undefined, b: Whole | undefined) => !!a && (!b || a.parts > b.parts || (a.parts === b.parts && a.code.length < b.code.length));
+
 /** A part used together with those that belong to it, such as a `Card` with its `CardHeader`: the one with the most of them. */
 function composed(node: t.JSXElement, code: string, uses: ProjectUi["uses"]) {
   const tag = node.openingElement.name;
@@ -116,9 +137,9 @@ function composed(node: t.JSXElement, code: string, uses: ProjectUi["uses"]) {
   if (node.end! - node.start! > 1200) return;
   const text = code.slice(node.start!, node.end!).replace(/\s+/g, " ");
   const use = uses.get(name) ?? { files: 0, example: "" };
-  const best = use.whole;
-  if (!parts.size || text.length > 700 || (best && (best.parts > parts.size || (best.parts === parts.size && best.code.length <= text.length)))) return;
-  uses.set(name, { ...use, whole: { code: text, parts: parts.size } });
+  const whole = { code: text, parts: parts.size };
+  if (!parts.size || text.length > 700 || !fuller(whole, use.whole)) return;
+  uses.set(name, { ...use, whole });
 }
 
 /** The classes that share the most with the others. The most repeated ones may be a small exception, such as a link. */

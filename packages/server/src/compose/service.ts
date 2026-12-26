@@ -25,8 +25,7 @@ import { reviewChange } from "../code/review.js";
 import { suggestCodeChange } from "../codeChange.js";
 import { relevant } from "../code/retrieve.js";
 import { projectComponents } from "./catalog.js";
-import { kitComponents } from "./kitParts.js";
-import { findWrapper } from "../design/wrapper.js";
+import { projectParts, themeText } from "./knowledge.js";
 import { correctDraft } from "./correct.js";
 import { usesNextApp } from "../code/context.js";
 import { createGuide } from "../code/guide.js";
@@ -36,7 +35,7 @@ import { added, applyFix, compare, fixMessages, fixSchema, pickTarget, PRESSED, 
 import { makeOutline, outlineBrief } from "./author.js";
 import { createObserver, faultOf, type Finding } from "./observer.js";
 import { taskSteps, repairStrategy, formGuidance, draftGuidance, repairGuidance, expectedOf } from "./guidance.js";
-import { assemble, describeLayout, MISTAKES, pickComponents, pickExample, readUi, stylingRule, usableLayout, withoutSecrets, looksOf } from "./brief.js";
+import { assemble, describeLayout, MISTAKES, pickComponents, pickExample, stylingRule, usableLayout, withoutSecrets, looksOf } from "./brief.js";
 import { verifyVisual } from "./visual.js";
 import { classCandidates, compileUtilities } from "../tailwind.js";
 import { converse } from "./chat.js";
@@ -622,12 +621,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   /** The opening of a drafting conversation: the project's context and what to build. */
   function briefing(sample: string, description: string, name?: string, nearFile?: string | null, details?: string, revision?: string, layout?: ComposeLayout) {
     const query = [name, description, details, nearFile, revision].filter(Boolean).join(" ");
-    // Snapshot only for this request. A later request must see renamed and added files.
-    const ui = readUi(root);
     const topic = [name, description, details, revision].filter(Boolean).join(" ");
-    const kit = kitComponents(root, ui, topic);
-    const catalog = [...projectComponents(root, sample, 300), ...kit.lines];
-    const theme = findWrapper(root, ui.kits.map((k) => k.name));
+    const { ui, kits, others, catalog, theme } = projectParts(root, sample, topic);
     const context = gatherCodeContext(root, path.resolve(root, sample), query, true, () => catalog);
     const reusable = pickComponents(catalog, ui, [topic, context.own].filter(Boolean).join(" "));
     // A matching pattern may have brought its own example along.
@@ -635,8 +630,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const { text, tags } = assemble([
       { tag: "project_rules", keep: 9, text: context.rules },
       { tag: "about_project", keep: 8, text: context.text.replace(context.rules, "") },
-      { tag: "components_to_reuse", keep: 7, text: [...reusable, kit.others].filter(Boolean).join("\n") },
-      { tag: "theme", keep: 5, text: theme.theme && `The look of the whole app is set here (${theme.file}), and components already get it. Refer to its names; never repeat its values:\n${theme.theme}` },
+      { tag: "components_to_reuse", keep: 7, text: [...reusable, others].filter(Boolean).join("\n") },
+      { tag: "theme", keep: 5, text: themeText(theme) },
       { tag: "place_on_page", keep: 6, text: layout ? describeLayout(layout) : "" },
       {
         tag: "neighbour_file", keep: 4,
@@ -654,7 +649,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       },
     ]);
     const messages: ChatMessage[] = [
-      { role: "system", content: `${DRAFT_SYSTEM_PROMPT}\n\n${stylingRule(usesTailwind(root), ui.kits.map((k) => k.name))}` },
+      { role: "system", content: `${DRAFT_SYSTEM_PROMPT}\n\n${stylingRule(usesTailwind(root), kits)}` },
       { role: "user", content: text },
     ];
     const used = [

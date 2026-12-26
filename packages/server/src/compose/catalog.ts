@@ -1,7 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 import { NOT_APP, readFacts } from "../design/scan.js";
 import { sharedFiles } from "../design/shared.js";
+import { componentFiles, perFile } from "../graph/graph.js";
 import { importLine, importPath } from "./place.js";
 
 /** From an opening bracket to the one that closes it: types can hold brackets too. */
@@ -24,12 +23,13 @@ function forwardedProps(code: string): string | undefined {
   return m ? balanced(code, m.index + m[0].length)?.replace(/,\s*(?:ref|\w*Ref)\b[^,{}()]*\)$/, ")") : undefined;
 }
 
-/** `Name(props) — import …` for each component a file offers. */
-function linesOf(file: string, code: string, importOf: (name: string, kind: "default" | "named") => string | undefined): string[] {
-  const out: string[] = [];
-  const add = (name: string, kind: "default" | "named", signature: string) => {
-    const line = /^[A-Z]\w*$/.test(name) ? importOf(name, kind) : undefined;
-    if (line) out.push(`${name}${signature} — ${line}`);
+type Offer = { name: string; kind: "default" | "named"; signature: string };
+
+/** The components a file offers, and what each takes. */
+function offersOf(file: string, code: string): Offer[] {
+  const out: Offer[] = [];
+  const add = (name: string, kind: Offer["kind"], signature: string) => {
+    if (/^[A-Z]\w*$/.test(name)) out.push({ name, kind, signature });
   };
   for (const c of readFacts(file, code)?.components ?? []) {
     if (!c.exported || !c.alone) continue;
@@ -43,28 +43,23 @@ function linesOf(file: string, code: string, importOf: (name: string, kind: "def
   }
   return out;
 }
+const offersIn = perFile(({ file, code }) => offersOf(file, code));
+
+/** `Name(props) — import …` for each. */
+const linesOf = (offers: Offer[], importOf: (name: string, kind: Offer["kind"]) => string | undefined) =>
+  offers.flatMap(({ name, kind, signature }) => {
+    const line = importOf(name, kind);
+    return line ? [`${name}${signature} — ${line}`] : [];
+  });
 
 /** Existing components a draft may reuse: exported from the app's own files, and by the shared packages it uses. */
 export function projectComponents(root: string, fromFile: string, limit = 30): string[] {
-  const scan = fs.existsSync(path.join(root, "src")) ? path.join(root, "src") : root;
   const out: string[] = [];
-  const visit = (dir: string) => {
-    for (const name of fs.readdirSync(dir).sort()) {
-      if (out.length >= limit) return;
-      if (name.startsWith(".") || name === "node_modules" || name === "dist") continue;
-      const full = path.join(dir, name);
-      // Not through symlinks: they can lead out of the project, or round in circles.
-      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-      if (stat?.isDirectory()) visit(full);
-      else if (stat?.isFile() && /\.[jt]sx$/.test(name)) {
-        const file = path.relative(root, full).split(path.sep).join("/");
-        if (NOT_APP.test(file) || stat.size > 512_000) continue;
-        out.push(...linesOf(file, fs.readFileSync(full, "utf8"), (n, kind) => importLine(n, kind, importPath(fromFile, file))));
-      }
-    }
-  };
-  visit(scan);
-  const shared = sharedFiles(root).flatMap((s) => NOT_APP.test(s.file) ? [] : linesOf(s.file, s.code, (n, kind) => {
+  for (const source of componentFiles(root)) {
+    if (out.length >= limit) break;
+    out.push(...linesOf(offersIn(source), (n, kind) => importLine(n, kind, importPath(fromFile, source.file))));
+  }
+  const shared = sharedFiles(root).flatMap((s) => NOT_APP.test(s.file) ? [] : linesOf(offersOf(s.file, s.code), (n, kind) => {
     const from = kind === "named" ? s.from.get(n) : undefined;
     return from && importLine(n, "named", from);
   }));

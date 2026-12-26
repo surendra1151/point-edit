@@ -1,4 +1,3 @@
-import { projectComponents } from "./compose/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeReview, CodeWriteResponse } from "@point-edit/core";
@@ -8,8 +7,9 @@ import { gatherCodeContext } from "./code/context.js";
 import { applyEdits, MAX_EDITS } from "./code/edits.js";
 import { createGuide, UI_RULES } from "./code/guide.js";
 import { reviewChange } from "./code/review.js";
+import { changeKnowledge } from "./compose/knowledge.js";
 import { unifiedDiff } from "./diff.js";
-import { advance, chat, resolveProvider, resolveReviewer, type ChatMessage, type ProviderConfig } from "./handler.js";
+import { advance, chat, resolveProvider, resolveReviewer, type ChatMessage, type ProviderConfig, type ResponseSchema } from "./handler.js";
 
 /**
  * Changes styling can't make (a dropdown, a modal, a new field), made in the
@@ -50,6 +50,23 @@ const MAX_TOKENS = 12_000;
 const MAX_ATTEMPTS = 4;
 
 type Answer = { summary: string; edits: unknown };
+
+const editSchema: ResponseSchema = {
+  name: "code_change",
+  schema: {
+    type: "object", additionalProperties: false, required: ["summary", "edits"],
+    properties: {
+      summary: { type: "string" },
+      edits: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false, required: ["search", "replace"],
+          properties: { search: { type: "string" }, replace: { type: "string" } },
+        },
+      },
+    },
+  },
+};
 
 function readAnswer(content: string): Answer | string {
   let value: unknown;
@@ -101,16 +118,18 @@ export async function suggestCodeChange(
 
   if (checkSyntax(before, request.file))
     return { ok: false, error: "Fix the existing syntax errors before asking for a code change." };
-  const context = gatherCodeContext(root, absolute, request.request, false, () => projectComponents(root, request.file, 300));
+  const known = changeKnowledge(root, [request], request.request);
+  const context = gatherCodeContext(root, absolute, request.request, false, () => known.catalog);
   const patterns = await createGuide(root)({ file: request.file, code: before });
   const lineText = before.split("\n")[request.line - 1]?.trim() ?? "";
   const messages: ChatMessage[] = [
-    { role: "system", content: CODE_SYSTEM_PROMPT + "\n" + UI_RULES },
+    { role: "system", content: [CODE_SYSTEM_PROMPT, UI_RULES, known.rule].filter(Boolean).join("\n") },
     {
       role: "user",
       content: [
         context.text,
         "Project data: " + patterns.text,
+        known.text,
         ...extra.map((x) => `New file ${x.file}, created with this change (don't edit it; import it as written):\n${x.code}`),
         `File: ${request.file}`,
         `Selected element: line ${request.line}, column ${request.column}${request.component ? ` in ${request.component}` : ""}: ${lineText}`,
@@ -126,7 +145,7 @@ export async function suggestCodeChange(
   let lastChecks: CodeCheck[] | undefined;
   let lastProblem = "";
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const reply = await chat(provider, messages, false, MAX_TOKENS);
+    const reply = await chat(provider, messages, editSchema, MAX_TOKENS);
     if (!reply.ok) return { ok: false, error: reply.error, checks: lastChecks, attempts: attempt };
     messages.push({ role: "assistant", content: reply.content });
     const retry = (problem: string) => {
@@ -176,6 +195,8 @@ export async function suggestCodeChange(
       file: request.file,
       diff,
       rules: patterns.text + "\n" + context.text,
+      // Skipped without TypeScript or its types. Then the reviewer is all there is.
+      typed: checks.some((c) => c.id === "types" && c.status === "pass"),
     });
     if (review.verdict === "unavailable")
       return { ok: false as const, error: review.issues[0]?.message ?? "Review unavailable. No change was planned.", checks, attempts: attempt };

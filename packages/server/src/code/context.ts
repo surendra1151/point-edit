@@ -1,6 +1,7 @@
 import { relevant } from "./retrieve.js";
 import fs from "node:fs";
 import path from "node:path";
+import { componentFiles } from "../graph/graph.js";
 import { EXAMPLE_MARKERS, OWN_PARTS, patternFor } from "./patterns.js";
 
 /**
@@ -27,7 +28,6 @@ const RULE_FILES = ["AGENTS.md", "CLAUDE.md", path.join(".claude", "CLAUDE.md")]
 const MAX_RULES = 6000;
 const MAX_SKILLS = 6000;
 const MAX_EXAMPLE_LINES = 150;
-const MAX_SCAN = 500;
 
 const read = (file: string) => {
   try {
@@ -133,19 +133,6 @@ export function usesTailwind(root: string): boolean {
 export const NEEDS_TAILWIND =
   "This is written as Tailwind classes, and this project doesn't use Tailwind. Describe it in the command bar with /code instead, e.g. /code make it 200px wide.";
 
-function sourceFiles(dir: string, out: string[] = []): string[] {
-  for (const name of safeList(dir)) {
-    if (out.length >= MAX_SCAN) break;
-    if (name === "node_modules" || name.startsWith(".") || name === "dist" || name === "build") continue;
-    const full = path.join(dir, name);
-    // Not through symlinks: they can lead out of the project, or round in circles.
-    const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-    if (stat?.isDirectory()) sourceFiles(full, out);
-    else if (stat?.isFile() && /\.[jt]sx$/.test(name)) out.push(full);
-  }
-  return out;
-}
-
 /** Whether a tsconfig (or one it extends, a few levels deep) turns on strict mode. */
 function isStrict(tsconfig: string | null, depth = 0): boolean {
   const text = tsconfig && depth < 4 ? read(tsconfig) : null;
@@ -240,18 +227,16 @@ export function gatherCodeContext(root: string, absoluteFile: string, request: s
     sections.push(`Pattern to follow: ${pattern.name}\n${pattern.guide}`);
     used.push(`${pattern.name} pattern`);
     const marker = EXAMPLE_MARKERS[pattern.name];
-    const scanRoot = fs.existsSync(path.join(root, "src")) ? path.join(root, "src") : root;
+    const skipped = path.relative(root, absoluteFile).split(path.sep).join("/");
     const example = marker
-      ? sourceFiles(scanRoot)
-          .filter((f) => f !== absoluteFile)
-          .map((f) => ({ f, text: read(f) ?? "" }))
-          .filter(({ text }) => marker.test(text))
-          .sort((a, b) => a.text.length - b.text.length)[0]
+      ? componentFiles(root)
+          .filter((f) => f.file !== skipped && marker.test(f.code))
+          .sort((a, b) => a.code.length - b.code.length)[0]
       : undefined;
     if (example) {
-      const lines = example.text.split("\n").slice(0, compact ? 40 : MAX_EXAMPLE_LINES).join("\n").slice(0, compact ? 1600 : undefined);
-      sections.push(`How this codebase already does it (${path.relative(root, example.f)}); match its style:\n${lines}`);
-      used.push(`example: ${path.relative(root, example.f)}`);
+      const lines = example.code.split("\n").slice(0, compact ? 40 : MAX_EXAMPLE_LINES).join("\n").slice(0, compact ? 1600 : undefined);
+      sections.push(`How this codebase already does it (${example.file}); match its style:\n${lines}`);
+      used.push(`example: ${example.file}`);
     }
   }
 
