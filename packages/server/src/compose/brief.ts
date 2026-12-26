@@ -393,4 +393,16 @@ export const MISTAKES = `Common mistakes, each with what to do instead:
  Good: keep what was confirmed, setBooked({ guests }), show that, and clear it in every handler that changes an entry.
 7. Making up data the person never gave.
  Bad: adding { name, rating: 5 } when only a name was asked for.
- Good: ask for it in a field, or show that it isn't known yet.`;
+ Good: ask for it in a field, or show that it isn't known yet.
+8. Beginning somewhere other than the request does.
+ Bad: a wallet "with $50 left" that opens at $38, because two sample payments were added. A "Sort by date" button that finds the list already sorted.
+ Good: it opens at $50 with no payments, in the order given. The first press does what the request says the first press does.
+9. The browser answering before the component does.
+ Bad: <form onSubmit={check}> around a required or type="email" field. The browser's own popup stops the form, so check never runs and the requested message never shows.
+ Good: <form noValidate onSubmit={check}>, where check looks at every field and shows the message.
+10. A control that does nothing, or is there for one item only.
+ Bad: a Pay button without onClick. A Delete that closes its dialog while the list is a constant. Asked for buttons like "Edit Anna", only Anna gets one.
+ Good: every press changes state and shows it. A list that can shrink lives in state. Every item gets its button, named after it.
+11. Typing in an example instead of working it out.
+ Bad: asked to show "4 parcels", <h2>4 parcels</h2>. It still says 4 after one is added. Asked for "Arrives at 9:40", that time as fixed text.
+ Good: <h2>{parcels.length} parcels</h2>, and an arrival time computed from the current entries. Only rules, such as "At least 2 letters", stay fixed.`;

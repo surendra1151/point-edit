@@ -134,6 +134,22 @@ try {
   assert.equal(await use("list with removal and undo", bag("past"), items), "");
   assert.match(await use("list with removal and undo", bag("items"), items), /Undo doesn't bring back/);
   assert.match(await use("list with removal and undo", bag("past").replace(">Undo<", ">Back<"), items), /offers to undo/);
+  // It begins the way the request says, before anyone used it.
+  const wallet = 'A wallet with "$50 left".';
+  assert.equal(await use(wallet, "<p>$<b>50</b> left</p>"), "");
+  assert.match(await use(wallet, "<p>$38 left</p>"), /begins with "\$50 left"/);
+  assert.equal(await use(wallet, '<div><button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Wallet</button>{open && <p>$50 left</p>}</div>', "const [open, setOpen] = useState(false);"), "");
+  // A checkbox the keyboard can use and the pointer can't: its label belongs to another id.
+  const agree = (id) => `<div><label htmlFor="a"><input id="${id}" type="checkbox" checked={on} onChange={() => setOn(!on)} style={{position:"absolute",width:1,height:1,opacity:0}} /><span>Agree to it</span></label></div>`;
+  const ticked = "const [on, setOn] = useState(false);";
+  assert.equal(await use("agreement", agree("a"), ticked), "");
+  assert.match(await use("agreement", agree("b"), ticked), /clicking a checkbox or switch does nothing/);
+  // Deleting, with a choice before it and a question after it.
+  const files = (after) => `<div>{list.map(n => <label key={n} style={{display:"block"}}><input type="checkbox" checked={picked === n} onChange={() => setPicked(n)} />{n}</label>)}<button type="button" disabled={!picked} onClick={() => setAsk(true)}>Delete</button>{ask && <div role="dialog" aria-label="Sure?"><button type="button" onClick={() => { ${after} setPicked(""); setAsk(false); }}>Delete</button></div>}</div>`;
+  const chosen = 'const [list, setList] = useState(["a.txt", "b.txt"]); const [picked, setPicked] = useState(""); const [ask, setAsk] = useState(false);';
+  assert.equal(await use("files people can delete", files("setList(list.filter(n => n !== picked));"), chosen), "");
+  assert.match(await use("files people can delete", files(""), chosen), /deleting removes nothing/);
+  assert.match(await use("a card", '<button type="button">Pay</button>'), /has no onClick/);
   // The Planner's checklist, on the same bag.
   const step = (to, target = "", value = "") => ({ do: to, target, value });
   const planned = async (body, state, ...steps) => {
@@ -317,7 +333,7 @@ try {
   // The entry is gone as well, so asking for it is right.
   assert.equal(await recover(steps("", "Back", 'setAddress("");'), ...empty), "");
   // The next step asking for something else is no error.
-  assert.equal(await recover(`<div>{step ? <><h3>Choose shipping</h3><button type="button">Express</button></> : <>${typed("")}${go}</>}</div>`, step("fill", "Address", "1 Main Street"), step("press", "Next"), step("expect_text", "Choose shipping")), "");
+  assert.equal(await recover(`<div>{step ? <><h3>Choose shipping</h3><button type="button" onClick={() => setStep(0)}>Express</button></> : <>${typed("")}${go}</>}</div>`, step("fill", "Address", "1 Main Street"), step("press", "Next"), step("expect_text", "Choose shipping")), "");
   const loop = await use("form", '<button type="button" disabled={!valid()}>Go</button>', "const [, setErrors] = useState({});\nconst valid = () => { setErrors({}); return true; };");
   assert.match(loop, /At every width: React runtime error\. Too many re-renders.*\(line 5\)/);
   assert.match(await use("card", "<p>{price()}</p>", "const total = price();\nconst price = () => 1;"), /price is used before it is declared.*\(line 3\)/);

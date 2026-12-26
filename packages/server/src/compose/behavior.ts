@@ -281,3 +281,129 @@ export async function checkUndo(page: Page, crashed: () => boolean): Promise<str
   }
   return [];
 }
+
+/** Words that make a sentence about later, or about one case, rather than about how it begins. */
+const LATER = /\b(?:if|when|whenever|while|once|after|afterwards|until|unless|then|for|instead|otherwise|without|with no|above|below|under|over|more than|less than|as in|such as|like|e\.g|or|at none|each|every|per|press\w*|click\w*|chang\w*|updat\w*|turns?|becomes?)\b/i;
+
+/** Texts the request puts on screen from the very beginning. Only plain statements count: `with "12 days left"`, `Show "Total: $25.00"`, `starts empty with "Nothing yet"`. */
+export function startingTexts(topic: string): string[] {
+  const found: string[] = [];
+  const quotes: string[] = [];
+  const marked = topic.replace(/["“]([^"“”\n]{2,60})["”]/g, (_, text: string) => `«${quotes.push(text) - 1}»`);
+  marked.split(/(?<=[.!?;])\s+|\n+/).forEach((sentence, i) => {
+    const plain = sentence.replace(/«\d+»/g, " ");
+    const said = (pattern: RegExp) => [...sentence.matchAll(pattern)].flatMap((m) => [...m[0].matchAll(/«(\d+)»/g)].map((q) => quotes[Number(q[1])]));
+    if (/^\W*(?:it |the \w+ )?(?:starts?|begins?|opens?)\b/i.test(sentence) && !LATER.test(plain)) found.push(...said(/\b(?:with|at|as|on|showing|says?|shows?)\s+«\d+»/gi));
+    if (LATER.test(plain)) return;
+    // Without a number it may as well be a label, a title or a button, and those have checks of their own.
+    const counts = (list: string[]) => found.push(...list.filter((text) => /\d/.test(text)));
+    if (/^\W*(?:it )?(?:shows?|displays?)\s+«/i.test(sentence)) counts(said(/shows?\s+«\d+»(?:(?:,| and|, and)\s+«\d+»)*|displays?\s+«\d+»(?:(?:,| and|, and)\s+«\d+»)*/gi));
+    if (i === 0) counts(said(/\b(?:with|says?|shows?)\s+«\d+»/gi));
+  });
+  return [...new Set(found)].slice(0, 4);
+}
+
+/** Whether it begins the way the request says. The words may be anywhere, so only a value or word that is nowhere counts. */
+export async function checkStart(page: Page, topic: string): Promise<string[]> {
+  const texts = startingTexts(topic);
+  const shown = await page.evaluate((frame) => [
+    document.body.innerText, ...Array.from(document.querySelectorAll<HTMLInputElement>(`${frame} :is(input,select,textarea)`)).map((e) => `${e.value} ${e.placeholder ?? ""}`),
+    ...Array.from(document.querySelectorAll(`${frame} [aria-label]`)).map((e) => e.getAttribute("aria-label")),
+  ].join(" "), FRAME);
+  // It may be behind a tab or in a part that isn't open yet.
+  if (await page.locator(`${FRAME} :is([aria-selected=false],[aria-expanded=false]:not([role=combobox],[aria-haspopup=listbox]))`).count()) return [];
+  const words = (text: string) => text.toLowerCase().match(/\d+(?:[.,:]\d+)*|\p{L}+/gu) ?? [];
+  const has = new Set(words(shown));
+  return texts.filter((text) => words(text).some((w) => !has.has(w))).slice(0, 2).map((text) =>
+    `Behavior: the request says it begins with "${text}", but that isn't on screen at first. Begin exactly as the request describes: its own numbers and items, and no sample entries, choices or presses that it doesn't mention.`);
+}
+
+/** Clicks checkboxes and switches where a person would, with a real pointer. The keyboard may work where the pointer doesn't. */
+export async function checkToggles(page: Page, crashed: () => boolean): Promise<string[]> {
+  let tried = 0;
+  for (let nth = 0; nth < 4 && !crashed(); nth++) {
+    const look = () => page.evaluate(({ frame, nth }) => {
+      const all = Array.from(document.querySelectorAll<HTMLElement>(`${frame} :is(input[type=checkbox],button[role=switch],button[role=checkbox])`))
+        .filter((e) => !(e as HTMLInputElement).disabled && e.getAttribute("aria-disabled") !== "true" && !(e as HTMLInputElement).readOnly);
+      const e = all[nth] as HTMLInputElement | undefined;
+      if (!e) return null;
+      const spots: [number, number][] = [];
+      const add = (el: Element, own: boolean) => {
+        el.scrollIntoView({ block: "center" });
+        const b = el.getBoundingClientRect();
+        if (b.width < 6 || b.height < 6) return;
+        const [x, y] = [b.left + b.width / 2, b.top + b.height / 2];
+        const top = document.elementFromPoint(x, y);
+        if (top && (el.contains(top) || (own && !!top.closest("label")?.contains(el)))) spots.push([x, y]);
+      };
+      add(e, true);
+      const label = e.closest("label") ?? e.labels?.[0];
+      if (label && !label.querySelector("a,button,select,input:not([type=checkbox])")) for (const part of [...Array.from(label.children), label]) add(part, false);
+      return { spots: spots.slice(0, 4), on: e.checked ?? e.getAttribute("aria-checked"), said: document.body.innerText };
+    }, { frame: FRAME, nth });
+    const before = await look();
+    if (!before) break;
+    if (!before.spots.length) continue;
+    tried++;
+    for (const [x, y] of before.spots) {
+      await page.mouse.click(x, y);
+      await settle(page);
+      await page.waitForTimeout(60);
+      const after = await look();
+      // Anything at all happening is an answer, such as a message that says why not.
+      if (crashed() || !after || after.on !== before.on || after.said !== before.said) return [];
+    }
+  }
+  return tried ? ["Behavior: clicking a checkbox or switch does nothing. Tie its label to it and update its state in the change handler. If it is made of parts (root, hidden input, control, label), give no part an id of its own: the root ties them together."] : [];
+}
+
+export const promisesRemoval = (topic: string) => /\b(?:delet|remov)\w*/i.test(topic) && !/\b(?:undo|quantit\w*)\b/i.test(topic);
+
+/** Deletes something, says yes when asked, and looks whether anything is gone. */
+export async function checkRemoval(page: Page, crashed: () => boolean): Promise<string[]> {
+  const state = () => page.evaluate((frame) => {
+    const root = document.querySelector<HTMLElement>(frame)!;
+    return {
+      lines: root.innerText.split("\n").map((l) => l.trim()).filter(Boolean),
+      count: root.querySelectorAll("li,tr,input,button").length,
+      asking: Array.from(document.querySelectorAll("dialog[open],[role=dialog],[role=alertdialog]")).some((d) => d.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })),
+    };
+  }, FRAME);
+  const press = (inDialog: boolean) => page.evaluate(({ frame, inDialog }) => {
+    const seen = (b: Element) => b.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    const roots = inDialog ? Array.from(document.querySelectorAll("dialog[open],[role=dialog],[role=alertdialog]")).filter(seen) : [document.querySelector(frame)!];
+    const button = roots.flatMap((r) => Array.from(r.querySelectorAll<HTMLButtonElement>("button:enabled"))).filter((b) => seen(b) &&
+      (inDialog ? /^(?:yes|ok|confirm|delete|remove)\b/i : /^(?:delete|remove)\b/i).test((b.getAttribute("aria-label") ?? b.innerText).trim())).at(inDialog ? -1 : 0);
+    button?.click();
+    return !!button;
+  }, { frame: FRAME, inDialog });
+  const first = await state();
+  if (first.asking) return [];
+  if (!(await press(false))) {
+    // Something may have to be chosen first.
+    const chosen = await page.evaluate((frame) => {
+      const boxes = Array.from(document.querySelectorAll<HTMLInputElement>(`${frame} input[type=checkbox]:enabled`));
+      const one = boxes.find((b) => !b.checked && !/\ball\b/i.test(`${b.getAttribute("aria-label") ?? ""} ${Array.from(b.labels ?? []).map((l) => l.textContent).join(" ")}`));
+      one?.click();
+      return !!one;
+    }, FRAME);
+    await settle(page);
+    if (!chosen || crashed() || !(await press(false))) return [];
+  }
+  await page.waitForTimeout(250);
+  if (crashed()) return [];
+  if ((await state()).asking) {
+    if (!(await press(true))) return [];
+    await page.waitForTimeout(300);
+  }
+  const after = await state();
+  if (crashed() || after.asking) return [];
+  const left = [...after.lines];
+  const gone = first.lines.some((line) => {
+    const at = left.indexOf(line);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+  // Something new may be a second question, asked in place.
+  return gone || after.count !== first.count || left.length ? [] : ["Behavior: deleting removes nothing: everything is still on screen afterwards. Keep the list in state, and take the item out of it in the handler that confirms the deletion."];
+}
