@@ -311,7 +311,9 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
     });
     const onPage = () =>
       page.evaluate(() => {
-        const button = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "New button")!;
+        const button = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "New button");
+        // The file is saved before the page draws it.
+        if (!button) return null;
         const b = button.getBoundingClientRect();
         const s = button.closest("section")!.getBoundingClientRect();
         return { right: Math.round(s.right - b.right), bottom: Math.round(s.bottom - b.bottom) };
