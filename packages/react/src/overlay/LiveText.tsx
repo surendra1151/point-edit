@@ -2,7 +2,9 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { POINT_EDIT } from "../config";
 import { isOverlayNode } from "../inspect/componentInfo";
 import { drawnBy, ownText } from "../inspect/notes";
+import type { WordsFound } from "@point-edit/core";
 import { textLimitOf } from "../patch/applyToCode";
+import { findWords } from "../patch/words";
 import { TextEdit, wordsAt, type Words } from "./compose/EditLayer";
 
 /** Where the page was double-clicked. */
@@ -15,14 +17,17 @@ type Props = {
   onRefuse: (why: string, el: Element) => void;
   /** Null when nothing changed. */
   onDone: (el: Element, text: string | null) => void;
+  /** Typed over words a language file holds. */
+  onWords: (found: WordsFound, typed: string) => void;
 };
 
 /** How far from the letters still counts as on them. */
 const SLOP = 4;
 
 /** Typing over words on the live page. Opens only where the words are written in the code, else says where they come from. */
-export default function LiveText({ spot, asWritten, onRefuse, onDone }: Props) {
+export default function LiveText({ spot, asWritten, onRefuse, onDone, onWords }: Props) {
   const [words, setWords] = useState<Words | null>(null);
+  const [entry, setEntry] = useState<WordsFound | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
 
@@ -38,8 +43,15 @@ export default function LiveText({ spot, asWritten, onRefuse, onDone }: Props) {
     const peId = found.el.getAttribute(POINT_EDIT.attr) ?? "";
     let live = true;
     // A library puts a button's words in pieces of its own; the code has them in the button.
-    void textLimitOf(drawnBy(found.el) ? found.el : found.look, asWritten(peId, () => node.data)).then((why) => {
+    const shown = asWritten(peId, () => node.data);
+    void textLimitOf(drawnBy(found.el) ? found.el : found.look, shown).then(async (why) => {
+      const words = why && live ? await findWords(found.el, shown) : {};
       if (!live) return;
+      if (words.found) {
+        setEntry(words.found);
+        return setWords(found);
+      }
+      if (words.why) return onRefuse(words.why, found.el);
       // A text change goes to the first piece of text in an element.
       const issue = why ?? (ownText(found.el) === node ? null : "This text is one of several pieces here — edit it in code / send to editor");
       if (issue) onRefuse(issue, found.el);
@@ -69,7 +81,7 @@ export default function LiveText({ spot, asWritten, onRefuse, onDone }: Props) {
   if (!words) return null;
   return (
     <div ref={box} className="pointer-events-none fixed inset-0 [&>textarea]:pointer-events-auto" style={{ zIndex: POINT_EDIT.zIndex + 1 }}>
-      <TextEdit words={words} place={(r) => r} scale={1} background="#fff" onDone={(text) => onDone(words.el, text)} />
+      <TextEdit words={words} place={(r) => r} scale={1} background="#fff" onDone={(text) => (entry && text ? onWords(entry, text) : onDone(words.el, text))} />
     </div>
   );
 }

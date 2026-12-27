@@ -1,0 +1,5 @@
+{
+  "title": "Your basket",
+  "count": "{{count}} things in it",
+  "pay": "Pay now"
+}

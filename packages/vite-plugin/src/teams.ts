@@ -12,6 +12,7 @@ import {
   DEV_MCP_ENDPOINT,
   DEV_SOURCE_ENDPOINT,
   DEV_REVIEW_ENDPOINT,
+  DEV_WORDS_ENDPOINT,
   type Ability,
 } from "@point-edit/core";
 
@@ -63,6 +64,8 @@ export function needed(route: string, body: Body): Ability | null {
       const ops = (body.edits ?? []).flatMap((e) => e?.ops ?? []);
       return ops.every((o) => o?.op === "setText") ? "text" : "style";
     }
+    case DEV_WORDS_ENDPOINT:
+      return action === "write" || action === "translate" ? "text" : null;
     case DEV_EDIT_ENDPOINT: {
       if (action === "open") return "code:read";
       if (action === "save") return "code";

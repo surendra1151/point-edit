@@ -27,7 +27,7 @@ import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
 import { later } from "./later";
 import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
-import type { Patch, PointEditEventType } from "@point-edit/core";
+import type { Patch, PointEditEventType, WordsFound } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
@@ -71,6 +71,8 @@ import Dock, { type DockTab, type Scope } from "./Dock";
 import Highlighter from "./Highlighter";
 import CommandBar, { type BarCommand } from "./CommandBar";
 import type { CodeJob, CodeOffer } from "./CodeChangeCard";
+import type { WordsJob } from "./WordsCard";
+import { comesToShow } from "../patch/words";
 import { editorWidth, unsavedEdit, type EditTarget } from "./editing";
 import { usePageRoom } from "./pageRoom";
 
@@ -86,6 +88,8 @@ const PreviewCard = later(() => import("./PreviewCard"));
 // Offered after a kept change, when other elements looked the same.
 const LiveText = later(() => import("./LiveText"));
 const TwinCard = later(() => import("./TwinCard"));
+// Before words in a language file change.
+const WordsCard = later(() => import("./WordsCard"));
 // The code editor (CodeMirror) loads the first time you press Edit.
 const CodeEditor = later(() => import("./CodeEditor"));
 const ReviewDialog = later(() => import("./review/ReviewDialog"));
@@ -594,6 +598,19 @@ export default function PointEditOverlay({ onExit }: Props) {
     [recordFor, discardPreview, undoChange, notify],
   );
 
+  const undoWrite = useCallback(() => {
+    void undoLastWrite().then((r) =>
+      notify(!r ? "Nothing to undo." : r.ok ? `Undone: ${r.entry.what}.` : `Couldn't undo “${r.entry.what}”: ${r.error}`),
+    );
+  }, [notify]);
+
+  /** Typed over words that a language file holds: shown first, then written there. */
+  const [wordsJob, setWordsJob] = useState<WordsJob | null>(null);
+  const openWords = useCallback((found: WordsFound, text: string) => {
+    setTyping(null);
+    setWordsJob({ found, typed: text });
+  }, []);
+
   const refuseText = useCallback(
     (why: string, el: Element) => {
       setTyping(null);
@@ -1032,9 +1049,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         if (previewRef.current) return; // A preview has its own Discard (X).
         e.preventDefault();
         if (undoTyped()) return;
-        void undoLastWrite().then((r) =>
-          notify(!r ? "Nothing to undo." : r.ok ? `Undone: ${r.entry.what}.` : `Couldn't undo “${r.entry.what}”: ${r.error}`),
-        );
+        undoWrite();
       } else if (selected && ((mod && !e.shiftKey && key === "d") || (!mod && (key === "delete" || key === "backspace")))) {
         e.preventDefault();
         notify(
@@ -1043,7 +1058,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       }
     };
     return onKeyDown(onKey);
-  }, [onCanvas, selected, notify, undoTyped]);
+  }, [onCanvas, selected, notify, undoTyped, undoWrite]);
 
   const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
 
@@ -1436,6 +1451,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onCreating={() => setCreating(null)}
           onChat={setChat}
           chatSlot={chatSlot}
+          onWords={openWords}
           onSay={(text) => voiceRef.current && say(text)}
         />
       ) : (
@@ -1449,7 +1465,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       )}
 
       {typing && !onCanvas && (
-        <LiveText key={typing.key} spot={typing} asWritten={asWritten} onRefuse={refuseText} onDone={(el, text) => void retype(el, text)} />
+        <LiveText key={typing.key} spot={typing} asWritten={asWritten} onRefuse={refuseText} onDone={(el, text) => void retype(el, text)} onWords={openWords} />
       )}
 
       {selection && !onCanvas && !typing && (
@@ -1536,6 +1552,22 @@ export default function PointEditOverlay({ onExit }: Props) {
           groups={twins.groups}
           onSkip={() => setTwins(null)}
           onUpdate={() => void updateTwins()}
+        />
+      )}
+
+      {wordsJob && (
+        <WordsCard
+          {...wordsJob}
+          onClose={() => setWordsJob(null)}
+          onWritten={(message, text) => {
+            setWordsJob(null);
+            emit("apply");
+            notify(message, false, { label: "Undo", run: undoWrite });
+            const written = lastWrite()?.applyId;
+            void comesToShow(text).then((shows) => {
+              if (!shows && lastWrite()?.applyId === written) notify(`${message} The page doesn't show it yet.`, false, { label: "Reload", run: () => location.reload() });
+            });
+          }}
         />
       )}
 

@@ -24,7 +24,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|kit)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|kit|words)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -57,6 +57,14 @@ export default defineConfig({
       name: "kit",
       testMatch: /kit\.spec\.ts/,
       dependencies: ["parts"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Adds its own page too.
+      name: "words",
+      testMatch: /words\.spec\.ts/,
+      dependencies: ["kit"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

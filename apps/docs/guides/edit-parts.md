@@ -16,6 +16,17 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 
 On the live page, a text edit is kept as a change like any other, and you apply it later.
 
+## Change translated text
+
+When your app keeps its text in language files, as in `t("cart.title")`, double-click the words as usual, on the live page or the canvas. A review opens before anything is written:
+
+- **The language on the page** changes, in its own file. You see which file.
+- **Other languages** stay as they are. You can type over them there, or press **Translate with AI** and check the result. That needs an [AI model](/ai/setup).
+- **Other places** that show the same text are listed, since they change too.
+- **Values** the app fills in, like the 3 in "3 items", have to stay in the text.
+
+It works with JSON, JavaScript and TypeScript language files, whichever translation library reads them. If the page loads its language files over the network, reload it to see the change. **Undo** works as for other edits.
+
 ## Move parts
 
 **Move** is off at first, so nothing moves by accident. When you drag a part, its code moves too; it isn't placed by position. Its margins follow its new neighbors.
@@ -29,7 +40,7 @@ Use the card's **⋯** menu. You can take it off the page and keep its file, or 
 
 ## When an edit is refused
 
-If a change would break the code, nothing is written and you see why. Items made from a list, and text that comes from data, have to be changed in the code.
+If a change would break the code, nothing is written and you see why. Items made from a list, and text that comes from data (other than [language files](#change-translated-text)), have to be changed in the code.
 
 If several copies on the page share the code, they all change, and the message says how many.
 

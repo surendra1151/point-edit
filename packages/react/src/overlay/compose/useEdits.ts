@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import type { ComposeEnd, Draft, PartEdit } from "@point-edit/core";
+import type { ComposeEnd, Draft, PartEdit, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { lastWrite, rememberWrite, undoLastWrite } from "../undoStack";
 import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
+import { findWords } from "../../patch/words";
 import { ask, pageBroke } from "../editing";
 import { nameOf, taggedAt } from "./elements";
 import { freeHolder } from "./free";
@@ -44,6 +45,8 @@ type Options = {
   /** Shows the warning that comes before every delete. */
   onConfirm: (deletion: Deletion) => void;
   onDraftGone: (id: string) => void;
+  /** Typed over words a language file holds. */
+  onWords: (found: WordsFound, typed: string) => void;
 };
 
 /** Its tag as the code has it, so an edit only goes to what the page shows. */
@@ -55,7 +58,7 @@ function wholeComponent(end: ComposeEnd | null): { file: string; name: string } 
   return end.usage.some((u) => draftIdOf(u.file)) ? null : { file: end.file, name: end.component };
 }
 
-export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone }: Options) {
+export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone, onWords }: Options) {
   /** The message that Undo goes with. */
   const [undoable, setUndoable] = useState<string | null>(null);
   // Writes go on the one list Cmd/Ctrl+Z works through, whatever made them.
@@ -114,6 +117,11 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       if (!r.ok || r.action !== "save") {
         await updated(false);
         if (!r.ok && r.reason === "error" && r.applyId) remember(r.applyId, what);
+        if (!r.ok && r.reason === "error" && edit.do === "text" && !r.applyId) {
+          const words = await findWords(el, edit.from);
+          if (words.found) return onWords(words.found, edit.to);
+          if (words.why) return say(words.why);
+        }
         return say(r.ok ? "Unexpected answer from the dev server." : r.error);
       }
       if (!r.applyId) {

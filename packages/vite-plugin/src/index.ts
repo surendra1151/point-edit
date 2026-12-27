@@ -20,6 +20,8 @@ import {
   DEV_SESSION_ENDPOINT,
   DEV_REVIEW_ENDPOINT,
   type ReviewRequest,
+  DEV_WORDS_ENDPOINT,
+  type WordsRequest,
   DEV_OPEN_ENDPOINT,
   type OpenRequest,
   ACCESS_PARAM,
@@ -40,6 +42,7 @@ import {
   createAgentRunner,
   createApplyService,
   createReviewService,
+  createWordsService,
   createMcpHandler,
   isInProject,
   openInEditor,
@@ -166,6 +169,8 @@ export type PointEditRuntimeConfig = {
   designEndpoint?: string;
   /** Dev only: Send for review (a pull request with what Point-and-Edit changed). */
   reviewEndpoint?: string;
+  /** Dev only: text kept in language files. */
+  wordsEndpoint?: string;
 };
 
 // Only real HTML tags (plus the <svg> root). Lowercase JSX inside a React Three
@@ -782,6 +787,21 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         }
       });
 
+      // Text kept in language files: found, translated and written there.
+      const words = createWordsService(root, apply, provider);
+      guarded(DEV_WORDS_ENDPOINT, async (req, res) => {
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
+        if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });
+        try {
+          const body = await bodyFor<WordsRequest>(DEV_WORDS_ENDPOINT, req, res);
+          if (!body) return;
+          const result = await words.handle(body);
+          sendJson(res, result.ok ? 200 : 422, result);
+        } catch (err) {
+          sendError(res, err);
+        }
+      });
+
       guarded(DEV_REVIEW_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         try {
@@ -923,6 +943,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         composeEndpoint: config.command === "serve" && ai !== false ? DEV_COMPOSE_ENDPOINT : undefined,
         designEndpoint: config.command === "serve" ? DEV_DESIGN_ENDPOINT : undefined,
         reviewEndpoint: config.command === "serve" ? DEV_REVIEW_ENDPOINT : undefined,
+        wordsEndpoint: config.command === "serve" ? DEV_WORDS_ENDPOINT : undefined,
       };
       return [
         {
