@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import type { CodeCheck, Draft, EditFailure, EditRequest, EditResponse, LineRange } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "./apply.js";
 import { failed, runChecks } from "./code/checks.js";
@@ -7,7 +8,10 @@ import { gatherCodeContext, NEEDS_TAILWIND, usesTailwind } from "./code/context.
 import { writeCodeChange } from "./codeChange.js";
 import type { createComposeService } from "./compose/service.js";
 import { draftIdFrom } from "./compose/store.js";
+import { newlyMisplaced } from "./compose/nested.js";
+import type { Spot } from "./compose/move.js";
 import { editPart } from "./compose/part.js";
+import { editParts, namePart, ungroup } from "./compose/several.js";
 import { whyKeep } from "./compose/users.js";
 import { previewUrl } from "./compose/store.js";
 import { locate } from "./sourceView.js";
@@ -30,6 +34,8 @@ const revisionOf = (code: string) => createHash("sha1").update(code).digest("hex
 
 /** As many as the apply service keeps. */
 const MAX_KEPT = 100;
+/** More than anyone selects by hand. */
+const MAX_PARTS = 100;
 
 type Options = {
   root: string;
@@ -155,7 +161,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
    * A change made on the preview. It's written at once, so nothing that
    * fails a check gets through, except a name it leaves unused.
    */
-  async function part({ target, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
+  async function part({ target, also, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
     if (!compose) return error("Editing on the preview needs AI on in the Vite plugin options.");
     if (edit.do === "size" && !usesTailwind(root)) return error(NEEDS_TAILWIND);
     if ("draftId" in target) {
@@ -171,7 +177,8 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     }
     // Deleting or copying a component means its use in the parent; its text and size are its own.
     const own = "file" in target ? { ...target, usage: undefined } : target;
-    const at = compose.spotIn(edit.do === "text" || edit.do === "size" ? own : target, "replace");
+    const isOwn = edit.do === "text" || edit.do === "size" || edit.do === "name";
+    const at = compose.spotIn(isOwn ? own : target, "replace");
     if ("error" in at)
       return error(
         /list/i.test(at.error) && edit.do !== "text"
@@ -186,14 +193,39 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       const use = compose.spotIn(owner, "replace");
       if (!("error" in use)) spots.push(use);
     }
+    // The other parts, which one change can only reach in the same file.
+    const more: Spot[] = [];
+    for (const end of Array.isArray(also) ? also.slice(0, MAX_PARTS) : []) {
+      const other = compose.spotIn(end, "replace");
+      if ("error" in other) return error(other.error);
+      if (other.file !== at.file || other.draft?.id !== at.draft?.id)
+        return error(`These parts are in different files (${path.basename(at.file)} and ${path.basename(other.file)}). Change them one file at a time.`);
+      more.push({ ...other, file: spots[0].file, code: spots[0].code });
+    }
+    let to: Spot | undefined;
+    if (edit.do === "move") {
+      const there = compose.spotIn(edit.to, edit.position);
+      if ("error" in there) return error(there.error);
+      if (there.file !== at.file || there.draft?.id !== at.draft?.id)
+        return error("Several parts can only move together inside one file. Group them first, then move the group.");
+      to = { ...there, file: spots[0].file, code: spots[0].code };
+    }
+    const change = (spot: Spot, tag?: string) => {
+      if (edit.do === "group" || edit.do === "move" || more.length) return editParts([spot, ...more], edit, { to, tailwind: usesTailwind(root) });
+      if (edit.do === "ungroup") return ungroup(spot);
+      if (edit.do === "name") return namePart(spot, edit.name);
+      return editPart(spot, edit, tag);
+    };
     let problem = "";
     for (const [i, spot] of spots.entries()) {
-      const usage = "file" in target && target.usage && edit.do !== "text" && edit.do !== "size";
-      const done = editPart(spot, edit, i || usage ? undefined : tag);
+      const usage = "file" in target && target.usage && !isOwn;
+      const done = change(spot, i || usage ? undefined : tag);
       if ("error" in done) {
         problem ||= done.error;
         continue;
       }
+      const misplaced = newlyMisplaced(spot.code, done.code, spot.file);
+      if (misplaced) return error(misplaced);
       const file = spot.draft ? previewUrl(spot.draft).slice(1) : spot.file;
       const revision = revisionOf(toEditor(spot.code));
       let gone: string | undefined;

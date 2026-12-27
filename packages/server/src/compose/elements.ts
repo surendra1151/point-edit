@@ -1,4 +1,4 @@
-import { ELEMENT_KINDS, type ElementKind, type ElementSpec } from "@point-edit/core";
+import { ELEMENT_KINDS, isLayoutKind, type ElementKind, type ElementSpec } from "@point-edit/core";
 
 /**
  * New elements from the canvas palette, written as JSX with no AI. The class
@@ -6,7 +6,15 @@ import { ELEMENT_KINDS, type ElementKind, type ElementSpec } from "@point-edit/c
  * (so a new button looks like your buttons), else from these defaults.
  */
 
-type Template = { tag: string; className: string; text?: string; attrs?: string; children?: string };
+type Template = {
+  tag: string;
+  className: string;
+  text?: string;
+  attrs?: string;
+  children?: string;
+  /** The same layout where the project has no Tailwind. */
+  style?: string;
+};
 
 const PLACEHOLDER_IMAGE =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Crect width='100%25' height='100%25' fill='%23e2e8f0'/%3E%3C/svg%3E";
@@ -43,6 +51,27 @@ export const ELEMENT_TEMPLATES: Record<ElementKind, Template> = {
     children: "<li>First item</li><li>Second item</li>",
   },
   box: { tag: "div", className: "min-h-16 rounded-lg border border-dashed border-slate-300 p-4", text: "New box" },
+  // Tall enough to drop into while they're empty.
+  row: {
+    tag: "div",
+    className: "flex min-h-16 flex-wrap items-center gap-4",
+    style: '{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16, minHeight: 64 }',
+  },
+  column: {
+    tag: "div",
+    className: "flex min-h-16 flex-col gap-4",
+    style: '{ display: "flex", flexDirection: "column", gap: 16, minHeight: 64 }',
+  },
+  grid: {
+    tag: "div",
+    className: "grid min-h-16 gap-4 sm:grid-cols-2",
+    style: '{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: 16, minHeight: 64 }',
+  },
+  section: {
+    tag: "section",
+    className: "flex min-h-32 flex-col gap-4 px-4 py-8",
+    style: '{ display: "flex", flexDirection: "column", gap: 16, minHeight: 128, padding: "32px 16px" }',
+  },
 };
 
 const LABEL: Record<ElementKind, string> = {
@@ -56,6 +85,10 @@ const LABEL: Record<ElementKind, string> = {
   divider: "divider",
   list: "list",
   box: "box",
+  row: "row",
+  column: "column",
+  grid: "grid",
+  section: "section",
 };
 export const elementLabel = (kind: ElementKind) => LABEL[kind];
 
@@ -95,13 +128,16 @@ export function isElementSpec(value: unknown): value is ElementSpec {
 }
 
 /** The JSX for a new element. */
-export function elementJsx(spec: ElementSpec): string {
+export function elementJsx(spec: ElementSpec, tailwind = true): string {
   const t = ELEMENT_TEMPLATES[spec.kind];
   const tag = spec.kind === "heading" && /^h[1-6]$/.test(spec.tag ?? "") ? spec.tag! : t.tag;
   const className = spec.className != null ? written(spec.className) : t.className;
-  const attrs = [t.attrs, className ? `className="${className}"` : ""].filter(Boolean).join(" ");
+  const style = !tailwind && t.style ? `style={${t.style}}` : "";
+  const attrs = [t.attrs, className ? `className="${className}"` : "", style].filter(Boolean).join(" ");
   const open = `<${tag}${attrs ? ` ${attrs}` : ""}`;
   if (tag === "input" || tag === "img" || tag === "hr") return `${open} />`;
+  // Closed apart from its opening tag, so what's dropped in has a line to go on.
+  if (isLayoutKind(spec.kind)) return `${open}></${tag}>`;
   if (t.children) return `${open}>${t.children}</${tag}>`;
   return `${open}>${elementText(spec)}</${tag}>`;
 }

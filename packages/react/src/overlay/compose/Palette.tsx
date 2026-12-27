@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import {
+  Columns2,
   Component,
+  Grid2x2,
   Heading,
   Image,
   Link2,
   List,
   Minus,
+  PanelTop,
   RectangleHorizontal,
+  Rows2,
   Sparkles,
   Square,
   Tag,
@@ -16,7 +20,7 @@ import {
 } from "lucide-react";
 import { runtimeConfig } from "../../config";
 import type { ElementKind, PlacePosition } from "@point-edit/core";
-import { PALETTE, kindLabel, type Insertion, type Rect } from "./elements";
+import { LAYOUT_PALETTE, PALETTE, kindLabel, type Insertion, type Rect } from "./elements";
 
 /**
  * The element palette: drag a heading, button, field… onto a card on the
@@ -35,6 +39,10 @@ const ICONS: Record<ElementKind, typeof Type> = {
   list: List,
   divider: Minus,
   box: Square,
+  row: Columns2,
+  column: Rows2,
+  grid: Grid2x2,
+  section: PanelTop,
 };
 
 export type PaletteComponent = { key: string; label: string; draft: boolean };
@@ -103,6 +111,14 @@ export function ElementPalette({ request, onRequest, components, onStartDrag, on
       </p>
       <ul className="mt-2 grid grid-cols-2 gap-1.5">
         {PALETTE.map(({ kind }) => (
+          <li key={kind}>
+            <Tile item={{ kind }} onStartDrag={onStartDrag} onPick={onPick} />
+          </li>
+        ))}
+      </ul>
+      <h3 className="mt-2 font-semibold">Layout</h3>
+      <ul aria-label="Layout" className="mt-1 grid grid-cols-2 gap-1.5">
+        {LAYOUT_PALETTE.map(({ kind }) => (
           <li key={kind}>
             <Tile item={{ kind }} onStartDrag={onStartDrag} onPick={onPick} />
           </li>

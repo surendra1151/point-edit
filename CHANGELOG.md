@@ -15,8 +15,20 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Breaking:** a drop in empty space joins the layout. Hold Alt/Option to place it exactly where you drop it.
 - A copy gets an `id` and `name` of its own, and leaves the `ref` and `key` behind. Files with Windows line endings keep them.
 
+- **Layout blocks:** Row, Column, Grid and Section. An empty one shows a dashed outline on the canvas until something is in it.
+- Hand-written components in a row, such as three cards, can be dropped between.
+- A drop released over a resize handle is no longer lost.
+
+### Layers and groups
+
+- **Layers** shows what's open as a tree. Search it, drag to reorder or nest, and double-click to name a layer. Names are kept in your code as `data-layer`.
+- **Lock** a layer so canvas edits can't change it. Locks are kept in your browser, not in the code.
+- **Select several parts** with Shift or Cmd/Ctrl and move, duplicate or delete them in one step, with one undo.
+- **Group** with Cmd/Ctrl+G and **ungroup** with Cmd/Ctrl+Shift+G. Ungrouping is refused when the container does something that would be lost.
+
 ### Other changes
 
+- A component open at full size stays open when an edit or undo redraws the part you had selected.
 - For a style change to a library's component, the AI reviewer's comments are shown as notes. It could turn down a right answer over how it thought the page would look, and then its correction too. The code checks still have to pass, and the page is still measured afterwards.
 
 ## 0.1.0-beta.3

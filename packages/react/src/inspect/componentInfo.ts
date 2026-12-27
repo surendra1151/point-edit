@@ -96,6 +96,7 @@ export function childTarget(el: Element): Element | null {
 // ---- Props (from React's fiber; dev builds keep component names) ----
 
 type Fiber = {
+  key?: string | null;
   type: unknown;
   memoizedProps: Record<string, unknown> | null;
   return: Fiber | null;
@@ -127,6 +128,15 @@ export function componentProps(el: Element, component: string): Record<string, u
     if (typeName(fiber.type) === component) return fiber.memoizedProps ?? {};
   }
   return null;
+}
+
+/** Whether a list made this copy of a component: React knows those by a key. True when it can't be told. */
+export function isListed(el: Element): boolean {
+  const own = fiberOf(el);
+  if (!own) return true;
+  // Up to the element it's in: the component, and any fragment or wrapper around it.
+  for (let fiber = own.return; fiber && typeof fiber.type !== "string"; fiber = fiber.return) if (fiber.key != null) return true;
+  return false;
 }
 
 /** Short, safe, one-line preview of a prop value. */

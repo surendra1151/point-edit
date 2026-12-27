@@ -11,6 +11,7 @@ import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./compose/EditLayer";
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
+import { emptyIn, unlocked } from "./compose/layers";
 import { INERT } from "./inert";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
@@ -33,7 +34,7 @@ type Props = {
   version: number;
   background: string;
   area: Area;
-  onSelectElement: (el: Element) => void;
+  onSelectElement: (el: Element, add?: boolean) => void;
   onShowPage: () => void;
   onClose: () => void;
   /** An element or component from the palette is being dragged here. */
@@ -43,7 +44,7 @@ type Props = {
   landing?: Insertion | null;
   /** Moving parts and tidying the layout, when the dev server can change the code. */
   tools?: PartTools;
-  onMove?: (el: Element, drop: PartDrop) => void;
+  onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
 };
 
 const HEADER = 44;
@@ -124,6 +125,8 @@ export default function FocusView(props: Props) {
   // Boxes are measured on the live page, so they line up with the copy drawn from it.
   const markers = useMemo(() => markersIn(el), [el, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const boxes = useMemo(() => boxesIn(el), [el, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const empties = useMemo(() => (tools ? emptyIn(el) : []), [el, version, Boolean(tools)]);
   const boxOf = (target: Element | null) => (target ? boxes.find((b) => b.el === target)?.box : undefined);
 
   const zoom = useZoom({
@@ -187,12 +190,14 @@ export default function FocusView(props: Props) {
     const at = r ? hitTest(among, (x - r.left) / scale, (y - r.top) / scale) : null;
     // A library's own piece means the component it's in, as on the live page.
     const whole = at && wholeOf(at);
-    return whole && el.contains(whole) ? whole : at;
+    const found = unlocked(whole && el.contains(whole) ? whole : at);
+    return found && el.contains(found) ? found : null;
   };
   const parts = usePartDrag({
     id: node.key,
     root: () => el,
     selected,
+    more: tools?.more,
     // Measured now: right after an edit, `boxes` still holds elements the page has replaced.
     hit: (x, y) => hit(x, y, boxesIn(el)),
     resolve,
@@ -218,8 +223,8 @@ export default function FocusView(props: Props) {
         className="absolute flex flex-col overflow-hidden rounded-xl border border-white/15 bg-neutral-900 shadow-2xl"
         style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
       >
-        <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
-          <span className="max-w-[220px] shrink-0 truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
+        <header className="@container flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
+          <span className="min-w-12 max-w-[220px] truncate font-mono text-sm font-semibold text-amber-200">{node.label}</span>
           {node.detail && <span className="min-w-0 truncate text-white/55">{node.detail}</span>}
           {count > 1 && (
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
@@ -232,26 +237,30 @@ export default function FocusView(props: Props) {
                 key={kind}
                 type="button"
                 aria-pressed={show[kind]}
+                aria-label={STYLE[kind].name}
+                title={`Outline ${STYLE[kind].name.toLowerCase()}`}
                 onClick={() => setShow((s) => ({ ...s, [kind]: !s[kind] }))}
                 className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 ${show[kind] ? "bg-white/10 text-white" : "text-white/55 hover:text-white/70"}`}
               >
                 <span className={`h-2 w-2 rounded-full ${kind === "component" ? "bg-purple-500" : "bg-sky-400"}`} />
-                {STYLE[kind].name}
+                <span className="hidden @4xl:inline">{STYLE[kind].name}</span>
               </button>
             ))}
           </div>
           <button
             type="button"
             onClick={onShowPage}
+            aria-label="On the page"
+            title="Show it on the page"
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
           >
-            <MonitorPlay size={12} /> On the page
+            <MonitorPlay size={12} /> <span className="hidden @4xl:inline">On the page</span>
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close full size view"
-            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+            className="shrink-0 rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
           >
             <X size={15} />
           </button>
@@ -311,8 +320,16 @@ export default function FocusView(props: Props) {
                       kind={m.kind}
                     />
                   ))}
+                {empties.map((e, i) => {
+                  const box = boxOf(e);
+                  return box && <Outline key={i} box={box} scale={scale} border="1px dashed #38bdf8" tag="Empty: drop something in" tagClass="bg-sky-500/80 text-white" inside kind="empty" />;
+                })}
                 {selectedBox && <Outline box={selectedBox} scale={scale} border="2px solid #fbbf24" />}
-                {tools && selected && selectedBox && !parts.drag && !words && (
+                {tools?.more.map((e, i) => {
+                  const box = boxOf(e);
+                  return box && <Outline key={i} box={box} scale={scale} border="2px solid #fbbf24" kind="also" />;
+                })}
+                {tools && !tools.locked && !tools.more.length && selected && selectedBox && !parts.drag && !words && (
                   <ResizeHandles
                     el={selected}
                     box={{
@@ -362,7 +379,7 @@ export default function FocusView(props: Props) {
           {result === "ok" && <ZoomControls zoom={zoom} />}
         </div>
       </section>
-      {parts.drag && <MoveChip drag={parts.drag} />}
+      {parts.drag && <MoveChip drag={parts.drag} count={parts.count} />}
     </div>
   );
 }
