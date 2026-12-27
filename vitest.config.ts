@@ -15,5 +15,7 @@ export default defineConfig({
   test: {
     include: ["packages/*/test/**/*.test.{ts,tsx}"],
     environment: "node",
+    // Many run the real TypeScript compiler or git, which is slow on a busy machine.
+    testTimeout: 30_000,
   },
 });

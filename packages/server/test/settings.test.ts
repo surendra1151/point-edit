@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ComposeEnd, ListItem, PartEdit, Setting } from "@point-edit/core";
 import { createEditor } from "../src/editor.js";
 import { page, project } from "./project.js";
@@ -35,9 +35,6 @@ export default function Badge({ label, tone = "plain", count, loud = false }: Pr
 `;
 const used = (nth = 0): Partial<Extract<ComposeEnd, { file: string }>> => ({ component: "Badge", usage: [{ file: "src/A.tsx", nth }] });
 const badges = (body: string, head = "") => ({ "src/Badge.tsx": BADGE, "src/A.tsx": page(body, `import Badge from "./Badge";\n${head}`) });
-
-// Each reads the types with the real compiler, several times: slow on a busy machine.
-vi.setConfig({ testTimeout: 30_000 });
 
 describe("settings of a component", () => {
   it("reads them from the types, with choices, defaults and what's set", async () => {
