@@ -91,16 +91,27 @@ function applyOp(el: HTMLElement, op: PatchOp): Undo | null {
   }
 }
 
+/** Elements moving now: the transition they had, and when to give it back. */
+const moving = new WeakMap<HTMLElement, { previous: string; ours: string; timer: number }>();
+
 /** A short CSS transition so the change reads as a morph rather than a jump. */
 function morph(targets: HTMLElement[]) {
   if (prefersReducedMotion()) return;
-  const value = `all ${MORPH_MS}ms ease`;
   for (const el of targets) {
-    const previous = el.style.transition;
-    el.style.transition = value;
-    window.setTimeout(() => {
-      if (el.style.transition === value) el.style.transition = previous;
+    const already = moving.get(el);
+    if (already) window.clearTimeout(already.timer);
+    // Moving already: what's there now is ours, not the app's.
+    const previous = already && el.style.transition === already.ours ? already.previous : el.style.transition;
+    el.style.transition = `all ${MORPH_MS}ms ease`;
+    // Browsers write it back shorter ("300ms").
+    const ours = el.style.transition;
+    const timer = window.setTimeout(() => {
+      moving.delete(el);
+      if (el.style.transition !== ours) return;
+      el.style.transition = previous;
+      if (!el.getAttribute("style")) el.removeAttribute("style");
     }, MORPH_MS + 50);
+    moving.set(el, { previous, ours, timer });
   }
 }
 

@@ -122,9 +122,9 @@ const textOf = (el: Element) =>
         .join("")
         .trim();
 
-/** Whether a property already comes to this value: tried on the element and taken off again before anything is drawn. */
-function has(el: Element, property: string, value: string): boolean {
-  if (!(el instanceof HTMLElement || el instanceof SVGElement)) return true;
+/** What a property comes to, and what it would with this value: tried on the element and taken off again before anything is drawn. */
+export function comesTo(el: Element, property: string, value: string): { is: string; wanted: string } {
+  if (!(el instanceof HTMLElement || el instanceof SVGElement)) return { is: "", wanted: "" };
   const { style } = el;
   const before = el.getAttribute("style");
   const now = () => getComputedStyle(el).getPropertyValue(property);
@@ -139,14 +139,17 @@ function has(el: Element, property: string, value: string): boolean {
   now();
   if (before === null) el.removeAttribute("style");
   else el.setAttribute("style", before);
-  return is === wanted;
+  return { is, wanted };
 }
 
 function differences(el: Element, e: Expected): string[] {
   return [
     ...[...e.add].filter((c) => !el.classList.contains(c)).map((c) => `+${c}`),
     ...[...e.remove].filter((c) => el.classList.contains(c)).map((c) => `−${c}`),
-    ...[...e.styles].filter(([p, v]) => !has(el, p, v)).map(([p, v]) => `${p}: ${v}`),
+    ...[...e.styles].filter(([p, v]) => {
+        const { is, wanted } = comesTo(el, p, v);
+        return is !== wanted;
+      }).map(([p, v]) => `${p}: ${v}`),
     ...(e.text !== undefined && textOf(el) !== e.text.trim() ? [`text "${e.text}"`] : []),
   ];
 }

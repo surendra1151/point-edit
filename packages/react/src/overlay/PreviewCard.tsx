@@ -6,6 +6,8 @@ import { describeOp, type ChangeRecord } from "../patch/changes";
 
 type Props = {
   change: ChangeRecord;
+  /** The AI can write it with the component's own options, once it's kept. */
+  options?: boolean;
   showingBefore: boolean;
   onKeep: () => void;
   onDiscard: () => void;
@@ -18,7 +20,7 @@ const Key = ({ children }: { children: React.ReactNode }) => (
 );
 
 /** The live preview of an AI change: what it did, and keep, discard or compare. */
-export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, onToggleBefore, onRetry }: Props) {
+export default function PreviewCard({ change, options, showingBefore, onKeep, onDiscard, onToggleBefore, onRetry }: Props) {
   const { patch } = change;
   const ops = patch.ops.flatMap(describeOp);
 
@@ -63,7 +65,9 @@ export default function PreviewCard({ change, showingBefore, onKeep, onDiscard, 
       {patch.note && <p className="mt-2 text-xs text-amber-200">{patch.note}</p>}
       {change.writeIssue && (
         <p role="note" className="mt-2 text-xs text-amber-200">
-          This can't be written straight to your code: {change.writeIssue} Keep it to send it to your editor or agent.
+          {options
+            ? "A library draws this element, so the change goes into your code through the component's own options. Keep it, then choose Write with AI in Changes."
+            : `This can't be written straight to your code: ${change.writeIssue} Keep it to send it to your editor or agent.`}
         </p>
       )}
       {change.missingCss.length > 0 && (

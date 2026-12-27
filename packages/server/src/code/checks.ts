@@ -502,18 +502,18 @@ async function checkWithNative(version: string, input: CheckInput): Promise<Chec
   }
 }
 
-/** TypeScript 6 and older. */
-function checkWithCompiler(ts: typeof TS, input: CheckInput): Check {
-  const target = path.normalize(input.absolute);
+/** Opens one file of the project the way its own compiler would, with `content` in place of what's on disk. */
+export function fileOpener(ts: typeof TS, absolute: string, extraFiles?: Map<string, string>) {
+  const target = path.normalize(absolute);
   const project = projectOf(ts, target);
   let options: TS.CompilerOptions = project?.options ?? { jsx: ts.JsxEmit.ReactJSX, strict: true };
   options = { ...options, noEmit: true, skipLibCheck: true, incremental: false, composite: false };
   const settings = `${ts.version} ${JSON.stringify(options)}`;
 
-  const diagnose = (content: string, old?: TS.Program) => {
+  const open = (content: string, old?: TS.Program): { program: TS.Program; source?: TS.SourceFile } => {
     const host = ts.createCompilerHost(options, true);
     const getSourceFile = host.getSourceFile.bind(host);
-    const virtual = (name: string) => (path.normalize(name) === target ? content : input.extraFiles?.get(path.normalize(name)));
+    const virtual = (name: string) => (path.normalize(name) === target ? content : extraFiles?.get(path.normalize(name)));
     host.getSourceFile = (name, language, onError, shouldCreate) => {
       const text = virtual(name);
       if (text !== undefined) return ts.createSourceFile(name, text, language, true);
@@ -531,7 +531,16 @@ function checkWithCompiler(ts: typeof TS, input: CheckInput): Check {
     const fileExists = host.fileExists.bind(host);
     host.fileExists = (name) => virtual(name) !== undefined || fileExists(name);
     const program = ts.createProgram({ rootNames: [target, ...(project?.declarations ?? [])], options, host, oldProgram: old });
-    const sf = program.getSourceFile(target);
+    return { program, source: program.getSourceFile(target) };
+  };
+  return { project, open };
+}
+
+/** TypeScript 6 and older. */
+function checkWithCompiler(ts: typeof TS, input: CheckInput): Check {
+  const { project, open } = fileOpener(ts, input.absolute, input.extraFiles);
+  const diagnose = (content: string, old?: TS.Program) => {
+    const { program, source: sf } = open(content, old);
     const diags = sf ? [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)] : [];
     const findings: Findings = new Map();
     for (const d of diags) {

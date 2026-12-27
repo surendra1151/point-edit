@@ -33,10 +33,30 @@ export type CodeChangeRequest = {
   component?: string;
   /** Why styling alone couldn't do it (the style AI's note), as a hint. */
   note?: string;
+  /** Only a style change, to a component a library draws: written with that component's own options and nothing else. */
+  options?: OptionChange;
+};
+
+export type OptionChange = {
+  /** The component's tag as written, such as `Menu.Item`. */
+  tag: string;
+  styles: {
+    property: string;
+    value: string;
+    /** What it comes to on the page before the change, and with it. */
+    from?: string;
+    to?: string;
+    /** Variables on the page that come to the same, such as `--spacing-md`. */
+    same?: string[];
+  }[];
+  addClasses?: string[];
+  removeClasses?: string[];
+  /** It was written before, and the page didn't show it. */
+  tried?: { diff: string; showed: string[] };
 };
 
 export type CodeCheck = {
-  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout" | "design" | "reuse" | "plan";
+  id: "parse" | "types" | "lint" | "react" | "safety" | "a11y" | "layout" | "design" | "reuse" | "plan" | "options";
   label: string;
   status: "pass" | "fail" | "skipped";
   problems: string[];

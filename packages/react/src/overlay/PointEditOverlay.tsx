@@ -27,12 +27,13 @@ import { diagnose, elementLabel, type Fix } from "../inspect/diagnose";
 import { later } from "./later";
 import { isCanvas } from "./describe";
 import { hush, say } from "./useSpeech";
-import type { Patch, PointEditEventType, WordsFound } from "@point-edit/core";
+import type { OptionChange, Patch, PointEditEventType, WordsFound } from "@point-edit/core";
 import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import type { TextSpot } from "./LiveText";
 import { forgetWrite, isRemembered, lastWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import { asBefore, askForOptions, fitsOptions, measure, optionChangeOf, togetherWith } from "../patch/libraryOptions";
 import {
   handoffPrompt,
   lookUp,
@@ -270,7 +271,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     // Without Tailwind, say up front when a style change here can only go to the editor.
     const { tailwind, applyEndpoint } = runtimeConfig();
     if (tailwind === false && applyEndpoint && can("code"))
-      void styleLimitOf(el).then((why) => why && setAnnouncement((now) => (now === selected ? `${selected}. Style changes here go to your editor or agent: ${why}` : now)));
+      void styleLimitOf(el).then((why) => why && setAnnouncement((now) => (now === selected ? `${selected}. ${drawnBy(el) && runtimeConfig().codeEndpoint ? "A library draws it, so the AI writes style changes here with the component's own options." : `Style changes here go to your editor or agent: ${why}`}` : now)));
   }, []);
 
   const pickFromMap = useCallback(
@@ -1062,6 +1063,46 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
 
+  /** Style changes to a library's component: the AI writes them with its own options, and the page is measured after. */
+  const [optionsJob, setOptionsJob] = useState<{ key: string; job: CodeJob; ids: string[] } | null>(null);
+  const writeWithOptions = useCallback(
+    (change: ChangeRecord, earlier?: { changes: ChangeRecord[]; options: OptionChange }) => {
+      const changes = earlier?.changes ?? togetherWith(change, changesRef.current);
+      const options = earlier?.options ?? optionChangeOf(changes);
+      if (!options) return notify("This element isn't on the page right now. Show it, then try again.");
+      const ids = changes.map((c) => c.id);
+      setOptionsJob({
+        key: `${change.id}:${options.tried ? Date.now() : 0}`,
+        ids,
+        job: {
+          file: change.file!,
+          run: () => askForOptions(change, options),
+          preview: {
+            off: () => [...changes].reverse().forEach((c) => c.applied.revert()),
+            on: () => changes.forEach((c) => c.applied.reapply()),
+          },
+          measure: () => measure(change, options),
+          again: (diff, showed) => {
+            setOptionsJob(null);
+            void asBefore(change, options).then(() => {
+              changes.forEach((c) => c.applied.reapply());
+              patchChanges((c) => (ids.includes(c.id) ? { status: "kept", applyId: undefined, verified: undefined } : null));
+              writeAgainRef.current(change, { changes, options: { ...options, tried: { diff, showed } } });
+            });
+          },
+        },
+      });
+    },
+    [notify, patchChanges],
+  );
+  const writeAgainRef = useRef(writeWithOptions);
+  writeAgainRef.current = writeWithOptions;
+
+  const noneExact = () =>
+    changesRef.current.some((c) => c.status === "kept" && fitsOptions(c))
+      ? "These can't be written exactly. Choose Write with AI on the change itself."
+      : "None of these can be written exactly. Use Send to editor.";
+
   /** Step 1: ask the dev server for the diffs. Nothing is written yet. */
   const planChanges = useCallback(async () => {
     const kept = changesRef.current.filter((c) => c.status === "kept");
@@ -1073,7 +1114,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     patchChanges((c) => (issues.get(c.id) ? { writeIssue: issues.get(c.id)! } : null));
     const writable = kept.filter((c) => !issues.get(c.id));
     if (writable.length === 0) {
-      notify("None of these can be written exactly. Use Send to editor.");
+      notify(noneExact());
       return;
     }
     setApplyState({ stage: "busy", label: "Preparing the diff…" });
@@ -1088,7 +1129,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     const ids = result.outcomes.filter((o) => o.ok).map((o) => o.id);
     if (result.files.length === 0 || ids.length === 0) {
       setApplyState({ stage: "idle" });
-      notify(failed.size ? "None of these can be written exactly. Use Send to editor." : "The source already matches.");
+      notify(failed.size ? noneExact() : "The source already matches.");
       return;
     }
     setApplyState({ stage: "review", plan: result, ids });
@@ -1531,6 +1572,7 @@ export default function PointEditOverlay({ onExit }: Props) {
             onWithdraw: (c) => void withdrawChange(c),
             onOpen: (c) => void openChange(c),
             onRebase: rebaseChange,
+            options: optionsJob ? undefined : { fits: fitsOptions, onWrite: (c) => writeWithOptions(c) },
           }}
         />
       )}
@@ -1538,6 +1580,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       {preview && (
         <PreviewCard
           change={preview}
+          options={fitsOptions(preview)}
           showingBefore={showingBefore}
           onKeep={keepPreview}
           onDiscard={discardPreview}
@@ -1580,6 +1623,21 @@ export default function PointEditOverlay({ onExit }: Props) {
             notify(`Written to ${fileName(codeOffer.file)}: ${summary}`);
             emit("apply");
           }}
+        />
+      )}
+
+      {optionsJob && (
+        <CodeChangeCard
+          key={optionsJob.key}
+          job={optionsJob.job}
+          onClose={() => setOptionsJob(null)}
+          onWritten={(summary, applyId, verified) => {
+            patchChanges((c) => (optionsJob.ids.includes(c.id) ? { status: "applied", applyId, verified } : null));
+            notify(`Written to ${fileName(optionsJob.job.file)}: ${summary}`);
+            emit("apply");
+            if (verified) emit("verified");
+          }}
+          onUndone={() => patchChanges((c) => (optionsJob.ids.includes(c.id) ? { status: "undone" } : null))}
         />
       )}
 

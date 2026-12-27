@@ -18,7 +18,7 @@ Point-and-Edit is in beta. This is what it can't do yet.
 - Class names put together while the app runs.
 - Parts repeated from a list, and text that comes from data.
 - Translated text whose key is put together while the app runs, or that has tags or plural rules inside it. Language files other than JSON, JavaScript and TypeScript.
-- Styles of a library's component, except through the AI, your editor or an agent.
+- Styles of a library's component, without AI. With it, they're written through [the component's own options](/guides/review-and-undo#style-a-library-s-part). One copy out of several drawn from the same line, and the small pieces inside a component, still go to your editor or agent.
 - Styles in a separate stylesheet. The AI or your editor can still change those files.
 
 ## Known bugs
@@ -29,7 +29,7 @@ Point-and-Edit is in beta. This is what it can't do yet.
 ## New components
 
 - The checks need Chromium on the dev computer.
-- Without TypeScript, or with TypeScript 7, the AI learns a component library from your examples only, not its list of options.
+- Without TypeScript, or with TypeScript 7, the AI learns a component library from your examples only, not its list of options. That goes for style changes to its parts too.
 - A theme that needs a login or live data can't be loaded in the check. The draft says so.
 
 ## Undo

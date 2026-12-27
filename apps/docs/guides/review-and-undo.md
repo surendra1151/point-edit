@@ -32,13 +32,24 @@ The page then reloads, and Point-and-Edit checks that it shows each change.
 Commit in Git before a longer session. If a write ever fails and can't be put back, the error shows where the backup is.
 :::
 
+## Style a library's part
+
+A library draws its own `<Button>`, so there's no class or CSS of yours to change. The component has options for that, and the AI writes your change with them. This needs an [AI key](/ai/setup).
+
+1. Preview the change and keep it.
+2. In **Changes**, click **Write with AI**.
+3. Check the diff. Only the options of that one component change, such as `p="md"` or `radius="lg"`.
+4. Click **Write**. The page is measured, and you're told if it doesn't come to what you kept.
+
+If something is off, **Try another way** takes the change back and asks the AI again, with what the page showed.
+
 ## When it can't write a change
 
 Some changes don't have one exact place in the code:
 
 - class names put together while the app runs
 - inline style values
-- markup from a library
+- the small pieces inside a library's component
 - a change to one copy of a repeated component
 
 Point-and-Edit says so. Use **Send to editor** or **Send to agent** for those.

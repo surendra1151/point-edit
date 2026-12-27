@@ -12,7 +12,8 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - For a code change, the AI sees the hooks and stores your files share that fit the request: what they give, how to import them, and a real use. For links it sees your pages. A new component uses them only when you ask for your app's own data.
 - The AI reviewer sees those hooks and pages too. When it asks for changes but names only warnings, it's asked once to decide.
 - A link to a page that doesn't exist, or a package your project keeps behind a file of its own, goes back to the AI once. A blocked request now says what the project loads its data with.
-- Elements from a component library (Mantine, Chakra, MUI, Ant Design or any other) can be selected. A click on a library's button selects that button, with the line it's written on, and its text can be typed over. Style changes to them still go to the AI, your editor or an agent.
+- Elements from a component library (Mantine, Chakra, MUI, Ant Design or any other) can be selected. A click on a library's button selects that button, with the line it's written on, and its text can be typed over.
+- A style change to a library's component can be written to your code. Keep it, then choose **Write with AI**: the AI uses only that component's own options, such as `p="md"`, read from the library's types and your theme. You review it first. Afterwards the page is measured, and if it doesn't come to what you kept, it says so and can try another way.
 - Text kept in language files can be typed over on the page and the canvas. You review it first: it's written to the file of the language you see, the other languages stay unless you change them or have the AI translate them, and other places with the same text are listed.
 - Projects with more than 300 component files are read whole.
 

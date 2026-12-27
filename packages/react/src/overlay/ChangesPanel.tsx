@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, FileCode2, GitPullRequest, Loader2, Send, Undo2 } from "lucide-react";
+import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, FileCode2, GitPullRequest, Loader2, Send, Sparkles, Undo2 } from "lucide-react";
 import { DEV_MCP_ENDPOINT } from "@point-edit/core";
 import type { ApplyPlan } from "@point-edit/core";
 import { describeOp, type ChangeRecord } from "../patch/changes";
@@ -34,6 +34,8 @@ export type ApplyActions = {
   onOpen: (change: ChangeRecord) => void;
   /** Re-apply a change whose element was edited elsewhere, on the code as it is now. */
   onRebase?: (change: ChangeRecord) => void;
+  /** For a style change to a component a library draws: the AI writes it with that component's own options. */
+  options?: { fits: (change: ChangeRecord) => boolean; onWrite: (change: ChangeRecord) => void };
 };
 
 const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
@@ -50,11 +52,13 @@ export function ChangeItem({
   onUndo,
   onOpen,
   onRebase,
+  onOptions,
 }: {
   change: ChangeRecord;
   onUndo?: () => void;
   onOpen?: () => void;
   onRebase?: () => void;
+  onOptions?: () => void;
 }) {
   const changed = change.status === "kept" ? change.codeChanged : undefined;
   return (
@@ -118,7 +122,15 @@ export function ChangeItem({
           </div>
         </div>
       )}
-      {change.status === "kept" && !changed && (change.writeIssue ?? writeIssueOf(change)) && (
+      {change.status === "kept" && !changed && onOptions && (
+        <div className="mt-2 text-[11px] text-white/70">
+          <p>A library draws this element. The AI can write the change with the component&apos;s own options; you review it before it&apos;s saved.</p>
+          <button type="button" onClick={onOptions} className="mt-1.5 inline-flex items-center gap-1.5 rounded bg-amber-400 px-2 py-0.5 font-semibold text-black hover:bg-amber-300">
+            <Sparkles size={12} /> Write with AI
+          </button>
+        </div>
+      )}
+      {change.status === "kept" && !changed && !onOptions && (change.writeIssue ?? writeIssueOf(change)) && (
         <p className="mt-1.5 flex gap-1.5 text-[11px] text-amber-200/80">
           <Send size={12} className="mt-px shrink-0" />
           <span>For your editor: {change.writeIssue ?? writeIssueOf(change)}</span>
@@ -389,6 +401,7 @@ export default function ChangesPanel({
             onUndo={() => onUndo(c.id)}
             onOpen={c.file ? () => apply.onOpen(c) : undefined}
             onRebase={apply.onRebase ? () => apply.onRebase!(c) : undefined}
+            onOptions={state.stage === "idle" && apply.options?.fits(c) ? () => apply.options!.onWrite(c) : undefined}
           />
         ))}
         {applied.map((c) => (
@@ -398,7 +411,7 @@ export default function ChangesPanel({
 
       {kept.length > 0 && state.stage !== "review" && (
         <div className="flex flex-wrap gap-2 border-t border-white/10 px-4 py-3">
-          {apply.writable === 0 && (
+          {apply.writable === 0 && !kept.some((c) => apply.options?.fits(c)) && (
             <p className="w-full text-[11px] text-amber-200">
               {kept.length === 1 ? "This change can't" : "None of these changes can"} be written straight to your code; the reason is above. Send{" "}
               {kept.length === 1 ? "it" : "them"} to your editor or agent instead.
@@ -408,7 +421,7 @@ export default function ChangesPanel({
             type="button"
             onClick={apply.onPlan}
             disabled={apply.writable === 0 || state.stage === "busy"}
-            title={apply.writable === 0 ? "None of these can be written exactly; send them to your editor." : undefined}
+            title={apply.writable === 0 ? "None of these can be written exactly. What you can do instead is with each change." : undefined}
             className="rounded bg-amber-400 px-2.5 py-1 text-xs font-semibold text-black hover:bg-amber-300 disabled:opacity-40"
           >
             Apply to code{apply.writable > 0 && apply.writable < kept.length ? ` (${apply.writable})` : ""}
