@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Check, Code2, Copy, Loader2, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { Bot, Check, Code2, Copy, Loader2, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { agentAvailable, shareTasks } from "../patch/agent";
@@ -21,7 +21,7 @@ type Stage =
   | { stage: "working" }
   | { stage: "review"; plan: Plan }
   | { stage: "writing"; plan: Plan }
-  | { stage: "written"; applyId: string; summary: string; layout?: string[] }
+  | { stage: "written"; applyId: string; summary: string; layout?: string[]; off?: string[]; diff?: string }
   | { stage: "undone" }
   | { stage: "error"; error: string; retry: boolean; checks?: CodeCheck[] };
 
@@ -39,6 +39,12 @@ export type CodeJob = {
   elsewhere?: () => void;
   /** Checked after writing: what the change broke in the layout, if anything. */
   afterWrite?: () => Promise<string[]>;
+  /** Before the write, and when it didn't happen after all: a preview comes off the page and goes back on. */
+  preview?: { off: () => void; on: () => void };
+  /** Measured after writing: where the page doesn't show what was asked. */
+  measure?: () => Promise<string[]>;
+  /** Asks again with what was measured, once the write is undone. */
+  again?: (diff: string, showed: string[]) => void;
 };
 
 type Props = {
@@ -47,7 +53,7 @@ type Props = {
   /** Drafts this wrote to the project: gone from the canvas once it closes. */
   spent?: string[];
   onClose: () => void;
-  onWritten: (summary: string) => void;
+  onWritten: (summary: string, applyId: string, shown: boolean) => void;
   onUndone?: () => void;
 };
 
@@ -196,11 +202,13 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     const file = plan.file ?? targetFile;
     setWrittenFile(file);
     setState({ stage: "writing", plan });
+    job?.preview?.off();
     const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId }, job?.endpoint);
     const what = { what: plan.summary, endpoint: job?.endpoint ?? runtimeConfig().codeEndpoint ?? "" };
     if (!result.ok || result.action !== "write") {
       // Still in the code: Cmd/Ctrl+Z can take it back.
       if (!result.ok && result.applyId) rememberWrite({ applyId: result.applyId, ...what });
+      else job?.preview?.on();
       setState({ stage: "error", error: result.ok ? "Unexpected answer from the dev server." : result.error, retry: false });
       return;
     }
@@ -209,6 +217,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     if (broke) {
       const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId }, job?.endpoint);
       if (!undone.ok && undone.again) rememberWrite({ applyId: result.applyId, ...what });
+      if (undone.ok) job?.preview?.on();
       setState({
         stage: "error",
         error: undone.ok
@@ -219,9 +228,16 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
       return;
     }
     const moved = job?.afterWrite ? await job.afterWrite().catch(() => []) : [];
-    setState({ stage: "written", applyId: result.applyId, summary: plan.summary, layout: moved.length ? moved : undefined });
+    const off = job?.measure ? await job.measure().catch(() => []) : [];
+    setState({
+      stage: "written",
+      applyId: result.applyId,
+      summary: plan.summary,
+      layout: moved.length ? moved : undefined,
+      ...(off.length && { off, diff: plan.files.map((f) => f.diff).join("\n") }),
+    });
     rememberWrite({ applyId: result.applyId, ...what });
-    onWritten(plan.summary);
+    onWritten(plan.summary, result.applyId, !off.length);
   };
   /** For a coding agent instead of Write: the same reviewed diff, exactly. */
   const handOff = async (plan: Plan, to: "agent" | "copy") => {
@@ -272,6 +288,14 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     if (!result.ok) return;
     window.dispatchEvent(new Event("pe:written"));
     onUndone?.();
+  };
+
+  const correct = async ({ applyId, diff = "", off = [] }: Extract<Stage, { stage: "written" }>) => {
+    const result = await post<CodeWriteResponse>({ action: "undo", applyId }, job?.endpoint);
+    if (result.ok || !result.again) forgetWrite(applyId);
+    if (!result.ok) return setState({ stage: "error", error: result.error, retry: false });
+    window.dispatchEvent(new Event("pe:written"));
+    job?.again?.(diff, off);
   };
 
   const file = targetFile.split("/").pop();
@@ -351,7 +375,13 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
           )}
           {state.stage === "written" && (
             <p>
-              <span className="font-semibold">Written:</span> {state.summary}. It compiled and the page rendered it.
+              <span className="font-semibold">Written:</span> {state.summary.replace(/\.$/, "")}. It compiled and the page rendered it.
+              {state.off && (
+                <span role="alert" className="mt-1 block text-xs text-amber-100">
+                  But the page doesn&apos;t show all of it: {state.off.join("; ")}.
+                </span>
+              )}
+              {job?.measure && !state.off && " It looks the way you kept it."}
               {state.layout && (
                 <span role="alert" className="mt-1 block text-xs text-amber-100">
                   But the layout changed: {state.layout.join("; ")}. Undo if that's not what you want.
@@ -452,8 +482,13 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
             >
               <RotateCcw size={13} /> Undo
             </button>
+            {state.off && job?.again && (
+              <button type="button" onClick={() => void correct(state)} title="Undoes this and asks the AI again, with what the page showed" className={`${button} bg-amber-400 text-black hover:bg-amber-300`}>
+                <Sparkles size={13} /> Try another way
+              </button>
+            )}
             <button type="button" onClick={onClose} className={`${button} bg-white/10 hover:bg-white/15`}>
-              Done
+              {state.off ? "Keep it" : "Done"}
             </button>
           </>
         )}

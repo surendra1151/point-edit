@@ -16,7 +16,7 @@ A `<Button>` from Mantine, Chakra, MUI or any other library selects like your ow
 
 - The small pieces a library makes, such as the arrow in a dropdown, select the whole component.
 - In something large, such as a table or a chart, a click selects the piece itself. Press <kbd>↑</kbd> for what's around it.
-- Style changes aren't written into library parts directly. Ask the AI for them, or send them to your editor or agent.
+- Style changes are written through the part's own options, such as `p="md"`. See [Style a library's part](/guides/review-and-undo#style-a-library-s-part).
 
 This works on the dev server only. Nothing is added to the component or to your build.
 

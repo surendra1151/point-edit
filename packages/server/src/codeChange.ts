@@ -6,10 +6,11 @@ import { failed, parseCode, runChecks } from "./code/checks.js";
 import { gatherCodeContext } from "./code/context.js";
 import { applyEdits, MAX_EDITS } from "./code/edits.js";
 import { createGuide, UI_RULES } from "./code/guide.js";
+import { OPTION_RULES, optionCheck, optionsText, readOptionChange, tagAt, wantedText } from "./code/options.js";
 import { reviewChange } from "./code/review.js";
 import { importsIn, reuseCheck, reuseFindings, reuseRequest } from "./code/reuse.js";
 import { pagesText, requestHint, usedText, wayFindings } from "./compose/data.js";
-import { changeKnowledge } from "./compose/knowledge.js";
+import { changeKnowledge, styleKnowledge } from "./compose/knowledge.js";
 import { unifiedDiff } from "./diff.js";
 import { advance, chat, resolveProvider, resolveReviewer, type ChatMessage, type ProviderConfig, type ResponseSchema } from "./handler.js";
 
@@ -108,6 +109,9 @@ export async function suggestCodeChange(
   /** New files written together with this change (a drafted component it renders), shown to the AI and the checks. */
   extra: { file: string; code: string }[] = [],
 ): Promise<CodeChangeResponse> {
+  const options = readOptionChange(request?.options);
+  if (request?.options && !options) return { ok: false, error: "That style change can't be read." };
+  if (options) request = { ...request, request: wantedText(options), note: undefined };
   if (typeof request?.request !== "string" || !request.request.trim()) return { ok: false, error: "The request is empty." };
   if (typeof request.file !== "string") return { ok: false, error: "No source file for this element." };
   const provider = resolveProvider(config, 90_000);
@@ -120,7 +124,11 @@ export async function suggestCodeChange(
 
   if (checkSyntax(before, request.file))
     return { ok: false, error: "Fix the existing syntax errors before asking for a code change." };
-  const known = changeKnowledge(root, [request], request.request);
+  if (options && !tagAt(before, request, options.tag))
+    return { ok: false, error: `<${options.tag}> isn't on line ${request.line} of ${request.file} any more. Reload the page and make the change again.` };
+  // A style change needs the component's options and the theme, not what else could be built with.
+  const about = options && optionsText(root, absolute, before, request, options);
+  const known = options ? { catalog: [], rule: OPTION_RULES, text: styleKnowledge(root, request) } : changeKnowledge(root, [request], request.request);
   const context = gatherCodeContext(root, absolute, request.request, false, () => known.catalog);
   const patterns = await createGuide(root)({ file: request.file, code: before });
   const lineText = before.split("\n")[request.line - 1]?.trim() ?? "";
@@ -132,12 +140,13 @@ export async function suggestCodeChange(
         context.text,
         "Project data: " + patterns.text,
         known.text,
+        about,
         ...extra.map((x) => `New file ${x.file}, created with this change (don't edit it; import it as written):\n${x.code}`),
         `File: ${request.file}`,
         `Selected element: line ${request.line}, column ${request.column}${request.component ? ` in ${request.component}` : ""}: ${lineText}`,
         request.note ? `Why styling alone can't do it: ${request.note}` : "",
         `Original file:\n${before}`,
-        `Request: ${request.request.slice(0, 500)}`,
+        `Request: ${request.request.slice(0, options ? 6000 : 500)}`,
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -178,6 +187,13 @@ export async function suggestCodeChange(
       continue;
     }
 
+    // First, and alone: what's outside the tag isn't worth checking when it may not change at all.
+    const only = options && optionCheck(before, after, request, options.tag);
+    if (only?.status === "fail") {
+      lastChecks = [only];
+      retry(describeFailures([only]));
+      continue;
+    }
     const checks: CodeCheck[] = await runChecks({
       root,
       file: request.file,
@@ -187,10 +203,11 @@ export async function suggestCodeChange(
       packages: context.packages,
       extraFiles: new Map(extra.map((x) => [path.resolve(root, x.file), x.code])),
     });
+    if (only) checks.unshift(only);
     checks.push(patterns.check(request.file, after, before));
     const change = { file: request.file, before, after, request: request.request };
-    const elements = reuseFindings(root, change, importsIn(known.catalog));
-    const ways = wayFindings(root, change);
+    const elements = options ? null : reuseFindings(root, change, importsIn(known.catalog));
+    const ways = options ? [] : wayFindings(root, change);
     const plain = elements || ways.length ? [...(elements ?? []), ...ways] : null;
     if (plain) checks.push(reuseCheck(plain));
     /** With anything else that has to change, so it doesn't take a try of its own. */
@@ -201,6 +218,10 @@ export async function suggestCodeChange(
     };
     lastChecks = checks;
     if (failed(checks).length) {
+      if (options) {
+        retry(describeFailures(checks));
+        continue;
+      }
       const loads = checks.some((c) => c.id === "safety" && c.problems.some((p) => p.includes("network call")));
       const mistyped = checks.some((c) => c.id === "types" && c.status === "fail");
       const hint = loads ? requestHint(root, request.file, request.request) : mistyped ? usedText(root, request.file, after, request.request) : "";
@@ -214,7 +235,7 @@ export async function suggestCodeChange(
       file: request.file,
       diff,
       // What the change was written from, or the reviewer takes the project's own hooks and pages for made up.
-      rules: [patterns.text, usedText(root, request.file, after, request.request), pagesText(root, request.request), context.text].filter(Boolean).join("\n"),
+      rules: options ? [OPTION_RULES, about, patterns.text].filter(Boolean).join("\n") : [patterns.text, usedText(root, request.file, after, request.request), pagesText(root, request.request), context.text].filter(Boolean).join("\n"),
       // Skipped without TypeScript or its types. Then the reviewer is all there is.
       typed: checks.some((c) => c.id === "types" && c.status === "pass"),
     });
