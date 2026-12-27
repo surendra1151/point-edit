@@ -1,5 +1,6 @@
 import { createElement, type ElementType, type ReactNode } from "react";
 import { POINT_EDIT } from "../config";
+import { drawnBy } from "./notes";
 
 /**
  * The page's React contexts (theme, translations, router, store), for a draft's
@@ -38,7 +39,7 @@ function aroundMost(): Provider[] {
 export function withPageContext(children: ReactNode): ReactNode {
   // Some providers wrap only part of the page: take the element that has the most.
   let most: Provider[] = [];
-  for (const el of [...document.querySelectorAll(`[${POINT_EDIT.attr}]`)].slice(0, SAMPLE)) {
+  for (const el of [...document.querySelectorAll(`[${POINT_EDIT.attr}]`)].filter((el) => !drawnBy(el)).slice(0, SAMPLE)) {
     const found = above(el);
     if (found.length > most.length) most = found;
   }

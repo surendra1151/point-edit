@@ -106,6 +106,67 @@ describe("Babel tagging", () => {
   });
 });
 
+describe("Babel notes for components", () => {
+  const noted = async (code: string, filename = `${ROOT}/src/Form.tsx`) =>
+    (await transformAsync(code, {
+      filename,
+      babelrc: false,
+      configFile: false,
+      parserOpts: { plugins: ["jsx", "typescript"] },
+      plugins: [[pointEditBabelPlugin(ROOT, { components: true })]],
+    }))!.code!;
+
+  it("keeps a component's line beside it, and gives it no prop", async () => {
+    const out = await noted(`export const Form = () => (\n  <Card icon={<Menu.Item />} right=<Icon />>\n    <Button color="blue">Save</Button>\n    <p>Hi</p>\n  </Card>\n);`);
+    expect(out).toContain('{__peNote(<Button color="blue">Save</Button>, "src/Form.tsx:3:5:Form", "Button")}');
+    expect(out).toContain('icon={__peNote(<Menu.Item />, "src/Form.tsx:2:15:Form", "Menu.Item")}');
+    expect(out).toContain('right={__peNote(<Icon />, "src/Form.tsx:2:36:Form", "Icon")}');
+    expect(out).toContain('<p data-pe-id="src/Form.tsx:4:5:Form">');
+    expect(out.match(/function __peNote/g)).toHaveLength(1);
+  });
+
+  it("hands the same element back and notes it by its props", async () => {
+    const out = await noted(`const x = 1;\nconst F = () => <A />;`);
+    const element = { props: {} };
+    const store: { __POINT_EDIT_NOTES__?: { at: WeakMap<object, unknown> } } = globalThis as never;
+    const note = new Function(`${out.slice(out.indexOf("function __peNote"))}; return __peNote;`)();
+    expect(note(element, "a:1:1:A", "A")).toBe(element);
+    expect(store.__POINT_EDIT_NOTES__!.at.get(element.props)).toEqual({ id: "a:1:1:A", tag: "A" });
+    expect(note(null, "a:1:1:A", "A")).toBeNull();
+    delete store.__POINT_EDIT_NOTES__;
+  });
+
+  it("leaves plain tags, fragments, other files and compiled text alone", async () => {
+    for (const code of [
+      `const A = () => <><p>Hi</p></>;`,
+      `const A = () => <Fragment key="1"><p /></Fragment>;`,
+      `const A = () => <React.Fragment><p /></React.Fragment>;`,
+      `const A = () => <motion.div />;`,
+      `const X = styled.div\`a: b;\`;\nconst A = () => <X />;`,
+    ])
+      expect(await noted(code), code).not.toContain("__peNote");
+    expect(await noted(`const A = () => <Button />;`, "/elsewhere/ui/A.tsx")).not.toContain("__peNote");
+    expect(await noted(`const A = () => <Button />;`, `${ROOT}/node_modules/ui/A.tsx`)).not.toContain("__peNote");
+    // Lingui numbers the tags inside Trans when it compiles it.
+    const macro = await noted(`import { Trans } from "@lingui/react/macro";\nconst A = () => <Trans>Read <Link>this</Link></Trans>;`);
+    expect(macro).toContain("Read <Link>this</Link>");
+  });
+
+  it("leaves notes on the dev server only, never in a build", async () => {
+    const run = async (command: "serve" | "build", options = {}) => {
+      const plugin = pointEdit(options);
+      (plugin.configResolved as (c: unknown) => void)({ command, root: ROOT, mode: "test", envDir: os.tmpdir() });
+      const result = await (plugin.transform as (c: string, id: string) => Promise<{ code: string } | null>)(`const A = () => <div><Button /></div>;`, `${ROOT}/src/A.tsx`);
+      return result?.code ?? "";
+    };
+    expect(await run("serve")).toContain("__peNote(<Button />");
+    expect(await run("build")).toBe("");
+    const tagged = await run("build", { tagInProduction: true, production: true });
+    expect(tagged).toContain("data-pe-id");
+    expect(tagged).not.toContain("__peNote");
+  });
+});
+
 type Middleware = (req: PassThrough & Record<string, unknown>, res: FakeResponse) => Promise<void> | void;
 type FakeResponse = { statusCode: number; body: string; setHeader: () => void; end: (b: string) => void };
 

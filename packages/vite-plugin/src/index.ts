@@ -23,6 +23,7 @@ import {
   DEV_OPEN_ENDPOINT,
   type OpenRequest,
   ACCESS_PARAM,
+  NOTES_KEY,
   type AgentRequest,
   type AiResponse,
   type ApplyRequest,
@@ -64,6 +65,8 @@ import { refusal, resolveTeam, type Team, type TeamsOption } from "./teams.js";
  * Stamps every HTML JSX element (styled.div and motion.div included) with `data-pe-id="<file>:<line>:<column>:<Component>"`
  * so the Point-and-Edit overlay can map any DOM node back to its source, even
  * on production builds where React strips component names and source info.
+ * On the dev server it also notes where components are written, for elements a
+ * library draws: a note kept beside the component, never a prop on it.
  *
  * Runs as its own `enforce: "pre"` transform, so it works alongside either
  * @vitejs/plugin-react or @vitejs/plugin-react-swc without extra config.
@@ -337,11 +340,91 @@ function rendersHtml(name: BabelTypes.JSXOpeningElement["name"], scope: Scope, t
   return t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) && isMotionTag(name.object.name, name.property.name);
 }
 
+const NOTE = "__peNote";
+/**
+ * Added to a file whose components are noted: writes down which line an element came from, keyed by its
+ * props object, and hands the same element back, so the component can't tell. Part of the file itself, so
+ * it works wherever the file runs (tests, server rendering) with nothing to load first.
+ */
+const NOTE_CODE = `function ${NOTE}(e, id, tag) {
+  var p = e && e.props;
+  if (p && typeof p === "object") {
+    var notes = globalThis.${NOTES_KEY} || (globalThis.${NOTES_KEY} = { at: new WeakMap() });
+    notes.at.set(p, { id: id, tag: tag });
+    if (notes.on) notes.on();
+  }
+  return e;
+}`;
+
+/** `Button`, `Menu.Item`; null for HTML tags, fragments and namespaced names. */
+function componentTag(name: BabelTypes.JSXOpeningElement["name"], t: typeof BabelTypes): string | null {
+  const parts: string[] = [];
+  let at: typeof name | BabelTypes.JSXMemberExpression["object"] = name;
+  while (t.isJSXMemberExpression(at)) {
+    parts.unshift(at.property.name);
+    at = at.object;
+  }
+  if (!t.isJSXIdentifier(at) || (!parts.length && !isPascalCase(at.name))) return null;
+  parts.unshift(at.name);
+  return parts[parts.length - 1] === "Fragment" ? null : parts.join(".");
+}
+
+/** Inside a tag that a compiler reads as JSX later on (Babel macros, such as Lingui's Trans), which a call would change. */
+function inMacro(p: NodePath, t: typeof BabelTypes): boolean {
+  return Boolean(
+    p.findParent((up) => {
+      if (!up.isJSXElement()) return false;
+      let name: BabelTypes.Node = up.node.openingElement.name;
+      while (t.isJSXMemberExpression(name)) name = name.object;
+      const from = t.isJSXIdentifier(name) ? up.scope.getBinding(name.name)?.path.parent : null;
+      return t.isImportDeclaration(from) && /[./]macro(?:\.[cm]?js)?$/.test(from.source.value);
+    }),
+  );
+}
+
+export type BabelPluginOptions = {
+  /**
+   * Also note where components (a library's Button) are written, for React's development builds. Default: false.
+   * A component gets no extra prop: the note is kept beside it.
+   */
+  components?: boolean;
+};
+
 /** The Babel visitor, exported for setups that run their own Babel pipeline. */
-export function pointEditBabelPlugin(root: string) {
-  return ({ types: t }: { types: typeof BabelTypes }): PluginObj => ({
+export function pointEditBabelPlugin(root: string, { components = false }: BabelPluginOptions = {}) {
+  /** Where this tag is written, when it's in one of the project's own files (not linked packages or monorepo siblings outside the root). */
+  const idOf = (p: NodePath, opening: BabelTypes.JSXOpeningElement, filename: string, t: typeof BabelTypes): string | null => {
+    const file = path.relative(root, filename).split(path.sep).join("/");
+    if (!opening.loc || file.startsWith("../") || path.isAbsolute(file)) return null;
+    const component = enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
+    const { line, column } = opening.loc.start;
+    return `${file}:${line}:${column + 1}:${component}`;
+  };
+  return ({ types: t, template }: typeof import("@babel/core")): PluginObj => ({
     name: "point-edit-source",
     visitor: {
+      Program: {
+        exit(p) {
+          if (p.getData(NOTE)) p.node.body.push(template.statement.ast(NOTE_CODE));
+        },
+      },
+      JSXElement: {
+        // On the way out, so the elements inside are done.
+        exit(p, state) {
+          const { filename } = state;
+          if (!components || !filename || filename.includes("node_modules")) return;
+          const opening = p.node.openingElement;
+          const tag = componentTag(opening.name, t);
+          if (!tag || rendersHtml(opening.name, p.scope, t) || inMacro(p, t)) return;
+          const id = idOf(p, opening, filename, t);
+          if (!id) return;
+          const call = t.callExpression(t.identifier(NOTE), [p.node, t.stringLiteral(id), t.stringLiteral(tag)]);
+          const inJsx = p.parentPath.isJSXElement() || p.parentPath.isJSXFragment() || p.parentPath.isJSXAttribute();
+          p.replaceWith(inJsx ? t.jsxExpressionContainer(call) : call);
+          p.skip();
+          p.scope.getProgramParent().path.setData(NOTE, true);
+        },
+      },
       JSXOpeningElement(p, state) {
         const filename = state.filename;
         if (!filename || filename.includes("node_modules")) return;
@@ -349,17 +432,8 @@ export function pointEditBabelPlugin(root: string) {
         if (!rendersHtml(p.node.name, p.scope, t)) return;
 
         const alreadyTagged = p.node.attributes.some((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: PE_ATTR }));
-        if (alreadyTagged || !p.node.loc) return;
-
-        const file = path.relative(root, filename).split(path.sep).join("/");
-        // Only the project's own files: linked packages and monorepo siblings outside the root aren't the app's source.
-        if (file.startsWith("../") || path.isAbsolute(file)) return;
-        const component = enclosingComponentName(p, t) ?? path.basename(filename).replace(/\.\w+$/, "");
-        const { line, column } = p.node.loc.start;
-
-        p.node.attributes.push(
-          t.jsxAttribute(t.jsxIdentifier(PE_ATTR), t.stringLiteral(`${file}:${line}:${column + 1}:${component}`)),
-        );
+        const id = alreadyTagged ? null : idOf(p, p.node, filename, t);
+        if (id) p.node.attributes.push(t.jsxAttribute(t.jsxIdentifier(PE_ATTR), t.stringLiteral(id)));
       },
     },
   });
@@ -818,7 +892,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         sourceMaps: true,
         retainLines: true,
         parserOpts: { plugins: file.endsWith(".tsx") ? ["jsx", "typescript"] : ["jsx"] },
-        plugins: [pointEditBabelPlugin(config.root)],
+        // Never in a build: only React's development builds are read.
+        plugins: [pointEditBabelPlugin(config.root, { components: config.command === "serve" })],
       });
       if (!result?.code) return null;
       return { code: result.code, map: result.map };

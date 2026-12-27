@@ -1,6 +1,7 @@
 import { CHANGED_IN_CODE, GONE_FROM_CODE, type ApplyRequest, type ApplyResponse, type LookAt, type SourceEdit } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import { nearestSource } from "../inspect/componentInfo";
+import { drawnBy, ownText } from "../inspect/notes";
 import { locate } from "./locate";
 import { describeOp, type ChangeRecord } from "./changes";
 
@@ -112,12 +113,14 @@ function expectationFor(changes: ChangeRecord[], change: ChangeRecord): Expected
   return e;
 }
 
-const ownText = (el: Element) =>
-  Array.from(el.childNodes)
-    .filter((n) => n.nodeType === Node.TEXT_NODE)
-    .map((n) => n.textContent ?? "")
-    .join("")
-    .trim();
+const textOf = (el: Element) =>
+  drawnBy(el)
+    ? (ownText(el)?.data ?? "").trim()
+    : Array.from(el.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE)
+        .map((n) => n.textContent ?? "")
+        .join("")
+        .trim();
 
 /** Whether a property already comes to this value: tried on the element and taken off again before anything is drawn. */
 function has(el: Element, property: string, value: string): boolean {
@@ -144,7 +147,7 @@ function differences(el: Element, e: Expected): string[] {
     ...[...e.add].filter((c) => !el.classList.contains(c)).map((c) => `+${c}`),
     ...[...e.remove].filter((c) => el.classList.contains(c)).map((c) => `−${c}`),
     ...[...e.styles].filter(([p, v]) => !has(el, p, v)).map(([p, v]) => `${p}: ${v}`),
-    ...(e.text !== undefined && ownText(el) !== e.text.trim() ? [`text "${e.text}"`] : []),
+    ...(e.text !== undefined && textOf(el) !== e.text.trim() ? [`text "${e.text}"`] : []),
   ];
 }
 

@@ -3,6 +3,7 @@ import type { ComposeEnd, Draft, PartEdit } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { lastWrite, rememberWrite, undoLastWrite } from "../undoStack";
 import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
+import { drawnBy } from "../../inspect/notes";
 import { ask, pageBroke } from "../editing";
 import { nameOf, taggedAt } from "./elements";
 import { freeHolder } from "./free";
@@ -44,6 +45,9 @@ type Options = {
   onConfirm: (deletion: Deletion) => void;
   onDraftGone: (id: string) => void;
 };
+
+/** Its tag as the code has it, so an edit only goes to what the page shows. */
+const tagOf = (el: Element) => drawnBy(el) ?? el.tagName.toLowerCase();
 
 /** The component an element is the whole of, when the page (not a draft) uses it. */
 function wholeComponent(end: ComposeEnd | null): { file: string; name: string } | null {
@@ -103,7 +107,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       const r = await ask({
         action: "part",
         target: end,
-        tag: el.tagName.toLowerCase(),
+        tag: tagOf(el),
         owner: owner && "usage" in owner && owner.usage?.length ? owner : undefined,
         edit,
       });
@@ -208,7 +212,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       enqueue(async () => {
         const target = part.isConnected ? endOf(held) : null;
         if (!target) return say("That part was just redrawn, or has no source tag. Select it again.");
-        const r = await ask({ action: "part", target, tag: held.tagName.toLowerCase(), edit: { do: "delete", look: true } });
+        const r = await ask({ action: "part", target, tag: tagOf(held), edit: { do: "delete", look: true } });
         if (!r.ok) return say(r.error);
         // A component used in a draft: only its use there goes.
         const uses = "file" in target && target.usage?.length;

@@ -10,6 +10,16 @@ Select anything on the canvas or the live page. The inspector shows where it com
 | **Source** | The file and line. |
 | **Code** | The component's code, with this element's lines marked. |
 
+## Parts from a component library
+
+A `<Button>` from Mantine, Chakra, MUI or any other library selects like your own elements. The inspector shows the line where you wrote it, and text typed directly inside it can be [changed on the page](/guides/edit-parts).
+
+- The small pieces a library makes, such as the arrow in a dropdown, select the whole component.
+- In something large, such as a table or a chart, a click selects the piece itself. Press <kbd>↑</kbd> for what's around it.
+- Style changes aren't written into library parts directly. Ask the AI for them, or send them to your editor or agent.
+
+This works on the dev server only. Nothing is added to the component or to your build.
+
 ## Move the selection
 
 - <kbd>↑</kbd> selects the parent, and <kbd>↓</kbd> the first child.
@@ -32,5 +42,5 @@ With something selected, type a question in the command bar, such as "why is thi
 
 ## What can't be selected exactly
 
-- A styled component from another file, or `styled(SomeComponent)`, selects the nearest component around it.
+- When a component copies or rebuilds what's inside it, its parts may select the nearest component around them.
 - What a `<canvas>` draws, such as a chart or a 3D scene, isn't made of page elements. You can select the canvas itself.

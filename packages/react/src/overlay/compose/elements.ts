@@ -9,6 +9,7 @@ import {
 } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
+import { drawnBy } from "../../inspect/notes";
 import { ensureCss } from "../../patch/css";
 
 /** Nearest tagged element at or above `el`. */
@@ -127,7 +128,8 @@ export const tagged = (el: Element) => el.hasAttribute(POINT_EDIT.attr) && !el.c
  * the component, then the page), else defaults.
  */
 export function matchStyle(kind: ElementKind, near: Element[], scopes: ParentNode[]): ElementSpec & { matched: boolean } {
-  const like = (el: Element) => tagged(el) && el.getAttribute("class") && SIMILAR[kind].some((sel) => el.matches(sel));
+  // A library's classes are its own business: they aren't written in anyone's code.
+  const like = (el: Element) => tagged(el) && !drawnBy(el) && el.getAttribute("class") && SIMILAR[kind].some((sel) => el.matches(sel));
   const found =
     near.find(like) ??
     scopes

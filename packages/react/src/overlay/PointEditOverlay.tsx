@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import {
   childTarget,
@@ -11,10 +11,12 @@ import {
   nearestSource,
   parentTarget,
   queryTagged,
+  scopes,
   sourceOf,
 } from "../inspect/componentInfo";
 import { isTyping, onKeyDown } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
+import { drawnBy, markNow, watchNotes, wholeOf } from "../inspect/notes";
 import { readSaved, save } from "../inspect/storage";
 import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
@@ -150,6 +152,11 @@ function twinsOf(change: ChangeRecord): Element[][] {
   const on = change.applied.applied;
   change.applied.revert();
   const sample = instancesOf(change.peId)[change.instanceIndex];
+  // A library gives all its buttons the same classes, so that says nothing.
+  if (sample && drawnBy(sample)) {
+    if (on) change.applied.reapply();
+    return [];
+  }
   const classes = sample?.getAttribute("class");
   const groups = new Map<string, Element[]>();
   if (classes) {
@@ -175,7 +182,8 @@ function selectionLabel({ el, group, scope }: Selection): string {
   const { source, own } = nearestSource(el);
   if (!source) return describe(el);
   const where = `${fileName(source.file)}:${source.line}`;
-  const name = own ? source.component : `<${el.tagName.toLowerCase()}> in ${source.component}`;
+  const library = drawnBy(el);
+  const name = library ? `<${library}> in ${source.component}` : own ? source.component : `<${el.tagName.toLowerCase()}> in ${source.component}`;
   if (group.length < 2) return `${name} · ${where}`;
   return scope === "component"
     ? `${name} (all ${group.length}) · ${where}`
@@ -273,6 +281,10 @@ export default function PointEditOverlay({ onExit }: Props) {
     [select],
   );
 
+  // Elements a component library draws get their source from React's tree. The first look comes before anything here reads the page.
+  useState(() => markNow(scopes()));
+  useLayoutEffect(() => watchNotes(scopes), []);
+
   // Pointer capture. Events from inside the shadow root are retargeted to the
   // shadow host, which carries [data-pe-overlay], so isOverlayNode() skips them.
   useEffect(() => {
@@ -289,7 +301,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       if (frame) return;
       frame = nextFrame(() => {
         frame = 0;
-        const target = pending instanceof Element && !isOverlayNode(pending) ? wholeIcon(pending) : null;
+        const target = pending instanceof Element && !isOverlayNode(pending) ? wholeOf(wholeIcon(pending)) : null;
         setHovered((prev) => (prev === target ? prev : target));
       });
     };
@@ -304,7 +316,9 @@ export default function PointEditOverlay({ onExit }: Props) {
       if (isOverlayNode(e.target)) return;
       block(e);
       setTyping(null);
-      if (e.target instanceof Element) select(originalOf(wholeIcon(e.target), document.elementsFromPoint(e.clientX, e.clientY)));
+      // React may have used an element again since the last look.
+      markNow(scopes());
+      if (e.target instanceof Element) select(originalOf(wholeOf(wholeIcon(e.target)), document.elementsFromPoint(e.clientX, e.clientY)));
     };
     // The clicks before it selected the element; now its words can be typed over.
     const onDoubleClick = (e: MouseEvent) => {

@@ -17,6 +17,8 @@ try {
   for (const file of ["package.json", "tsconfig.json", "index.html", "vite.config.ts"]) {
     fs.copyFileSync(path.join(root, "apps/playground", file), path.join(fixture, file));
   }
+  // A small component library, for kit.spec.ts.
+  fs.cpSync(path.join(root, "e2e/kit/tiny-kit"), path.join(fixture, "node_modules/tiny-kit"), { recursive: true });
   const run = spawnSync(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)], {
     cwd: root,
     stdio: "inherit",

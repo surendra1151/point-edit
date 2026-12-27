@@ -179,7 +179,9 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
   const hit = locate(ast, spot);
   if ("error" in hit) return hit;
   const element = hit.path.node as t.JSXElement;
-  if (tag && htmlTag(element.openingElement.name, hit.path.scope) !== tag)
+  const { name } = element.openingElement;
+  // The page says the HTML tag it shows or, for a library's component, the component's name.
+  if (tag && htmlTag(name, hit.path.scope) !== tag && spot.code.slice(name.start!, name.end!) !== tag)
     return { error: "The file changed since the page showed it. Try again in a moment." };
 
   switch (edit.do) {

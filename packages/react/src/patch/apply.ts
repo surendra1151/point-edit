@@ -1,4 +1,5 @@
 import type { Patch, PatchOp } from "@point-edit/core";
+import { ownText } from "../inspect/notes";
 
 /**
  * Applies a validated patch to live elements and records how to undo it.
@@ -31,14 +32,6 @@ export const MORPH_MS = 300;
 
 const prefersReducedMotion = () =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-/** The first non-empty text node directly inside the element (never a child element's text). */
-function ownTextNode(el: Element): Text | null {
-  for (const node of Array.from(el.childNodes)) {
-    if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) return node as Text;
-  }
-  return null;
-}
 
 /**
  * Undo for a class op: put the exact class string back (same order), unless
@@ -77,7 +70,7 @@ function applyOp(el: HTMLElement, op: PatchOp): Undo | null {
       };
     }
     case "setText": {
-      const node = ownTextNode(el);
+      const node = ownText(el);
       if (node) {
         const previous = node.data;
         node.data = op.text;

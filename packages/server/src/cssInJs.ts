@@ -70,7 +70,7 @@ export function styleHome(ast: t.File, code: string, opening: t.JSXOpeningElemen
   const { name } = tag;
   const declared = topLevel(ast);
   const own = declared.filter((d) => d.name === name);
-  if (own.length !== 1) return { error: `${name} is defined in another file, so change its styles there.` };
+  if (own.length !== 1) return { error: `${name} is defined in another file or a library, so its styles can't be written here.` };
   const { init, exported } = own[0];
   if (init?.type !== "TaggedTemplateExpression" || madeFrom(init.tag) === null)
     return { error: `${name} isn't written as styled CSS text, so its styles can't be changed exactly.` };

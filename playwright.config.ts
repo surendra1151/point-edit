@@ -24,7 +24,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|kit)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -49,6 +49,14 @@ export default defineConfig({
       name: "parts",
       testMatch: /parts\.spec\.ts/,
       dependencies: ["edit"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Adds a page of its own to the app, which the other tests would see.
+      name: "kit",
+      testMatch: /kit\.spec\.ts/,
+      dependencies: ["parts"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
