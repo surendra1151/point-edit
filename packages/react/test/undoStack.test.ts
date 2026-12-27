@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetWrite, lastWrite, rememberWrite, reloadWrites, undoLastWrite, UNDONE_EVENT } from "../src/overlay/undoStack";
+import { forgetWrite, lastWrite, redoLastWrite, rememberWrite, reloadWrites, undoLastWrite, UNDONE_EVENT } from "../src/overlay/undoStack";
 import { nameIssue } from "../src/overlay/compose/Chat";
 
 beforeEach(() => {
@@ -26,6 +26,28 @@ describe("one undo list for every write", () => {
     }
     expect(undone).toEqual(["c", "b", "a"]);
     expect(await undoLastWrite()).toBeNull();
+  });
+
+  it("puts back what was undone, until something new is written", async () => {
+    const answers: object[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answers.shift() ?? { ok: true }))));
+    rememberWrite({ applyId: "a", what: "one", endpoint: "/code" });
+    rememberWrite({ applyId: "b", what: "two", endpoint: "/code" });
+    await undoLastWrite();
+    await undoLastWrite();
+    expect(await redoLastWrite()).toMatchObject({ ok: true, entry: { applyId: "a" } });
+    // A passing failure keeps it for another try.
+    answers.push({ ok: false, error: "disk full", again: true });
+    expect(await redoLastWrite()).toMatchObject({ ok: false });
+    expect(await redoLastWrite()).toMatchObject({ ok: true, entry: { applyId: "b" } });
+    expect(await redoLastWrite()).toBeNull();
+    await undoLastWrite();
+    rememberWrite({ applyId: "c", what: "three", endpoint: "/code" });
+    expect(await redoLastWrite()).toBeNull();
+    // Some can't be put back.
+    answers.push({ ok: true, final: true });
+    await undoLastWrite();
+    expect(await redoLastWrite()).toBeNull();
   });
 
   it("keeps writes across reloads only while the same dev server owns them", () => {

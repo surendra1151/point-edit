@@ -21,6 +21,32 @@ export function onKeyDown(listener: (e: KeyboardEvent) => void): () => void {
   };
 }
 
+const drags: (() => void)[] = [];
+// Added while this file loads, so it hears Escape before anything that would close what's open.
+if (typeof window !== "undefined")
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape" || !drags.length) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      drags.at(-1)!();
+    },
+    true,
+  );
+
+/** While something is dragged, Escape gives that up and does nothing else. */
+export function onEscape(cancel: () => void): () => void {
+  drags.push(cancel);
+  return () => void drags.splice(drags.indexOf(cancel), 1);
+}
+
+/** Cmd/Ctrl+Shift+Z, or Ctrl+Y as on Windows. */
+export const isRedo = (e: KeyboardEvent) => {
+  const key = e.key.toLowerCase();
+  return !e.altKey && (((e.metaKey || e.ctrlKey) && e.shiftKey && key === "z") || (e.ctrlKey && !e.shiftKey && key === "y"));
+};
+
 /** Ends a key's trip here: our shortcuts hear it, the app doesn't. */
 export function keepKey(e: Event) {
   if (e.type === "keydown") for (const listener of [...keyListeners]) listener(e as KeyboardEvent);

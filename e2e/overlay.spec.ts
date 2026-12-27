@@ -21,6 +21,15 @@ async function open(page: Page) {
   await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
 }
 
+/** Dropping writes at once: the mocked plans are "written" without touching a file. */
+const writes = (page: Page) =>
+  page.route("**/__point-edit/code", (route) => {
+    const { action } = route.request().postDataJSON() as { action: string };
+    return route.fulfill({ json: { ok: true, action, applyId: "a-drop", files: [] } });
+  });
+const told = (page: Page, text: string | RegExp) =>
+  expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
+
 /** A palette drag: press on `from`, move to x,y (optionally checking mid-drag), release. */
 async function dragTo(page: Page, from: Locator, x: number, y: number, during?: () => Promise<void>) {
   const b = (await from.boundingBox())!;
@@ -722,6 +731,7 @@ test.describe("Canvas", () => {
       if (body.action === "list") return route.fulfill({ json: { ok: true, action: "list", drafts: [] } });
       return route.fulfill({ json: planFor("Add a button right after the button “Read the docs” in Welcome (Welcome.tsx:14)") });
     });
+    await writes(page);
     await page.goto("/?pointedit");
     await page.getByRole("button", { name: "Add element" }).click();
     await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
@@ -745,10 +755,9 @@ test.describe("Canvas", () => {
       position: "after",
       label: "button “Read the docs”",
     });
-    const review = page.getByRole("region", { name: "Code change" });
-    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✓");
-    await expect(review.getByRole("button", { name: "Write to Welcome.tsx" })).toBeEnabled();
-    await review.getByRole("button", { name: "Discard" }).click();
+    // It fits and changes one place, so there's nothing to review.
+    await told(page, "Added the Button after button “Read the docs”");
+    await expect(page.getByRole("region", { name: "Code change" })).toHaveCount(0);
   });
 
   test("an element that would overlap what's there is measured in the real layout and blocked until you place it anyway", async ({
@@ -797,7 +806,7 @@ test.describe("Canvas", () => {
   });
 
   test("the full-size view zooms with the wheel at the pointer, moves, and fits again", async ({ page }) => {
-    await page.goto("/?pointedit");
+    await planned(page);
     await page.getByRole("button", { name: "Add element" }).click();
     await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
     const full = page.getByRole("region", { name: "Welcome, full size" });
@@ -835,11 +844,7 @@ test.describe("Canvas", () => {
     await dragTo(page, page.getByRole("button", { name: "Button: drag it where it goes" }), at.x + 100, at.y + 200, () =>
       expect(full.locator("[data-insertion]")).toBeVisible(),
     );
-    await page
-      .getByRole("region", { name: "Code change" })
-      .getByRole("button", { name: /^(Cancel|Close)/ })
-      .first()
-      .click();
+    await told(page, "Added the Button");
 
     await page.keyboard.press("0");
     await expect.poll(async () => (await box()).width).toBeCloseTo(start.width, 0);
@@ -914,8 +919,9 @@ test.describe("Canvas", () => {
     await expect(text).toBeVisible(saved);
     expect((await text.boundingBox())!.y).toBeLessThan((await full.getByRole("button", { name: "New button" }).boundingBox())!.y);
 
-    // Below them is empty space: there it goes exactly where it's dropped.
+    // Below them is empty space: with Alt it goes exactly where it's dropped.
     const root = (await full.locator("section").boundingBox())!;
+    await page.keyboard.down("Alt");
     await dragTo(
       page,
       page.getByRole("button", { name: "Badge: drag it where it goes" }),
@@ -923,6 +929,7 @@ test.describe("Canvas", () => {
       root.y + root.height - 6,
       () => expect(full.locator('[data-insertion="free"]')).toBeVisible(),
     );
+    await page.keyboard.up("Alt");
     const badge = full.getByText("New", { exact: true });
     await expect(badge).toHaveClass(/absolute bottom-\S+ right-\S+/, saved);
     await expect(dock(page).getByRole("figure", { name: /^Code of/ })).toContainText("absolute bottom-", saved);
@@ -958,6 +965,7 @@ test.describe("Canvas", () => {
       if (body.action === "list") return route.fulfill({ json: { ok: true, action: "list", drafts: [] } });
       return route.fulfill({ json: planFor(`Planned ${String(body.action)}`) });
     });
+    await writes(page);
     await page.goto("/?pointedit");
     return asked;
   }
@@ -1027,9 +1035,7 @@ test.describe("Canvas", () => {
       source: { file: "src/components/Welcome.tsx" },
       target: { file: "src/components/Welcome.tsx" },
     });
-    const review = page.getByRole("region", { name: "Code change" });
-    await expect(review.getByRole("button", { name: "Copy for editor" })).toBeVisible();
-    await review.getByRole("button", { name: "Discard" }).click();
+    await told(page, "Moved the button “Read the docs”");
 
     // The same, without dragging.
     const count = asked.length;
@@ -1037,13 +1043,12 @@ test.describe("Canvas", () => {
     await full.getByRole("button", { name: "Move earlier" }).click();
     await expect.poll(() => asked.length).toBeGreaterThan(count);
     expect(asked.at(-1)).toMatchObject({ action: "move", position: "before" });
-    await review.getByRole("button", { name: "Discard" }).click();
 
     await full.getByRole("button", { name: "Tidy layout" }).click();
     await expect.poll(() => asked.at(-1)?.action).toBe("tidy");
   });
 
-  test("in empty space a drop goes exactly there, showing its distance from all four borders", async ({ page }) => {
+  test("with Alt a drop goes exactly there, showing its distance from all four borders", async ({ page }) => {
     const asked = await planned(page);
     await page.getByRole("button", { name: "Add element" }).click();
     await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
@@ -1054,12 +1059,14 @@ test.describe("Canvas", () => {
     const spot = { x: box.x + box.width * 0.7, y: box.y + box.height * 0.75 };
     const free = full.locator('[data-insertion="free"]');
     const button = page.getByRole("button", { name: "Button: drag it where it goes" });
+    await page.keyboard.down("Alt");
     await dragTo(page, button, spot.x, spot.y, async () => {
       await expect(free).toContainText(/(top|bottom)-\d+ (left|right)-\d+/);
       for (const side of ["top", "right", "bottom", "left"])
         await expect(full.locator(`[data-distance=${side}]`)).toHaveText(/^\d+$/);
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/free.png` });
     });
+    await page.keyboard.up("Alt");
     await expect.poll(() => asked.at(-1)?.action).toBe("element");
     expect(asked.at(-1)).toMatchObject({
       position: "inside-end",
@@ -1067,19 +1074,15 @@ test.describe("Canvas", () => {
       free: { classes: expect.stringMatching(/^absolute bottom-\S+ right-\S+$/), relative: true },
       element: { className: expect.stringContaining("absolute bottom-") },
     });
-    const review = page.getByRole("region", { name: "Code change" });
-    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✓");
-    await review.getByRole("button", { name: "Discard" }).click();
+    await told(page, "Added the Button");
     // Measuring leaves nothing behind on the page.
     await expect(page.locator('section[style*="relative"]')).toHaveCount(0);
 
-    // Alt joins the layout instead.
-    await page.keyboard.down("Alt");
+    // Without it, it joins the layout.
     await dragTo(page, button, spot.x, spot.y, async () => {
       await expect(free).toHaveCount(0);
       await expect(full.locator("[data-insertion]")).toBeVisible();
     });
-    await page.keyboard.up("Alt");
     await expect.poll(() => asked.filter((r) => r.action === "element").length).toBe(2);
     expect(asked.at(-1)!.free).toBeUndefined();
   });
@@ -1090,12 +1093,13 @@ test.describe("Canvas", () => {
     await page.getByRole("treeitem", { name: "Welcome", exact: true }).getByRole("button", { name: "Select Welcome" }).click();
     const full = page.getByRole("region", { name: "Welcome, full size" });
     const box = (await full.locator("[data-screen]").boundingBox())!;
-    const review = page.getByRole("region", { name: "Code change" });
     const tile = (name: string) => page.getByRole("button", { name: `${name}: drag it where it goes` });
 
+    await page.keyboard.down("Alt");
     await dragTo(page, tile("StatCard"), box.x + box.width * 0.6, box.y + box.height * 0.7, async () => {
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/component.png` });
     });
+    await page.keyboard.up("Alt");
     // It's on the page already, so it asks before adding a second one.
     const already = page.getByRole("alertdialog", { name: "StatCard is already on the page" });
     await already.getByRole("button", { name: "Add a copy" }).click();
@@ -1106,14 +1110,14 @@ test.describe("Canvas", () => {
       position: "inside-end",
       free: { classes: expect.stringMatching(/^absolute .* w-\S+ max-w-full$/) },
     });
-    await review.getByRole("button", { name: "Discard" }).click();
+    await told(page, "Added StatCard");
 
     await dragTo(page, tile("Stats"), box.x + box.width * 0.6, box.y + box.height * 0.7);
     await page.getByRole("alertdialog", { name: "Stats is already on the page" }).getByRole("button", { name: "Move it" }).click();
     await expect.poll(() => asked.at(-1)?.action).toBe("move");
     expect(asked.at(-1)).toMatchObject({ source: { component: "Stats" }, target: { component: "Welcome" }, label: "Stats" });
     expect(asked.at(-1)!.copy).toBeFalsy();
-    await review.getByRole("button", { name: "Discard" }).click();
+    await told(page, "Moved the Stats");
 
     // App renders Welcome, so it can't go in it.
     await dragTo(page, tile("App"), box.x + box.width * 0.6, box.y + box.height * 0.7);
@@ -1125,12 +1129,14 @@ test.describe("Canvas", () => {
     const from = (await docs.boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
+    await page.keyboard.down("Alt");
     await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.8, { steps: 8 });
     await expect(full.locator('[data-insertion="free"]')).toBeVisible();
     await page.mouse.up();
-    await expect.poll(() => asked.at(-1)?.action).toBe("move");
-    expect(asked.at(-1)).toMatchObject({ free: { classes: expect.stringMatching(/^absolute bottom-\S+ left-\S+$/) } });
-    await expect(review.getByRole("list", { name: "Checks" })).toContainText("Fits ✓");
+    await page.keyboard.up("Alt");
+    // The move before it may still be finishing: this one waits its turn.
+    await expect.poll(() => asked.at(-1)).toMatchObject({ action: "move", free: { classes: expect.stringMatching(/^absolute bottom-\S+ left-\S+$/) } });
+    await told(page, "Moved the button");
   });
 
   test("a card's menu adds a component beside it, or replaces it, without dragging", async ({ page }) => {

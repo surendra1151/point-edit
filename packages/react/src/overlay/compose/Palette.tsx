@@ -98,8 +98,8 @@ export function ElementPalette({ request, onRequest, components, onStartDrag, on
       </div>
       <p className="mt-0.5 text-[11px] text-white/50">
         {plain
-          ? "Open a card full size and drag in: it joins the layout at the nearest place."
-          : "Open a card full size and drag in: between items to join the layout, or in empty space to place it exactly there. Hold Alt/Option to switch."}
+          ? "Open a card or the whole page and drag in: it joins the layout at the blue line."
+          : "Open a card or the whole page and drag in: it joins the layout at the blue line. Hold Alt/Option to place it exactly where you drop it."}
       </p>
       <ul className="mt-2 grid grid-cols-2 gap-1.5">
         {PALETTE.map(({ kind }) => (
@@ -124,7 +124,7 @@ export function ElementPalette({ request, onRequest, components, onStartDrag, on
           ? "Next drop: the AI writes it (checked like any code change)."
           : plain
             ? "No AI: starts with the page's plain look. Describe it to have it styled like the rest of your app."
-            : "No AI: copies the look of a similar element on the page."}
+            : "No AI: your own component when you have one, else the look of a similar element."}
       </p>
       {components.length > 0 && (
         <>
@@ -212,15 +212,20 @@ function Distances({ insertion, origin }: { insertion: Insertion; origin: Rect }
 }
 
 /** Where a drop will land, drawn over a full-size view: a line between elements, or a box when going inside. */
-export function InsertionMark({ insertion, origin }: { insertion: Insertion; origin: Rect }) {
-  const { line, position, free } = insertion;
+export function InsertionMark({ insertion, origin, landing }: { insertion: Insertion; origin: Rect; /** Dropped, and on its way into the code. */ landing?: boolean }) {
+  const { line, position, free, why, refused, copies = 1 } = insertion;
+  const color = refused ? "#ef4444" : "#0ea5e9";
+  const place = free
+    ? free.classes.replace(/^absolute | max-w-full$/g, "")
+    : `${WHERE[position]} ${insertion.anchor.tagName.toLowerCase()}`;
   const flat = line.width === 0 || line.height === 0;
   const left = line.left - origin.left;
   const top = line.top - origin.top;
   const mark = (
     <div
       data-insertion={free ? "free" : position}
-      className="pointer-events-none absolute"
+      data-refused={refused ? "" : undefined}
+      className={`pointer-events-none absolute ${landing ? "animate-pulse" : ""}`}
       style={
         flat && !free
           ? {
@@ -228,7 +233,7 @@ export function InsertionMark({ insertion, origin }: { insertion: Insertion; ori
               top: top - (line.height === 0 ? 1.5 : 0),
               width: line.width || 3,
               height: line.height || 3,
-              background: "#0ea5e9",
+              background: color,
               boxShadow: "0 0 0 1px white",
               borderRadius: 2,
             }
@@ -237,16 +242,18 @@ export function InsertionMark({ insertion, origin }: { insertion: Insertion; ori
               top,
               width: line.width,
               height: line.height,
-              outline: "2px dashed #0ea5e9",
+              outline: `2px dashed ${color}`,
               outlineOffset: -2,
               background: free && "rgba(14,165,233,.18)",
             }
       }
     >
-      <span className="absolute -top-5 left-0 whitespace-nowrap rounded-sm bg-sky-500 px-1 font-mono text-[10px] leading-[14px] text-white">
-        {free
-          ? free.classes.replace(/^absolute | max-w-full$/g, "")
-          : `${WHERE[position]} ${insertion.anchor.tagName.toLowerCase()}`}
+      <span
+        className={`absolute -top-5 left-0 whitespace-nowrap rounded-sm px-1 font-mono text-[10px] leading-[14px] text-white ${refused ? "bg-red-500" : "bg-sky-500"}`}
+      >
+        {landing ? "Adding…" : refused ? why : place}
+        {!landing && !refused && copies > 1 && <b>{` · in all ${copies} places`}</b>}
+        {!landing && !refused && why && ` · ${why}`}
       </span>
     </div>
   );

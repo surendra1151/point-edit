@@ -68,12 +68,15 @@ export function countUses(ast: t.File, name: string): number {
  * A use inside a callback (a list's .map) is refused: anything put next to
  * it would repeat for every item.
  */
-export type Usage = { usage: string; nth: number; within?: { line: number; column: number } };
+export type Usage = { usage: string; nth: number; within?: { line: number; column: number }; outside?: boolean };
+/** Where an element is: by its opening tag, as in data-pe-id. `outside`: beside the list that makes it. */
+export type Point = { line: number; column: number; outside?: boolean };
 export function findUsage(
   ast: t.File,
   name: string,
   nth: number,
   within?: Usage["within"],
+  outside?: boolean,
 ): { element: t.JSXElement; slot: t.Node; inJsx: boolean } | { error: string; found?: boolean } {
   const uses: { element: t.JSXElement; slot: t.Node; inJsx: boolean }[] = [];
   const visit = (node: unknown, stack: t.Node[]) => {
@@ -112,18 +115,11 @@ export function findUsage(
   // Inside a list's .map callback: anything next to it would repeat for every item.
   let inList = false;
   walk(ast.program, (n) => {
-    if (
-      n.type === "CallExpression" &&
-      n.callee.type === "MemberExpression" &&
-      n.callee.property.type === "Identifier" &&
-      /^(map|flatMap|from)$/.test(n.callee.property.name) &&
-      n.arguments.some((a) => FUNCTIONS.has(a.type) && a.start! <= use.element.start! && a.end! >= use.element.end!)
-    ) {
-      inList = true;
-      return true;
-    }
+    if (n.type !== "CallExpression") return;
+    if (n.arguments.some((a) => FUNCTIONS.has(a.type) && perItem(a, n) && a.start! <= use.element.start! && a.end! >= use.element.end!))
+      return (inList = true);
   });
-  if (inList) {
+  if (inList && !outside) {
     return {
       found: true,
       error: `${name} is rendered in a list here, so the change would repeat for every item. Use the list's container instead.`,
@@ -194,6 +190,79 @@ export function importLine(name: string, kind: "default" | "named", from: string
   return kind === "default" ? `import ${name} from "${from}";` : `import { ${name} } from "${from}";`;
 }
 
+const isJsx = (n: t.Node | undefined): n is t.JSXElement | t.JSXFragment => n?.type === "JSXElement" || n?.type === "JSXFragment";
+
+/** A callback run once per item, as in `items.map((i) => <li />)`. */
+const perItem = (fn: t.Node, call: t.Node | undefined) =>
+  call?.type === "CallExpression" &&
+  call.arguments.includes(fn as t.Expression) &&
+  call.callee.type === "MemberExpression" &&
+  call.callee.property.type === "Identifier" &&
+  /^(?:map|flatMap|from)$/.test(call.callee.property.name);
+
+/** What's around a node, outermost first. */
+function around(ast: t.File, node: t.Node): t.Node[] {
+  let found: t.Node[] = [];
+  const visit = (at: unknown, stack: t.Node[]): boolean => {
+    if (!at || typeof at !== "object") return false;
+    if (Array.isArray(at)) return at.some((child) => visit(child, stack));
+    const n = at as t.Node;
+    if (typeof n.type !== "string" || n.start! > node.start! || n.end! < node.end!) return false;
+    if (n === node) {
+      found = stack;
+      return true;
+    }
+    return Object.keys(n).some(
+      (key) =>
+        key !== "loc" && key !== "extra" && !key.endsWith("Comments") && visit((n as unknown as Record<string, unknown>)[key], [...stack, n]),
+    );
+  };
+  visit(ast.program, []);
+  return found;
+}
+
+/**
+ * What a neighbour of `el` goes beside. In `{open && <p />}` and in one side
+ * of `a ? b : c` that's the whole expression, so the neighbour always shows.
+ * In a list's callback it's the element, so it shows once per item, unless
+ * it goes `outside` the list.
+ */
+function besideOf(ast: t.File, el: t.JSXElement, outside = false): { slot: t.Node; inJsx: boolean; perItem: boolean } {
+  const up = around(ast, el);
+  let at: t.Node = el;
+  let list = false;
+  for (let i = up.length - 1; i >= 0; i--) {
+    const holder = up[i];
+    if (isJsx(holder)) {
+      const inJsx = holder.children.includes(at as t.JSXElement);
+      return { slot: inJsx ? at : el, inJsx, perItem: list && !inJsx };
+    }
+    if (FUNCTIONS.has(holder.type)) {
+      if (!perItem(holder, up[i - 1])) break;
+      list = true;
+      if (!outside) return { slot: el, inJsx: false, perItem: true };
+    }
+    at = holder;
+  }
+  return { slot: el, inJsx: false, perItem: list };
+}
+
+/** Would a change there show once per item of a list? */
+export function repeats(code: string, file: string, target: Point | Usage | "root", position: PlacePosition): boolean {
+  if (target === "root") return false;
+  const ast = parseCode(code, file);
+  const el =
+    "usage" in target
+      ? findUsage(ast, target.usage, target.nth, target.within, true)
+      : { element: findJsxAt(ast, target.line, target.column)?.node };
+  if ("error" in el || !el.element) return false;
+  const up = around(ast, el.element);
+  const lists = up.filter((n, i) => FUNCTIONS.has(n.type) && perItem(n, up[i - 1])).length;
+  const beside = position === "before" || position === "after";
+  // Outside its own list, it can still be in another one around that.
+  return lists > (beside && target.outside ? 1 : 0);
+}
+
 const VOID = new Set(["input", "img", "hr", "br", "textarea", "select", "meta", "link", "source", "track", "wbr", "area", "col"]);
 
 const indentOf = (code: string, offset: number) => {
@@ -213,20 +282,34 @@ export function addImport(code: string, file: string, name: string, line: string
     return declared;
   });
   if (declared) return { error: `${file} already has its own ${name}. Rename the new component first.` };
+  // Another name from the same place joins its import.
+  const [, wanted, from] = /^import \{ (.+) \} from "(.+)";$/.exec(line) ?? [];
+  const same = wanted && imports.find((s) => s.source.value === from && s.importKind !== "type" && s.specifiers.some((sp) => sp.type === "ImportSpecifier"));
+  if (same) {
+    const { end } = same.specifiers.at(-1)!;
+    return { code: `${code.slice(0, end!)}, ${wanted}${code.slice(end!)}` };
+  }
   const last = imports[imports.length - 1];
   if (last?.end != null) return { code: `${code.slice(0, last.end)}\n${line}${code.slice(last.end)}` };
   return { code: `${line}\n${code}` };
 }
 
-export type Insertion = { at: number; text: string };
+/** Text to put in at an offset, in place of the next `drop` characters. */
+export type Insertion = { at: number; text: string; drop?: number };
 export const insertAll = (code: string, insertions: Insertion[]) =>
-  [...insertions].sort((x, y) => y.at - x.at).reduce((text, { at, text: add }) => text.slice(0, at) + add + text.slice(at), code);
+  [...insertions]
+    .sort((x, y) => y.at - x.at)
+    .reduce((text, { at, text: add, drop = 0 }) => text.slice(0, at) + add + text.slice(at + drop), code);
+const FRAGMENT = 'import { Fragment } from "react";';
+/** A list's items need their key on what's around them, which `<>` can't have. */
+export const withFragment = (code: string, file: string, insertions: Insertion[]) =>
+  insertions.some((i) => i.text.startsWith("<Fragment ")) ? addImport(code, file, "Fragment", FRAGMENT) : { code };
 
 /** What to insert, and where in the file, to put `jsx` before, after or inside the element at the target. */
 export function placement(
   code: string,
   file: string,
-  target: { line: number; column: number } | Usage | "root",
+  target: Point | Usage | "root",
   position: PlacePosition,
   jsx: string,
 ): Insertion[] | { error: string } {
@@ -240,15 +323,16 @@ export function placement(
   let slot: t.Node;
   let inJsx: boolean;
   if (typeof target === "object" && "usage" in target) {
-    const use = findUsage(ast, target.usage, target.nth, target.within);
+    const use = findUsage(ast, target.usage, target.nth, target.within, target.outside);
     if ("error" in use) return use;
-    ({ element: el, slot, inJsx } = use);
+    el = use.element;
   } else {
     const hit = target === "root" ? findRootJsx(ast) : findJsxAt(ast, target.line, target.column);
     if (!hit) return { error: `Couldn't find that element in ${file}. Save the file and try again.` };
-    el = slot = hit.node;
-    inJsx = hit.parent?.type === "JSXElement" || hit.parent?.type === "JSXFragment";
+    el = hit.node;
   }
+  const beside = besideOf(ast, el, target !== "root" && target.outside);
+  ({ slot, inJsx } = beside);
   const tag = jsxNameOf(el);
   const start = slot.start!;
   const end = slot.end!;
@@ -263,10 +347,18 @@ export function placement(
   }
   const before = position === "before";
   if (inJsx) return [before ? { at: start, text: `${jsx}\n${indent}` } : { at: end, text: `\n${indent}${jsx}` }];
-  // Nothing around it (a component's own root, a lone prop): siblings need a fragment.
+  // Nothing around it (a component's own root, a lone prop, a list's item): siblings need a fragment.
+  const key = beside.perItem
+    ? el.openingElement.attributes.find((a): a is t.JSXAttribute => a.type === "JSXAttribute" && a.name.name === "key")
+    : undefined;
+  const tagName = key ? "Fragment" : "";
+  const keyed = key ? ` ${code.slice(key.start!, key.end!)}` : "";
+  // The space before it goes too.
+  const from = key && /\s/.test(code[key.start! - 1]) ? key.start! - 1 : key?.start;
   return [
-    { at: start, text: `<>\n${indent}${before ? `${jsx}\n${indent}` : ""}` },
-    { at: end, text: `${before ? "" : `\n${indent}${jsx}`}\n${indent}</>` },
+    { at: start, text: `<${tagName}${keyed}>\n${indent}${before ? `${jsx}\n${indent}` : ""}` },
+    ...(key ? [{ at: from!, text: "", drop: key.end! - from! }] : []),
+    { at: end, text: `${before ? "" : `\n${indent}${jsx}`}\n${indent}</${tagName}>` },
   ];
 }
 
@@ -302,7 +394,7 @@ export function makeRelative(
 export function placeJsx(
   code: string,
   file: string,
-  target: { line: number; column: number } | Usage | "root",
+  target: Point | Usage | "root",
   position: PlacePosition,
   jsx: string,
   name?: string,
@@ -313,8 +405,8 @@ export function placeJsx(
   if ("error" in add) return add;
   const ref = relative ? makeRelative(code, file, target) : [];
   if ("error" in ref) return ref;
-  const next = insertAll(code, [...add, ...ref]);
-  return name && importText ? addImport(next, file, name, importText) : { code: next };
+  const next = withFragment(insertAll(code, [...add, ...ref]), file, add);
+  return !("error" in next) && name && importText ? addImport(next.code, file, name, importText) : next;
 }
 
 /** Drops the import of `name` when nothing in the file uses it any more. */

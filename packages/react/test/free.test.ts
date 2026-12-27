@@ -39,24 +39,24 @@ describe("dropAt", () => {
     expect(drop.gaps).toMatchObject({ top: 60, left: 20, right: 20, bottom: 340 });
   });
 
-  it("goes exactly there in empty space, measured from the nearest borders", () => {
-    const drop = dropAt(setUp(), 500, 300, rectOf, { size })!;
+  it("with Alt goes exactly there, measured from the nearest borders", () => {
+    const drop = dropAt(setUp(), 500, 300, rectOf, { size, flip: true })!;
     expect(drop.free).toMatchObject({ classes: "absolute bottom-20 right-12" });
     expect(drop.gaps).toEqual({ top: 280, right: 48, bottom: 80, left: 452 });
     expect(drop.line).toEqual({ left: 452, top: 280, width: 100, height: 40 });
   });
 
-  it("never leaves the container, and Alt switches", () => {
+  it("never leaves the container, and joins the layout without Alt", () => {
     const root = setUp();
-    expect(dropAt(root, 2, 398, rectOf, { size })!.free!.classes).toBe("absolute bottom-0 left-0");
-    expect(dropAt(root, 500, 300, rectOf, { size, flip: true })!.free).toBeUndefined();
+    expect(dropAt(root, 2, 398, rectOf, { size, flip: true })!.free!.classes).toBe("absolute bottom-0 left-0");
+    expect(dropAt(root, 500, 300, rectOf, { size })!.free).toBeUndefined();
     expect(dropAt(root, 300, 66, rectOf, { size, flip: true })!.free).toBeDefined();
   });
 
   it("gives parts that fill their container a width", () => {
     const root = setUp();
-    expect(dropAt(root, 300, 300, rectOf, { size: { w: 239, h: 40, fixed: true } })!.free!.classes).toMatch(/ w-60 max-w-full$/);
-    expect(dropAt(root, 300, 300, rectOf, { size: { w: 900, h: 40, fixed: true } })!.free!.classes).toMatch(/left-0 w-full$/);
+    expect(dropAt(root, 300, 300, rectOf, { flip: true, size: { w: 239, h: 40, fixed: true } })!.free!.classes).toMatch(/ w-60 max-w-full$/);
+    expect(dropAt(root, 300, 300, rectOf, { flip: true, size: { w: 900, h: 40, fixed: true } })!.free!.classes).toMatch(/left-0 w-full$/);
   });
 });
 

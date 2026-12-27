@@ -3,7 +3,7 @@
 Some edits are quicker by hand. Open a component [at full size](/guides/canvas#a-card-at-full-size), select a part, and change it. No AI is used.
 
 ::: warning These are written at once
-Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd> to take it back.
+Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd> to take it back, and <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> to do it again.
 :::
 
 | To | Do this |
@@ -29,7 +29,7 @@ It works with JSON, JavaScript and TypeScript language files, whichever translat
 
 ## Move parts
 
-**Move** is off at first, so nothing moves by accident. When you drag a part, its code moves too; it isn't placed by position. Its margins follow its new neighbors.
+**Move** is off at first, so nothing moves by accident. When you drag a part, its code moves too; it isn't placed by position. Its margins follow its new neighbors. It's saved as soon as you drop it; <kbd>Esc</kbd> gives up a drag.
 
 - **Copy or move…** sends a part to another component, with the imports it needs.
 - **Tidy layout** asks the AI for better spacing and order. You review that one before it's written.

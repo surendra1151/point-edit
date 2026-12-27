@@ -1,14 +1,14 @@
 import { cleanPosition, type ElementKind } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
-import { LEAF, contains, flowsAcross, insertionAt, tagged, usagesOf, type Gaps, type Insertion, type Rect } from "./elements";
+import { LEAF, contains, flowsAcross, insertionAt, tagged, usagesOf, type Carry, type Gaps, type Insertion, type Rect } from "./elements";
 
 /**
- * Placing like in a page builder. Over or between a container's items, a drop
- * joins the layout (the blue line). In its empty space, including beside an
- * item, it goes exactly there: at a distance from the container's borders,
- * on the Tailwind spacing scale, measured from the nearest side so it stays
- * put when the container grows.
+ * Placing like in a page builder. A drop joins the layout at the nearest gap
+ * (the blue line). With Alt/Option it goes exactly where it's dropped: at a
+ * distance from the container's borders, on the Tailwind spacing scale,
+ * measured from the nearest side so it stays put when the container grows.
+ * Something already placed that way stays so, except on or between items.
  */
 
 /** `fixed`: the part fills its container, so away from the flow it needs a width of its own. */
@@ -20,7 +20,9 @@ export type DropOptions = {
   from?: { x: number; y: number };
   /** The size of something new. */
   size?: DropSize;
-  /** Alt/Option: join the layout where it would be free, and the other way round. */
+  /** What something new is made of, for what HTML allows. */
+  carry?: Carry;
+  /** Alt/Option: place it freely where it would join the layout, and the other way round. */
   flip?: boolean;
 };
 
@@ -193,12 +195,12 @@ export function dropAt(
   x: number,
   y: number,
   rectOf: (el: Element) => Rect | null,
-  { moving, from, size, flip }: DropOptions = {},
+  { moving, from, size, flip, carry }: DropOptions = {},
 ): Insertion | null {
   const rootRect = rectOf(root);
   if (!rootRect) return null;
   const scale = rootRect.width / (layoutSize(root).w || 1) || 1;
-  const flow = insertionAt(root, x, y, rectOf, moving);
+  const flow = insertionAt(root, x, y, rectOf, moving, carry);
   const joined = (): Insertion | null => {
     if (!flow) return null;
     const inside = flow.position === "inside-start" || flow.position === "inside-end";
@@ -211,8 +213,8 @@ export function dropAt(
   const what = moving ? sizeOf(moving) : size;
   // Free positions are written as Tailwind classes. Without it, a drop goes to the nearest place in the layout.
   if (!what || runtimeConfig().tailwind === false) return joined();
-  const free = flow ? !onFlow(flow, x, y, rectOf, moving) : true;
-  if (free === Boolean(flip)) return joined();
+  const wasFree = moving !== undefined && isFree(moving) && !(flow && onFlow(flow, x, y, rectOf, moving));
+  if (wasFree === Boolean(flip)) return joined();
 
   let w = what.w * scale;
   const h = what.h * scale;

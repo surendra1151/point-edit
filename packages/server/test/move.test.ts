@@ -73,7 +73,7 @@ describe("moveJsx", () => {
       error: expect.stringContaining("outer element"),
     });
     expect(moveJsx(card("<li "), card("<h2>"), "after", false)).toMatchObject({
-      error: expect.stringContaining("outer element"),
+      error: expect.stringContaining("made from a list"),
     });
   });
 

@@ -124,15 +124,14 @@ export function createDesignService(
   async function answer(request: DesignRequest): Promise<DesignAnswer> {
     if (request.action === "read") return { ok: true, system: read().system };
     if (request.action === "plan") return plan(request.change);
-    if (request.action === "write" || request.action === "undo") {
+    if (request.action === "write" || request.action === "undo" || request.action === "redo") {
       if (!apply) return { ok: false, error: "Changes need the Vite dev server." };
       if (request.action === "write") {
         return writeCodeChange(apply, String(request.planId), async (file) => {
           if (!file.endsWith(".json")) await compile?.(file);
         });
       }
-      const result = apply.undo(String(request.applyId));
-      return "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result };
+      return apply.answerStep(request);
     }
     if (request.action !== "approve") return { ok: false, error: "Unknown action." };
     const { kind, name, file, approved } = request;

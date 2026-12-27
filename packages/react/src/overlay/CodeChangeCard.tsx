@@ -71,6 +71,9 @@ async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoi
   }
 }
 
+/** Writes a reviewed plan, for what needs no card. */
+export const postCode = (body: CodeEndpointRequest) => post<CodeWriteResponse>(body);
+
 const requestCodeChange = ({ target: _target, ...request }: CodeOffer) => post<CodeChangeResponse>(request);
 
 /**

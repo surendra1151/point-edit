@@ -4,7 +4,7 @@ Drag new parts into a component, and Point-and-Edit writes the code. No AI is ne
 
 <video src="/clips/elements.mp4" controls muted loop playsinline preload="metadata" aria-label="A heading, a button and a StatCard are dragged into a new component"></video>
 
-1. Open a component or a draft [at full size](/guides/canvas#a-card-at-full-size).
+1. Open a component or a draft [at full size](/guides/canvas#a-card-at-full-size), or the whole page with **Open the whole page** in the toolbar.
 2. Click **Add element**.
 3. Drag a heading, text, button, link, field, image, badge, list, divider or box to where it goes.
 
@@ -14,14 +14,19 @@ Drag new parts into a component, and Point-and-Edit writes the code. No AI is ne
 
 ## Where it lands
 
-- **Between or beside items:** a blue line shows the spot, and the element joins the layout.
-- **In empty space:** it goes exactly where you drop it, with the distances shown. These don't adjust on small screens, so use this only for things that really stand apart.
+A blue line shows the spot. The element joins the layout there, and it's saved to your file as soon as you let go.
 
-Hold <kbd>Alt</kbd>/<kbd>Option</kbd> to switch between the two.
+- **Where it can't go,** the line moves to the nearest place that works and says why. Text can't go straight into a list, for example.
+- **In a list,** the line says how many places will change. Before the first item or after the last, it goes beside the whole list.
+- **Exactly where you drop it:** hold <kbd>Alt</kbd>/<kbd>Option</kbd>. The distances are shown. These positions don't adjust on small screens, so use this only for things that really stand apart.
+
+Press <kbd>Esc</kbd> while dragging to give up. Near the edge, the view scrolls on. **Undo**, or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd>, takes a drop back; add <kbd>Shift</kbd> to put it back again.
+
+A review opens first when the change reaches several files or places, or when it doesn't fit.
 
 ## How it looks
 
-The new element copies the classes of the most similar element nearby. If you'd rather describe it, type in the panel, and the AI writes it instead.
+If your project has a component for it, such as its own Button, that's what you get. Otherwise the new element copies the classes of the most similar element nearby. If you'd rather describe it, type in the panel, and the AI writes it instead.
 
 ## The fit check
 

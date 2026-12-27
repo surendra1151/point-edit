@@ -53,11 +53,11 @@ export function needed(route: string, body: Body): Ability | null {
     case DEV_REVIEW_ENDPOINT:
       return "review";
     case DEV_CODE_ENDPOINT:
-      return action === "write" || action === "undo" ? null : "code";
+      return action === "write" || action === "undo" || action === "redo" ? null : "code";
     case DEV_DESIGN_ENDPOINT:
       return action === "plan" || action === "approve" ? "design" : null;
     case DEV_COMPOSE_ENDPOINT:
-      if (action === "list") return null;
+      if (action === "list" || action === "undo" || action === "redo") return null;
       return action === "share" ? "review" : "canvas";
     case DEV_APPLY_ENDPOINT: {
       if (action !== "plan") return null;

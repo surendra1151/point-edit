@@ -303,7 +303,7 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
     const screen = full.locator("[data-screen]");
     await expect(screen).toBeVisible();
     const box = (await screen.boundingBox())!;
-    const review = page.getByRole("region", { name: "Code change" });
+    const note = page.getByRole("status").filter({ hasText: /(?:Added|Moved|Undone)/ });
     const free = full.locator('[data-insertion="free"]');
     const gaps = async () => ({
       right: Number(await full.locator("[data-distance=right]").textContent()),
@@ -316,22 +316,23 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
         const s = button.closest("section")!.getBoundingClientRect();
         return { right: Math.round(s.right - b.right), bottom: Math.round(s.bottom - b.bottom) };
       });
-    const drop = async (fromX: number, fromY: number, x: number, y: number) => {
+    const drop = async (fromX: number, fromY: number, x: number, y: number, alt = false) => {
+      if (alt) await page.keyboard.down("Alt");
       await page.mouse.move(fromX, fromY);
       await page.mouse.down();
       await page.mouse.move(x, y, { steps: 8 });
       await expect(free).toBeVisible();
       const shown = await gaps();
+      const was = fs.readFileSync(file, "utf8");
       await page.mouse.up();
-      await review.getByRole("button", { name: "Write to Welcome.tsx" }).click();
-      await expect(review).toContainText("Written:", { timeout: 15_000 });
+      if (alt) await page.keyboard.up("Alt");
+      await expect.poll(() => fs.readFileSync(file, "utf8"), { timeout: 15_000 }).not.toBe(was);
       await expect.poll(onPage).toEqual(shown);
-      await expect(review).not.toContainText("overlap");
+      await expect(note).not.toContainText("overlap");
     };
 
     const tile = (await page.getByRole("button", { name: "Button: drag it where it goes" }).boundingBox())!;
-    await drop(tile.x + 20, tile.y + 10, box.x + box.width * 0.7, box.y + box.height * 0.6);
-    await review.getByRole("button", { name: "Done" }).click();
+    await drop(tile.x + 20, tile.y + 10, box.x + box.width * 0.7, box.y + box.height * 0.6, true);
 
     // Drag it on: its position is rewritten, not added to.
     await full.getByRole("button", { name: "Elements" }).click();
@@ -342,8 +343,8 @@ test("a part placed freely lands where the guides showed it, can be dragged on, 
     expect(code.match(/absolute/g)).toHaveLength(1);
     expect(code.match(/relative/g)).toHaveLength(1);
 
-    await review.getByRole("button", { name: "Undo" }).click();
-    await expect(review).toContainText("Undone");
+    await note.getByRole("button", { name: "Undo" }).click();
+    await expect(note).toContainText("Undone");
     expect(fs.readFileSync(file, "utf8")).not.toBe(code);
   } finally {
     if (fs.readFileSync(file, "utf8") !== before) fs.writeFileSync(file, before);

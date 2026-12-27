@@ -31,7 +31,7 @@ export type EditRequest =
   | { action: "open"; file: string; line?: number; column?: number }
   /** `revision` is the one the edit started from; `force` saves with failed checks (never with a syntax error). */
   | { action: "save"; file: string; revision: string; code: string; force?: boolean }
-  | { action: "undo"; applyId: string };
+  | { action: "undo" | "redo"; applyId: string };
 
 export type EditOpened = {
   ok: true;
@@ -74,5 +74,5 @@ export type EditResponse =
   | { ok: true; action: "draft-deleted"; applyId: string; draftId: string }
   /** It can be deleted. `keep` is why the component's own file would have to stay. */
   | { ok: true; action: "look"; keep?: string }
-  | { ok: true; action: "undo"; file: string; revision: string; updated?: Draft }
+  | { ok: true; action: "undo" | "redo"; file: string; revision: string; updated?: Draft; /** Undoing it can't be taken back. */ final?: true }
   | EditFailure;

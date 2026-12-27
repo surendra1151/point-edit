@@ -4,6 +4,19 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 ## Unreleased
 
+### Drag and drop
+
+- Dropping or moving something on the canvas is checked and saved at once. The review still opens when it changes several files, shows in several places, or doesn't fit.
+- A place HTML doesn't allow, such as text straight in a list, a button in a button or a box in a paragraph, isn't offered: the line moves to the nearest place that works and says why. The dev server refuses it too.
+- Dropped next to something a list makes, a part goes beside the whole list or into every item, and the line says which. Next to something shown on a condition, it goes outside the condition.
+- New buttons, fields, headings and so on use your project's own component when it has one.
+- **Redo:** Cmd/Ctrl+Shift+Z, or Ctrl+Y.
+- **Open the whole page** from the canvas toolbar. The view scrolls on while you drag near its edge, and Esc gives up a drag.
+- **Breaking:** a drop in empty space joins the layout. Hold Alt/Option to place it exactly where you drop it.
+- A copy gets an `id` and `name` of its own, and leaves the `ref` and `key` behind. Files with Windows line endings keep them.
+
+### Other changes
+
 - For a style change to a library's component, the AI reviewer's comments are shown as notes. It could turn down a right answer over how it thought the page would look, and then its correction too. The code checks still have to pass, and the page is still measured afterwards.
 
 ## 0.1.0-beta.3

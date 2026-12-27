@@ -15,12 +15,12 @@ import DraftPreview, { FRAME_W } from "./DraftPreview";
 import { sourceOf } from "../../inspect/componentInfo";
 import type { DropResolver } from "../FocusView";
 import { isTyping, onKeyDown } from "../../inspect/events";
-import { partAt } from "./elements";
+import { partAt, type Insertion } from "./elements";
 import { dropAt, type DropOptions } from "./free";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
-import { useZoom, ZoomControls } from "../zoom";
+import { useEdgePan, useZoom, ZoomControls } from "../zoom";
 
 /**
  * Compose on the canvas: describe a component and the AI drafts it (checked
@@ -399,6 +399,7 @@ type DraftFocusProps = {
   onClose: () => void;
   dragging?: ({ x: number; y: number } & DropOptions) | null;
   registerDrop?: (resolve: DropResolver | null) => void;
+  landing?: Insertion | null;
   tools?: PartTools;
   onMove?: (el: Element, drop: PartDrop) => void;
 };
@@ -409,7 +410,7 @@ type DraftFocusProps = {
  * usable instead (type in it, open its menus).
  */
 export function DraftFocus(props: DraftFocusProps) {
-  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, tools, onMove } = props;
+  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, landing, tools, onMove } = props;
   const HEADER = 44;
   const PAD = 24;
   const [trying, setTrying] = useState(false);
@@ -491,6 +492,7 @@ export function DraftFocus(props: DraftFocusProps) {
     onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
+  useEdgePan(zoom, { width: FRAME_W, height }, dragging ?? parts.drag, parts.shift);
   const origin = layer.current?.getBoundingClientRect();
   const outline = (el: Element | null, border: string) => {
     if (!el?.isConnected || !origin) return null;
@@ -611,7 +613,7 @@ export function DraftFocus(props: DraftFocusProps) {
                   }}
                 />
               )}
-              {insertion && origin && <InsertionMark insertion={insertion} origin={origin} />}
+              {(insertion ?? landing) && origin && <InsertionMark insertion={(insertion ?? landing)!} landing={!insertion} origin={origin} />}
             </div>
           </div>
           <ZoomControls zoom={zoom} />

@@ -20,6 +20,7 @@ Cards are live copies, drawn with your page's own styles. A component that appea
 | Fit everything | <kbd>Shift</kbd> + <kbd>1</kbd> |
 | Find a card | Type in **Find a part…** |
 | Open a component full size | Click its card |
+| Open the whole page | The window button beside the zoom |
 | See more options | Open the card's **⋯** menu |
 
 ### Three tabs
