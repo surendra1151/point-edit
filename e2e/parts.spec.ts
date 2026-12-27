@@ -103,7 +103,7 @@ test("Delete takes the selected part out of the code at once, and Cmd+Z and Undo
   await expect.poll(welcome).toBe(original);
 });
 
-test("a whole component can leave the page and keep its file; what a list makes is refused", async ({ page }) => {
+test("a whole component can leave the page and keep its file; what a list makes loses only its item", async ({ page }) => {
   await openFull(page, "Welcome");
   await page.keyboard.press("Delete");
   // Nothing happens until the warning is answered; Escape closes only that.
@@ -128,8 +128,13 @@ test("a whole component can leave the page and keep its file; what a list makes 
 
   await openFull(page, "ProjectCard");
   await page.keyboard.press("Delete");
-  await expect(status(page)).toContainText("made from a list");
-  expect(fs.readFileSync(FILES[2].file, "utf8")).toBe(FILES[2].code);
+  // The first card is Atlas's: it goes from the data, and the component stays for the others.
+  await expect(warning(page)).toContainText("the list PROJECTS in your code, which has 6 items now", { timeout: 15_000 });
+  await confirmDelete(page);
+  await expect(status(page)).toContainText("Deleted the item from PROJECTS", { timeout: 15_000 });
+  expect(fs.readFileSync(FILES[2].file, "utf8")).toBe(FILES[2].code.replace(/ *\{ name: "Atlas".*\n/, ""));
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(() => fs.readFileSync(FILES[2].file, "utf8"), { timeout: 15_000 }).toBe(FILES[2].code);
 });
 
 test("from the card's menu a component goes with its file, and Undo brings both back", async ({ page }) => {

@@ -60,7 +60,7 @@ export function locate(ast: t.File, spot: Spot): { path: NodePath; slot: NodePat
 }
 
 /** Names the JSX reads from outside itself, with where each is defined. A copy leaves its `ref` and `key` behind. */
-function reads(slot: NodePath, copy: boolean) {
+export function reads(slot: NodePath, copy: boolean) {
   const out = new Map<string, NodePath | null>();
   const add = (name: string, p: NodePath) => {
     const binding = p.scope.getBinding(name);
@@ -80,11 +80,11 @@ function reads(slot: NodePath, copy: boolean) {
   return out;
 }
 
-const moduleOf = (file: string, spec: string) =>
+export const moduleOf = (file: string, spec: string) =>
   spec.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)) : spec;
 
 /** The import a binding needs in another file, with a relative path rewritten. */
-function importFor(binding: NodePath, name: string, from: string, to: string): string | null {
+export function importFor(binding: NodePath, name: string, from: string, to: string): string | null {
   const decl = binding.parent;
   if (decl?.type !== "ImportDeclaration") return null;
   const source = moduleOf(from, decl.source.value);
@@ -101,7 +101,7 @@ function importFor(binding: NodePath, name: string, from: string, to: string): s
   return `import { ${imported === name ? name : `${imported} as ${name}`} } from "${spec}";`;
 }
 
-const list = (names: string[]) =>
+export const list = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
 /** Cuts a range, and its line when nothing else is on it. */

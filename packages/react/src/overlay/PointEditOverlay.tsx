@@ -234,6 +234,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [creating, setCreating] = useState<{ text: string; fresh?: boolean } | null>(null);
   const [chat, setChat] = useState<"open" | "busy" | null>(null);
   const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null);
+  const [settingsSlot, setSettingsSlot] = useState<HTMLElement | null>(null);
   // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
@@ -1513,6 +1514,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onCreating={() => setCreating(null)}
           onChat={setChat}
           chatSlot={chatSlot}
+          settingsSlot={settingsSlot}
           onWords={openWords}
           onSay={(text) => voiceRef.current && say(text)}
         />
@@ -1565,6 +1567,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onFix={runFix}
           onEditCode={setEditing}
           busy={thinking !== null}
+          settingsSlot={onCanvas ? setSettingsSlot : undefined}
           apply={{
             state: applyState,
             writable: keptWritable,

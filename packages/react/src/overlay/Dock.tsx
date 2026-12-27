@@ -61,6 +61,8 @@ type Props = {
   onEditCode: (source: SourceLocation) => void;
   busy: boolean;
   apply: ApplyActions;
+  /** On the canvas: where the selected part's settings go. */
+  settingsSlot?: (el: HTMLElement | null) => void;
 };
 
 const TABS: { value: DockTab; label: string }[] = [
@@ -193,9 +195,10 @@ export default function Dock({
   onEditCode,
   busy,
   apply,
+  settingsSlot,
 }: Props) {
   if (!selected) return <ChangesOnly {...{ tab, onTab, onClose, changes, onUndo, apply }} />;
-  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo, onHoverElement, onFix, onEditCode, busy, apply }} />;
+  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo, onHoverElement, onFix, onEditCode, busy, apply, settingsSlot }} />;
 }
 
 function ElementDock({
@@ -214,6 +217,7 @@ function ElementDock({
   onEditCode,
   busy,
   apply,
+  settingsSlot,
 }: Props & { selected: Element }) {
   // A preview eases in and out, so measure once more when it has come to rest.
   const [settled, setSettled] = useState(0);
@@ -301,6 +305,7 @@ function ElementDock({
             ))}
           </div>
           <p className="mt-1.5 text-[11px] text-white/50">
+            {settingsSlot && "For what you ask the AI. "}
             {scope === "component"
               ? `Edits change ${info.source ? fileName(info.source.file) : "the component"}, so all ${group.length} instances change.`
               : "Edits apply to this instance only, through its props or a className passed in."}
@@ -347,6 +352,7 @@ function ElementDock({
             </ul>
           ))}
         {tab === "inspect" && (<>
+        {settingsSlot && <div ref={settingsSlot} />}
         {info.chain.length > 0 && (
           <Section title="Component chain">
             <nav aria-label="Component chain" className="flex flex-wrap items-center gap-0.5 text-xs">

@@ -97,6 +97,11 @@ export function childTarget(el: Element): Element | null {
 
 type Fiber = {
   key?: string | null;
+  index: number;
+  stateNode: unknown;
+  child?: Fiber | null;
+  sibling?: Fiber | null;
+  alternate?: Fiber | null;
   type: unknown;
   memoizedProps: Record<string, unknown> | null;
   return: Fiber | null;
@@ -137,6 +142,37 @@ export function isListed(el: Element): boolean {
   // Up to the element it's in: the component, and any fragment or wrapper around it.
   for (let fiber = own.return; fiber && typeof fiber.type !== "string"; fiber = fiber.return) if (fiber.key != null) return true;
   return false;
+}
+
+/**
+ * The fiber the page shows now. React keeps two of each and an element can
+ * hold the older one, whose place in a list is from before the last change.
+ */
+function currentOf(fiber: Fiber): Fiber {
+  const path = [fiber];
+  while (path[0].return) path.unshift(path[0].return);
+  let now = (path[0].stateNode as { current?: Fiber } | null)?.current;
+  for (const at of path.slice(1)) {
+    let child = now?.child;
+    while (child && child !== at && child !== at.alternate) child = child.sibling;
+    if (!child) return fiber;
+    now = child;
+  }
+  return now ?? fiber;
+}
+
+/**
+ * The list item an element is, or is in: the outer element of the item, its
+ * place in the list, and the key React knows it by.
+ */
+export function listedIn(el: Element): { root: Element; index: number; key: string } | null {
+  let root = el;
+  let fiber = fiberOf(el);
+  for (let depth = 0; fiber && depth < 200; depth++, fiber = fiber.return) {
+    if (typeof fiber.type === "string" && fiber.stateNode instanceof Element) root = fiber.stateNode;
+    if (fiber.key != null) return sourceOf(root) ? { root, index: currentOf(fiber).index, key: fiber.key } : null;
+  }
+  return null;
 }
 
 /** Short, safe, one-line preview of a prop value. */

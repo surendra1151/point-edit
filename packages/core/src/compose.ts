@@ -1,4 +1,5 @@
 import type { ApplyPlan } from "./apply.js";
+import type { SettingValue } from "./edit.js";
 import type { FreePosition } from "./position.js";
 import type { CodeCheck, CodeReview } from "./source.js";
 
@@ -210,6 +211,12 @@ export type ComposeRequest =
     }
   /** The AI suggests a better layout for a component: classes and order only, reviewed like any change. */
   | { action: "tidy"; target: ComposeEnd; problems?: string[] }
+  /** One setting of a component in every place that uses it. */
+  | { action: "setting-everywhere"; target: ComposeEnd; name: string; value: SettingValue | null }
+  /** Text that every copy of a component shares, changed in one of them: it becomes a setting, filled in at `owner`. */
+  | { action: "text-here"; target: ComposeEnd; owner: ComposeEnd; from: string; to: string }
+  /** Moves the part to a component of its own. Several alike become one component; what differs is a setting. */
+  | { action: "extract"; target: ComposeEnd; also?: ComposeEnd[]; name: string }
   /** Takes back, or puts back, a change a draft-updated answer came with. */
   | { action: "undo" | "redo"; applyId: string };
 

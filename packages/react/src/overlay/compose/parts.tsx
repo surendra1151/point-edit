@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { onEscape } from "../../inspect/events";
-import { ArrowDown, ArrowUp, Copy, CopyPlus, Group, Loader2, Move, Trash2, Ungroup, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Component, Copy, CopyPlus, Group, Loader2, Move, Rows3, Trash2, Ungroup, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
 import { freeHolder } from "./free";
@@ -153,6 +153,10 @@ export type PartTools = {
   onGroup: (() => void) | null;
   /** Takes the selected container away and keeps what's in it. */
   onUngroup: (() => void) | null;
+  /** Makes a list of it, or of several alike. */
+  onRepeat: (() => void) | null;
+  /** Gives it a component of its own. */
+  onMake: (() => void) | null;
   /** Selected besides the main one. */
   more: Element[];
   /** What's selected is locked, so nothing here changes it. */
@@ -228,6 +232,16 @@ export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: bo
       {tools.onUngroup && (
         <button type="button" aria-label="Ungroup" title={`Take the container away, keep what's in it (${MOD}Shift+G)`} onClick={tools.onUngroup} className={tool}>
           <Ungroup size={13} />
+        </button>
+      )}
+      {tools.onMake && (
+        <button type="button" aria-label="Make component" title={`Make ${tools.more.length ? "one component of them" : "it a component"}, to use again`} onClick={tools.onMake} className={tool}>
+          <Component size={13} />
+        </button>
+      )}
+      {tools.onRepeat && (
+        <button type="button" aria-label="Repeat as a list" title={tools.more.length ? "Make them the items of one list" : "Repeat it as a list"} onClick={tools.onRepeat} className={tool}>
+          <Rows3 size={13} />
         </button>
       )}
       {tools.onDuplicate && (

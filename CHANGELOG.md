@@ -26,6 +26,15 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Select several parts** with Shift or Cmd/Ctrl and move, duplicate or delete them in one step, with one undo.
 - **Group** with Cmd/Ctrl+G and **ungroup** with Cmd/Ctrl+Shift+G. Ungrouping is refused when the container does something that would be lost.
 
+### Settings, lists and new components
+
+- **Settings** of the part you select on the canvas are in the inspector: a choice from a menu, a switch, text or a number. They come from the component's own types, so a library's components have them too. A value worked out in code is shown, not changed.
+- Change a setting in **only this one** or in **all N places**.
+- When text you type changes in every copy, **Only this one** in the message changes it in that place instead. The component gets a setting for it, and you review the change first.
+- **List items** made from data in your code can be changed, added, deleted and reordered on the canvas. The change goes to the data. A list that comes from a server, or is sorted or filtered in code, says what can't be done and why.
+- **Repeat as a list** makes a part a list of three, or several alike parts the items of one list.
+- **Make component** moves a part to a component in its own file. Several alike parts become one component, and what differs between them becomes its settings.
+
 ### Other changes
 
 - A component open at full size stays open when an edit or undo redraws the part you had selected.

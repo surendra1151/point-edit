@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
-import type { ComposeEnd, ComposeResponse, Draft, PartEdit, PlacePosition, WordsFound } from "@point-edit/core";
+import { useEffect, useRef, useState } from "react";
+import type { ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { lastWrite, redoLastWrite, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
-import { draftIdOf, draftRoots, instancesOf, queryTagged, sourceOf } from "../../inspect/componentInfo";
+import { draftIdOf, draftRoots, instancesOf, listedIn, queryTagged, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
 import { findWords } from "../../patch/words";
 import { ask, pageBroke } from "../editing";
@@ -68,6 +68,8 @@ type Options = {
   onDraftGone: (id: string) => void;
   /** Typed over words a language file holds. */
   onWords: (found: WordsFound, typed: string) => void;
+  /** Gives the text one place shows a value of its own there, once the shared change is undone. */
+  onOnlyHere: (el: Element, from: string, to: string) => void;
 };
 
 /** Its tag as the code has it, so an edit only goes to what the page shows. */
@@ -98,16 +100,29 @@ export type Drop = {
   settled: () => void;
 };
 
-export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone, onWords }: Options) {
+export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone, onWords, onOnlyHere }: Options) {
   /** The message that Undo goes with. */
   const [undoable, setUndoable] = useState<string | null>(null);
+  /** Text that changed in every copy, and how to change only the one that was typed in. */
+  const [offer, setOffer] = useState<{ message: string; go: () => void } | null>(null);
+  /** Goes up after each edit, done or refused, once the page shows it. */
+  const [version, setVersion] = useState(0);
+  // Written elsewhere too: a reviewed change, or the code editor.
+  useEffect(() => {
+    const again = () => setVersion((v) => v + 1);
+    window.addEventListener("pe:written", again);
+    return () => window.removeEventListener("pe:written", again);
+  }, []);
   // Writes go on the one list Cmd/Ctrl+Z works through, whatever made them.
   const remember = (applyId: string, what: string) =>
     rememberWrite({ applyId, what, endpoint: runtimeConfig().editEndpoint ?? "" });
   // One at a time, in order: each changes lines the next one counts on.
   const queue = useRef(Promise.resolve());
   const enqueue = (job: () => Promise<void>) => {
-    queue.current = queue.current.then(job).catch((err: unknown) => say(err instanceof Error ? err.message : String(err)));
+    queue.current = queue.current
+      .then(job)
+      .catch((err: unknown) => say(err instanceof Error ? err.message : String(err)))
+      .then(() => setVersion((v) => v + 1));
   };
   const show = (draft: Draft | undefined) => {
     if (draft) upsert(draft);
@@ -131,6 +146,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     settling.current = true;
     await updated(Boolean(r?.ok));
     settling.current = false;
+    setVersion((v) => v + 1);
     return Boolean(r?.ok);
   };
 
@@ -207,6 +223,14 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     });
   };
 
+  /** The list item a part is, or with `inside` is in, as the server finds it. */
+  const itemOf = (el: Element, inside = false): ListItem | undefined => {
+    const listed = listedIn(el);
+    if (!listed || (!inside && listed.root !== el)) return undefined;
+    const at = endOf(listed.root);
+    return at ? { at, index: listed.index, key: listed.key } : undefined;
+  };
+
   type Extra = {
     /** More parts, for the same change. */
     more?: Element[];
@@ -236,6 +260,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       const own = edit.do === "text" || edit.do === "size" || edit.do === "name";
       const root = componentRoot(el);
       const owner = edit.do === "text" ? endOf(root) : null;
+      const item = more.length ? undefined : itemOf(el, edit.do === "text" || edit.do === "field" || edit.do === "step");
+      const again = refind(el);
       // The same code can show up several times on the page.
       const shared = "file" in end && (own || !end.usage?.length);
       const copies = shared ? instancesOf(el.getAttribute(POINT_EDIT.attr) ?? "").length : 1;
@@ -249,6 +275,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
         also: also.length ? (also as ComposeEnd[]) : undefined,
         tag: tagOf(el),
         owner: owner && "usage" in owner && owner.usage?.length ? owner : undefined,
+        item,
         edit,
       });
       if (!r.ok || r.action !== "save") {
@@ -268,9 +295,25 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       // Before the page changes, so the selection doesn't land on whatever takes its line.
       if (edit.do === "delete" && parent) onSelect(parent);
       remember(r.applyId, what);
-      const message = [note(copies), r.note].filter(Boolean).join(" ");
+      const inList = r.list && { delete: `Deleted the item from ${r.list}.`, duplicate: `Added an item to ${r.list}.`, step: `Moved the item in ${r.list}.` }[edit.do as "delete" | "duplicate" | "step"];
+      const message = [inList || note(r.list ? 1 : copies), r.note].filter(Boolean).join(" ");
       say(message);
       setUndoable(message);
+      const one = edit.do === "text" && !r.list && !r.updated && copies > 1 && owner && "usage" in owner && owner.usage?.length && !listedIn(root) ? edit : null;
+      setOffer(
+        one && {
+          message,
+          go: () =>
+            enqueue(async () => {
+              setOffer(null);
+              if (lastWrite()?.applyId !== r.applyId) return say("Something else changed since. Undo that first.");
+              if (!(await undoNow())) return;
+              const part = again();
+              if (part) onOnlyHere(part, one.from, one.to);
+              else say("That part was just redrawn. Type the text again.");
+            }),
+        },
+      );
       show(r.updated);
       if (!r.updated && !draftIdOf(r.file)) watch(r.applyId, hadPage);
       await updated(true);
@@ -334,6 +377,10 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
 
   return {
     undoable,
+    /** "Only this one", for the message that says the text changed everywhere. */
+    offer,
+    version,
+    itemOf,
     canUndo: () => lastWrite() !== undefined,
     // With nothing left there's no need to wait for the page first.
     undo: () => (settling.current && !lastWrite() ? say("Nothing to undo.") : enqueue(async () => void (await undoNow()))),
@@ -352,15 +399,23 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
         });
       }),
     remove: (part: Element) => {
-      const component = wholeComponent(endOf(part));
+      // One item a list shows goes from the list; the component stays for the others.
+      const component = itemOf(part) ? null : wholeComponent(endOf(part));
       if (component) return removeComponent(part, component);
       const name = label(part);
       const held = freeHolder(part);
       enqueue(async () => {
         const target = part.isConnected ? endOf(held) : null;
         if (!target) return say("That part was just redrawn, or has no source tag. Select it again.");
-        const r = await ask({ action: "part", target, tag: tagOf(held), edit: { do: "delete", look: true } });
+        const item = itemOf(held);
+        const r = await ask({ action: "part", target, tag: tagOf(held), item, edit: { do: "delete", look: true } });
         if (!r.ok) return say(r.error);
+        if (r.action === "look" && r.list)
+          return onConfirm({
+            name: "this item",
+            text: `This takes the item out of the list ${r.list.name} in your code, which has ${r.list.count} ${r.list.count > 1 ? "items" : "item"} now: ${name}.`,
+            onDelete: () => run(held, { do: "delete" }, `delete the ${name}`, () => "Deleted the item."),
+          });
         // A component used in a draft: only its use there goes.
         const uses = "file" in target && target.usage?.length;
         const copies = uses ? 1 : instancesOf(held.getAttribute(POINT_EDIT.attr) ?? "").length;
@@ -431,6 +486,19 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     },
     retype: (el: Element, from: string, to: string) =>
       run(el, { do: "text", from, to }, "change the text", (n) => `Changed the text.${everywhere(n, "it changed")}`),
+    setting: (part: Element, name: string, value: SettingValue | null) =>
+      run(part, { do: "setting", name, value }, `set ${name}`, (n) => `${value === null ? `Took ${name} away` : `Set ${name} to ${JSON.stringify(value)}`}.${everywhere(n, "it changed")}`),
+    field: (part: Element, name: string, value: SettingValue | null) => run(part, { do: "field", name, value }, `change ${name} of a list item`, () => `Changed ${name} of this item.`),
+    stepItem: (part: Element, by: number) => {
+      const name = label(part);
+      const find = refind(part);
+      run(part, { do: "step", by }, `move the ${name} in its list`, () => "Moved the item.", { then: find });
+    },
+    repeat: (parts: Element[]) => {
+      const [first, ...more] = parts;
+      const n = parts.length;
+      run(first, { do: "repeat" }, n > 1 ? `make a list of ${n} parts` : `repeat the ${label(first)}`, () => (n > 1 ? `The ${n} parts are one list now. Its items are in the code above the component.` : `Repeated the ${label(first)} 3 times, as a list. Change each one here, or add and delete items.`), { more });
+    },
     resize: (part: Element, { add, remove, label: size }: Resize) => {
       if (!add.length && !remove.length) return;
       const name = label(part);

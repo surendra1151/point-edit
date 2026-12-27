@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppWindow, ChevronRight, EyeOff, MoreHorizontal, Layers as LayersIcon, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, type ComposeEnd, type ComposeSpot, type Draft, type ElementKind, type PlacePosition, type WordsFound } from "@point-edit/core";
+import { atPosition, LAYER_ATTR, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -68,6 +68,8 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
  */
 
 // Loads when the Design system tab is opened.
+const SettingsPanel = later(() => import("./compose/SettingsPanel"));
+const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
 const DesignView = later(
   () => import("./design/DesignView"),
   <p role="status" className="absolute inset-0 grid place-items-center bg-[#18181b] text-xs text-white/60">
@@ -98,6 +100,8 @@ type Props = {
   onChat: (state: "open" | "busy" | null) => void;
   /** Where in the command bar the conversation shows. */
   chatSlot: HTMLElement | null;
+  /** Where in the inspector the selected part's settings show. */
+  settingsSlot: HTMLElement | null;
   /** Words typed over that a language file holds. */
   onWords: (found: WordsFound, typed: string) => void;
   /** Reads an answer aloud, when voice is on. */
@@ -324,6 +328,7 @@ export default function Canvas({
   onCreating,
   onChat,
   chatSlot,
+  settingsSlot,
   onSay,
   onWords,
 }: Props) {
@@ -836,6 +841,16 @@ export default function Canvas({
     };
   };
 
+  /** How many places an item goes earlier or later when it's dropped by another of its list; null when it isn't. */
+  const withinList = (el: Element, anchor: Element, position: PlacePosition): number | null => {
+    if (el === anchor || el.parentElement !== anchor.parentElement || (position !== "before" && position !== "after")) return null;
+    if (el.getAttribute(POINT_EDIT.attr) !== anchor.getAttribute(POINT_EDIT.attr)) return null;
+    const [from, there] = [edits.itemOf(el), edits.itemOf(anchor)];
+    if (!from || !there) return null;
+    const to = there.index + (position === "after" ? 1 : 0);
+    return (to > from.index ? to - 1 : to) - from.index;
+  };
+
   /** Moves or copies an existing element: the JSX goes where the line showed, with spacing that fits there. */
   const moveElement = async (
     el: Element,
@@ -843,6 +858,8 @@ export default function Canvas({
     options: { copy?: boolean; request?: string; label?: string } = {},
   ) => {
     const { copy, request } = options;
+    const by = copy ? null : withinList(el, drop.anchor, drop.position);
+    if (by !== null) return by ? edits.stepItem(el, by) : setNote("It's already there.");
     if (drop.refused) return setNote(`${drop.why}. Try another place.`);
     const source = endOf(el);
     const target = endOf(drop.anchor);
@@ -947,11 +964,49 @@ export default function Canvas({
     say: setNote,
     onConfirm: setDeletion,
     onWords,
+    onOnlyHere: (el, from, to) =>
+      change(
+        el,
+        (part) => {
+          const [target, owner] = [endOf(part), endOf(componentRoot(part))];
+          return target && owner ? { action: "text-here", target: strip(target), owner: strip(owner), from, to } : null;
+        },
+        `change “${from.slice(0, 40)}” in one place`,
+        "Changed the text only here.",
+      ),
     onDraftGone: (id) => {
       forget(id);
       setDraftOpen((open) => (open === id ? null : open));
     },
   });
+  /** A change to the code that can go over several files: those are looked at before they're written. */
+  const change = (el: Element, request: (el: Element) => ComposeRequest | null, what: string, done: string) => {
+    setNote(null);
+    const job = measured(componentRoot(el), null);
+    edits.drop(el, {
+      plan: async (part) => {
+        const body = request(part);
+        return body ? compose(body) : { ok: false, error: "That part has no source tag, so its code can't be changed." };
+      },
+      what,
+      done,
+      after: job.afterWrite,
+      settled: () => {},
+      review: (plan) => review(plan.file, async () => plan, job),
+    });
+  };
+  /** Parts that get a component of their own, once it has a name. */
+  const [making, setMaking] = useState<Element[] | null>(null);
+  const makeComponent = ([first, ...rest]: Element[], name: string) =>
+    change(
+      first,
+      (part) => {
+        const [target, ...also] = [part, ...rest].map((e) => (e.isConnected ? endOf(e) : null));
+        return target && also.every(Boolean) ? { action: "extract", target: strip(target), also: also.map((e) => strip(e!)), name } : null;
+      },
+      `make the component ${name}`,
+      `Made ${name}. It's under Components now, to use again.`,
+    );
   /** The outer element of what the page starts from: nothing on the page renders it, so it can't go. */
   const isPageRoot = (el: Element) => !taggedAt(el.parentElement) && !draftIdOf(sourceOf(el)?.file);
 
@@ -1183,6 +1238,8 @@ export default function Canvas({
       locked,
       onGroup: inside && !locked ? () => edits.group(all, check()) : null,
       onUngroup: inside && !locked && !several && canUngroup(part!) && !usagesOf(part!) ? () => edits.ungroup(part!, check()) : null,
+      onRepeat: loose && (several || !edits.itemOf(part!)) ? () => edits.repeat(all) : null,
+      onMake: inside && !locked && !draft && !(usagesOf(part!) && !several) ? () => setMaking(all) : null,
       onDuplicate: loose ? () => (several ? edits.duplicateAll(all) : edits.duplicate(part!)) : null,
       onDelete: draft && !inside ? () => edits.removeDraft(draft) : loose ? () => (several ? edits.removeAll(all) : edits.remove(part!)) : null,
       whole: inside ? null : (draft?.name ?? (root && usagesOf(root) ? sourceOf(root)!.component : null) ?? null),
@@ -1193,7 +1250,9 @@ export default function Canvas({
       canStep: (by) => Boolean(inside && !locked && !several && !isPlacedFreely(part!) && stepFrom(part!, by)),
       onStep: (by) => {
         const to = stepFrom(part!, by);
-        if (to && root) void moveElement(part!, { ...to, scope: root });
+        const places = to && withinList(part!, to.anchor, to.position);
+        if (places) edits.stepItem(part!, places);
+        else if (to && root) void moveElement(part!, { ...to, scope: root });
       },
       onSend: inside && !locked && !several ? (e) => openMenu(e, part!, nameOf(part!).replace(/^the /, ""), ["copy", "move"]) : null,
       onTidy: () => root && void tidy(root),
@@ -1480,7 +1539,12 @@ export default function Canvas({
   }, [reveal, shownDrafts]);
   const [draftOpen, setDraftOpen] = useState<string | null>(null);
   const openDraft = draftOpen ? shownDrafts.find((d) => d.id === draftOpen) : undefined;
-  const focusCard = focus ? byKey.get(focus.key) : undefined;
+  // A card goes by its line, which moves when code is added above it: then it's the one that has the element.
+  const cardOf = (key: string, el: Element) => {
+    const own = byKey.get(key);
+    return own?.node.elements.includes(el) ? own : ([...byKey.values()].find(({ node }) => node.elements.includes(el)) ?? own);
+  };
+  const focusCard = focus ? cardOf(focus.key, focus.el) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
   zoomsPreview.current = Boolean((focusCard && focusEl) || openDraft);
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
@@ -1503,7 +1567,7 @@ export default function Canvas({
         ? toolsFor(layerRoot)
         : undefined;
   useEffect(() => {
-    if (deletion || sharing) return;
+    if (deletion || sharing || making) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1532,6 +1596,28 @@ export default function Canvas({
     };
     return onKeyDown(onKey);
   });
+
+  const settable = composeOn && mode !== "design" ? taggedAt(selected) : null;
+  const settableEnd = settable && endOf(settable);
+  const settingsPart = settableEnd && (
+    <SettingsPanel
+      target={{ ...strip(settableEnd), ...("file" in settableEnd && !settableEnd.usage?.length && { tag: drawnBy(settable) ?? settable.tagName.toLowerCase() }) }}
+      item={edits.itemOf(settable, true)}
+      version={edits.version}
+      locked={lockedAt(settable) ? IS_LOCKED : undefined}
+      onSetting={(name, value, everywhere) =>
+        everywhere
+          ? change(settable, (el) => ({ action: "setting-everywhere", target: strip(endOf(el) ?? settableEnd), name, value }), `set ${name} everywhere`, `Set ${name} in every place.`)
+          : edits.setting(settable, name, value)
+      }
+      onField={(name, value) => edits.field(settable, name, value)}
+      onItem={
+        edits.itemOf(settable)
+          ? { step: (by) => edits.stepItem(settable, by), add: () => edits.duplicate(settable), remove: () => edits.remove(settable) }
+          : null
+      }
+    />
+  );
 
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
   const grid = 24 * view.k;
@@ -1921,6 +2007,15 @@ export default function Canvas({
           />,
           chatSlot,
         )}
+      {making && (
+        <MakeComponent
+          parts={making.length}
+          suggested={(making[0].getAttribute(LAYER_ATTR) ?? "").replace(/[^\w ]/g, "").replace(/(?:^| +)(\w)/g, (_, c: string) => c.toUpperCase())}
+          onMake={(name) => makeComponent(making, name)}
+          onClose={() => setMaking(null)}
+        />
+      )}
+      {settingsPart && settingsSlot && createPortal(settingsPart, settingsSlot)}
       {layers && mode !== "design" && (
         <Layers
           root={layerRoot ?? null}
@@ -2097,6 +2192,11 @@ export default function Canvas({
           {note === edits.undoable && (
             <button type="button" onClick={edits.undo} className="ml-2 font-semibold text-amber-300 hover:text-amber-200">
               Undo
+            </button>
+          )}
+          {note === edits.offer?.message && (
+            <button type="button" onClick={edits.offer.go} title="Undo that, and change it in this place only" className="ml-2 font-semibold text-amber-300 hover:text-amber-200">
+              Only this one
             </button>
           )}
           <button

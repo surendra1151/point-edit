@@ -17,6 +17,28 @@ export type GroupLayout = {
   reverse?: boolean;
 };
 
+export type SettingValue = string | number | boolean;
+
+/** Something a component (or an HTML element) can be told where it's used. */
+export type Setting = {
+  name: string;
+  /** "code" can only be read here: a function, an object, something worked out. */
+  kind: "text" | "number" | "boolean" | "choice" | "code";
+  /** For "choice", all there are; for "text", ones to suggest. */
+  choices?: SettingValue[];
+  required?: boolean;
+  /** What it is when nothing is set. */
+  default?: SettingValue;
+  /** As set here. */
+  value?: SettingValue;
+  /** Set here by code, such as `user.name`. */
+  code?: string;
+  note?: string;
+};
+
+/** One item of a list on the page: the element that shows it, and React's key for it. */
+export type ListItem = { at: ComposeEnd; index: number; key?: string };
+
 /** A change made right on the preview, written at once (and undoable). */
 export type PartEdit =
   /**
@@ -38,15 +60,26 @@ export type PartEdit =
   /** The layer's name; empty takes it away. */
   | { do: "name"; name: string }
   /** Several parts at once, in their order. One goes through compose's `move`. */
-  | { do: "move"; to: ComposeEnd; position: PlacePosition; spacing?: string };
+  | { do: "move"; to: ComposeEnd; position: PlacePosition; spacing?: string }
+  /** One setting where the component is used; null takes it away, so its default counts. */
+  | { do: "setting"; name: string; value: SettingValue | null }
+  /** One value of the `item` in the list's data. */
+  | { do: "field"; name: string; value: SettingValue | null }
+  /** The `item` some places earlier (less than 0) or later in its list. */
+  | { do: "step"; by: number }
+  /** Makes a list of the part: its texts become data, `count` times. Several alike become its items. */
+  | { do: "repeat"; count?: number };
 
 export type EditRequest =
   /**
    * `tag` is what the page shows at `target`, to notice a file that moved on.
    * `owner` is the component it's in: text passed to it is changed there.
    * `also` are more parts to delete, duplicate, group or move in the same change.
+   * `item` is the list item it is (or, for text, is in): the change goes to the list's data.
    */
-  | { action: "part"; target: ComposeEnd; also?: ComposeEnd[]; tag?: string; owner?: ComposeEnd; edit: PartEdit }
+  | { action: "part"; target: ComposeEnd; also?: ComposeEnd[]; tag?: string; owner?: ComposeEnd; item?: ListItem; edit: PartEdit }
+  /** What can be set on the part. */
+  | { action: "settings"; target: ComposeEnd; item?: ListItem }
   /** The whole file, and where the element at line/column and its component are in it. */
   | { action: "open"; file: string; line?: number; column?: number }
   /** `revision` is the one the edit started from; `force` saves with failed checks (never with a syntax error). */
@@ -66,6 +99,18 @@ export type EditOpened = {
   element?: LineRange;
   /** Set when the file is a draft's. */
   draft?: { id: string; name: string; file: string };
+};
+
+export type PartSettings = {
+  /** The component's name, or the HTML tag. */
+  of: string;
+  settings: Setting[];
+  /** How many places in the code use the component. */
+  places: number;
+  /** It's one item of a list, and these are that item's own values. */
+  item?: { list: string; index: number; count: number; fields: Setting[] };
+  /** It's in a list whose items can't be changed from here, and why. */
+  why?: string;
 };
 
 export type EditFailure =
@@ -89,10 +134,14 @@ export type EditResponse =
       applyId?: string;
       updated?: Draft;
       note?: string;
+      /** It changed an item of this list, and not the code that shows it. */
+      list?: string;
     }
   /** The draft was deleted; undo brings it back. */
   | { ok: true; action: "draft-deleted"; applyId: string; draftId: string }
   /** It can be deleted. `keep` is why the component's own file would have to stay. */
-  | { ok: true; action: "look"; keep?: string }
+  /** `list` is the one it's an item of, and how many that has. */
+  | { ok: true; action: "look"; keep?: string; list?: { name: string; count: number } }
+  | ({ ok: true; action: "settings" } & PartSettings)
   | { ok: true; action: "undo" | "redo"; file: string; revision: string; updated?: Draft; /** Undoing it can't be taken back. */ final?: true }
   | EditFailure;
