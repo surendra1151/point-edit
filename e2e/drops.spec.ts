@@ -67,6 +67,8 @@ test("a drop is in the code at once, survives a reload, and undoes and redoes", 
 
   await page.reload();
   await expect(page.getByRole("button", { name: "New button" }).first()).toBeAttached(saved);
+  // The app is drawn before Dev Mode, which hears the keys.
+  await expect(page.getByRole("button", { name: "Add element" })).toBeVisible(saved);
   await page.locator("body").press("ControlOrMeta+z");
   await expect.poll(welcome, saved).toBe(original);
   await expect(status(page)).toContainText("Undone");
