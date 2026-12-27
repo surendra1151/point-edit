@@ -108,6 +108,8 @@ npm install -D @point-edit/vite-plugin@beta
 npm install @point-edit/react@beta
 ```
 
+Restart the dev server afterwards. The [changelog](https://github.com/surendra1151/point-edit/blob/main/CHANGELOG.md) says what's new, and whether there's anything to do first.
+
 ## Remove
 
 Undo the two edits above, then:

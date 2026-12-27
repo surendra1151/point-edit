@@ -1,16 +1,24 @@
-# Point-and-Edit 0.1.0-beta.2
+# Point-and-Edit 0.1.0-beta.3
 
 Point-and-Edit is an MIT-licensed visual editor for existing React and Vite apps. Select an element in the browser, see the component that rendered it and diagnose a layout problem. Preview a fix and review the source change in Git.
 
-Update to this version if you use TypeScript 7. In the first beta, edits on the canvas failed there.
+This beta works with your component library, edits translated text, and checks AI-made components before you see them.
+
+## New
+
+- **Component libraries.** Select the parts that Mantine, Chakra, MUI, Ant Design or any other library draws. Keep a style change and choose **Write with AI**: it's written with that component's own options, and the page is measured afterwards.
+- **Translated text.** Type over text that's kept in language files, on the page or the canvas. You see every file that changes before it's written.
+- **AI components that fit.** The AI writes from your own components, library, theme and data. Each new component is checked and tried in a real browser first.
+- **Code changes that know your project.** The AI sees what a component is connected to, and the hooks, stores and pages your files share.
+- **Backup models.** Add up to two, from the same provider or another.
 
 ## Fixed
 
-- Edits work in apps with TypeScript 7.1, which new Vite apps can install.
-- In apps made from Vite's template, adding an element is no longer refused, and real type errors are caught.
-- In a draft, elements and components can go before or after one of your own components.
-- The hover outline goes away when the pointer leaves the page.
-- In the change review, the red and green rows reach the end of long lines.
+- Canvas previews match the page in more projects, with dark themes and library themes.
+- Dev Mode works beside open dialogs, and opens in apps that redraw all the time.
+- Two causes of the dev server not starting: another version of the MCP library, and a Vite config loaded as CommonJS.
+
+The [changelog](https://github.com/surendra1151/point-edit/blob/main/CHANGELOG.md) has the full list.
 
 ## Update
 
@@ -20,6 +28,14 @@ Keep all Point-and-Edit packages on the same version.
 npm install -D @point-edit/vite-plugin@beta
 npm install @point-edit/react@beta
 ```
+
+New AI components are tried in Chromium. Install it once:
+
+```sh
+npx playwright install chromium
+```
+
+A key in `GROQ_API_KEY` still works. The new name is `POINT_EDIT_API_KEY`.
 
 There is no stable version yet, so npm also gives a beta to installs that name no version. Use the explicit beta channel.
 
@@ -38,7 +54,7 @@ Press **Shift+D**, then **C** to select a live element. Try the [Tailwind exampl
 
 ## What to expect
 
-- The setup CLI handles common single-root JSX and TSX apps. Use [manual installation](https://surendra1151.github.io/point-edit/#install) for custom layouts.
+- The setup CLI handles common single-root JSX and TSX apps. Use [manual installation](https://surendra1151.github.io/point-edit/start/install#set-it-up-by-hand) for custom layouts.
 - Draft components, inspect shared styles and prepare changes for review. Direct canvas edits can write immediately. Undo history expires when the dev server restarts.
 - This beta targets trusted local development. Default production builds exclude the overlay. Keep opt-in review builds private.
 - Tested installation matrix: React 18 and 19 with Vite 5 through 8 using npm on Node 22. AI and coding-agent browser tests use stand-ins.
