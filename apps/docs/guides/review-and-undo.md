@@ -38,7 +38,7 @@ A library draws its own `<Button>`, so there's no class or CSS of yours to chang
 
 1. Preview the change and keep it.
 2. In **Changes**, click **Write with AI**.
-3. Check the diff. Only the options of that one component change, such as `p="md"` or `radius="lg"`.
+3. Check the diff. Only the options of that one component change, such as `p="md"` or `radius="lg"`. The AI reviewer's comments are advice here: they don't stop the change.
 4. Click **Write**. The page is measured, and you're told if it doesn't come to what you kept.
 
 If something is off, **Try another way** takes the change back and asks the AI again, with what the page showed.

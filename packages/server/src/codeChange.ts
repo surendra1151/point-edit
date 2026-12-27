@@ -230,7 +230,7 @@ export async function suggestCodeChange(
     }
 
     const diff = unifiedDiff(request.file, before, after, 4).diff;
-    const review: CodeReview = await reviewChange((config.reviewer && resolveReviewer(config, 90_000)) || provider, {
+    const found: CodeReview = await reviewChange((config.reviewer && resolveReviewer(config, 90_000)) || provider, {
       request: request.request,
       file: request.file,
       diff,
@@ -239,7 +239,10 @@ export async function suggestCodeChange(
       // Skipped without TypeScript or its types. Then the reviewer is all there is.
       typed: checks.some((c) => c.id === "types" && c.status === "pass"),
     });
-    if (review.verdict === "unavailable")
+    // How a component comes out is measured on the page afterwards. Guessing it from the diff, the reviewer turned
+    // down right answers, and then their corrections. For these it advises.
+    const review: CodeReview = options ? { ...found, issues: found.issues.map((i) => ({ ...i, severity: "warning" as const })) } : found;
+    if (review.verdict === "unavailable" && !options)
       return accepted?.() ?? { ok: false as const, error: review.issues[0]?.message ?? "Review unavailable. No change was planned.", checks, attempts: attempt };
     const blocking = review.issues.filter((i) => i.severity === "error");
     if (blocking.length && attempt < MAX_ATTEMPTS) {

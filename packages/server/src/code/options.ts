@@ -83,7 +83,7 @@ export function wantedText({ tag, styles, addClasses, removeClasses }: OptionCha
   const rows = styles.map(({ property, value, from, to, same }) =>
     [
       // "24px; now 0px" was read as "make it 0px now".
-      from ? `${property}: from ${from} to ${value}` : `${property}: ${value}`,
+      !from ? `${property}: ${value}` : from === (to ?? value) ? `${property}: ${value}, as it is now` : `${property}: from ${from} to ${value}`,
       to && to !== value ? ` (which is ${to})` : "",
       same?.length ? `. In this app's theme, ${same.join(" and ")} ${same.length > 1 ? "come" : "comes"} to ${value} too` : "",
     ].join(""),
