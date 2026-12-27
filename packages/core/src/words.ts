@@ -56,7 +56,7 @@ export type WordsRequest =
     }
   | { action: "translate"; key: string; from: { language?: string; was: string; now: string }; to: { language?: string; was: string }[] }
   | { action: "write"; changes: WordsChange[] }
-  | { action: "undo"; applyId: string };
+  | { action: "undo" | "redo"; applyId: string };
 
 export type WordsResponse =
   /** `why`: the text is a translation, but can't be changed here. Without it, no language file has it. */
@@ -64,7 +64,7 @@ export type WordsResponse =
   /** In the order asked. Null where the model gave nothing usable. */
   | { ok: true; action: "translate"; texts: (string | null)[]; model: string }
   | { ok: true; action: "write"; applyId: string; files: string[] }
-  | { ok: true; action: "undo"; files: string[] }
+  | { ok: true; action: "undo" | "redo"; files: string[] }
   | { ok: false; error: string; again?: boolean };
 
 /** What a language file leaves open for a value: `{{count}}`, `{name}`, `%{name}`, `%(name)s`, `%s`. */

@@ -55,34 +55,44 @@ export function wheelFactor(e: Pick<WheelEvent, "deltaY" | "deltaMode" | "ctrlKe
   return Math.min(1.5, Math.max(1 / 1.5, Math.exp(-px * (e.ctrlKey && Math.abs(px) < 50 ? 0.01 : 0.002))));
 }
 
+/** A long page fitted whole is too small to work on: as wide as the frame instead, from the top. Null when it fits well. */
+export function readableView(content: Size, frame: Size, pad: number): View | null {
+  const whole = fitView(content, frame, pad);
+  const wide = fitView({ ...content, height: 1 }, frame, pad);
+  return whole.scale < 0.5 && wide.scale > whole.scale * 1.5 ? { ...wide, y: pad } : null;
+}
+
 type Options = {
   content: Size;
   frame: Size;
   pad: number;
   /** Fit against the top instead of the middle. */
   top?: boolean;
+  /** Start a long one readable, instead of all of it. */
+  long?: boolean;
   /** A new one starts fitted again. */
   id: unknown;
   /** The content is being used, not edited: the wheel moves around, and zooms only with Ctrl/Cmd. */
   using?: boolean;
 };
 
-export function useZoom({ content, frame, pad, top, id, using }: Options) {
+export function useZoom({ content, frame, pad, top, long, id, using }: Options) {
   const fitted = useMemo(
     () => fitView(content, frame, pad, top),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [content.width, content.height, frame.width, frame.height, pad, top],
   );
+  const start = (long && readableView(content, frame, pad)) || fitted;
   const [own, setOwn] = useState<View | null>(null);
   useLayoutEffect(() => setOwn(null), [id]);
-  const view = own ? keepInFrame(own, content, frame) : fitted;
+  const view = own ? keepInFrame(own, content, frame) : start;
 
-  const now = useRef({ fitted, content, frame, using });
-  now.current = { fitted, content, frame, using };
+  const now = useRef({ fitted, start, content, frame, using });
+  now.current = { fitted, start, content, frame, using };
   const change = useCallback((next: (v: View) => View) => {
     setOwn((v) => {
-      const { fitted, content, frame } = now.current;
-      return keepInFrame(next(v ? keepInFrame(v, content, frame) : fitted), content, frame);
+      const { start, content, frame } = now.current;
+      return keepInFrame(next(v ? keepInFrame(v, content, frame) : start), content, frame);
     });
   }, []);
   const by = useCallback(
@@ -93,7 +103,7 @@ export function useZoom({ content, frame, pad, top, id, using }: Options) {
       }),
     [change],
   );
-  const fit = useCallback(() => setOwn(null), []);
+  const fit = useCallback(() => setOwn(now.current.start === now.current.fitted ? null : now.current.fitted), []);
   const pan = useCallback((dx: number, dy: number) => change((v) => ({ ...v, x: v.x + dx, y: v.y + dy })), [change]);
 
   const body = useRef<HTMLDivElement | null>(null);
@@ -146,7 +156,7 @@ export function useZoom({ content, frame, pad, top, id, using }: Options) {
   };
   return {
     ...view,
-    fitted: own === null,
+    fitted: view === fitted || (own !== null && own.scale === fitted.scale && own.x === fitted.x && own.y === fitted.y),
     by,
     fit,
     pan,
@@ -182,6 +192,38 @@ export function useZoom({ content, frame, pad, top, id, using }: Options) {
     /** Says what a press would do now; parts keep their own cursor otherwise. */
     cursor: moving ? "cursor-grabbing" : space ? "cursor-grab" : "",
   };
+}
+
+/** How close to the frame's edge a drag starts moving the view, and the most it moves each frame. */
+const EDGE = 44;
+const FASTEST = 16;
+
+/** While something is dragged near the frame's edge, the view moves on that way, as long as there's more to see. */
+export function useEdgePan(zoom: ReturnType<typeof useZoom>, content: Size, at: { x: number; y: number } | null | undefined, onPan?: (dx: number, dy: number) => void) {
+  const now = useRef({ zoom, content, at, onPan });
+  now.current = { zoom, content, at, onPan };
+  const active = Boolean(at);
+  useEffect(() => {
+    if (!active) return;
+    let frame = 0;
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      const { zoom, content, at, onPan } = now.current;
+      const r = zoom.frameProps.ref.current?.getBoundingClientRect();
+      if (!r || !at || at.x < r.left || at.x > r.right || at.y < r.top || at.y > r.bottom) return;
+      const speed = (gap: number, more: number) => (gap < EDGE && more > 0 ? Math.min(more, Math.ceil(((EDGE - gap) / EDGE) * FASTEST)) : 0);
+      const room = 8;
+      const along = (from: number, to: number, start: number, size: number) =>
+        speed(from, room - start) - speed(to, start + size + room - (from + to));
+      const dx = along(at.x - r.left, r.right - at.x, zoom.x, content.width * zoom.scale);
+      const dy = along(at.y - r.top, r.bottom - at.y, zoom.y, content.height * zoom.scale);
+      if (!dx && !dy) return;
+      zoom.pan(dx, dy);
+      onPan?.(dx, dy);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
 }
 
 const button = "rounded p-1.5 text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-35";

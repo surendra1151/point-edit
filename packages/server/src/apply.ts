@@ -39,6 +39,10 @@ const readOrNull = (file: string) => {
   }
 };
 
+/** New text with the file's own line endings, so a change never mixes two kinds. */
+const endingsOf = (before: string, after: string) =>
+  before.includes("\r\n") && !/(?:^|[^\r])\n/.test(before) ? after.replace(/\r?\n/g, "\r\n") : after;
+
 const JSX_FILE = /\.[jt]sx$/;
 const MAX_KEPT = 20;
 /** More than the overlay lists (30 a tab), so an undo it offers is still here. */
@@ -84,6 +88,7 @@ export type ApplyService = ReturnType<typeof createApplyService>;
 export function createApplyService(root: string, onWrite?: (changes: FileChange[]) => void) {
   const plans = new Map<string, { at: number; changes: FileChange[] }>();
   const applied = new Map<string, FileChange[]>();
+  const undone = new Map<string, FileChange[]>();
 
   function plan(edits: SourceEdit[], dry = false): ApplyPlan {
     const outcomes: EditOutcome[] = [];
@@ -119,12 +124,13 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
   }
 
   /** A plan for a whole new file (an AI code change), reviewed and written like any other plan. */
-  function planRewrite(file: string, after: string, expected?: string): ApplyPlan | { error: string } {
+  function planRewrite(file: string, code: string, expected?: string): ApplyPlan | { error: string } {
     const absolute = resolveProjectFile(root, file);
     if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
     const before = readOrNull(absolute);
     if (before === null) return { error: `Couldn't read ${file}.` };
     if (expected !== undefined && expected !== before) return { error: `${file} changed during generation. Retry with the latest source.` };
+    const after = endingsOf(before, code);
     if (before === after) return { error: "The AI returned the file unchanged." };
     const planId = randomUUID();
     remember(plans, planId, { at: Date.now(), changes: [{ absolute, file, before, after }] });
@@ -138,7 +144,7 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
    */
   function planFiles(entries: { file: string; after: string | null; create?: boolean; expected?: string }[]): ApplyPlan | { error: string } {
     const changes: FileChange[] = [];
-    for (const { file, after, create, expected } of entries) {
+    for (const { file, after: code, create, expected } of entries) {
       const absolute = resolveProjectFile(root, file);
       if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
       if (
@@ -153,6 +159,7 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
       if (expected !== undefined && expected !== before) return { error: `${file} changed during generation. Retry with the latest source.` };
       if (create && before !== null) return { error: `${file} already exists. Pick another name.` };
       if (!create && before === null) return { error: `Couldn't read ${file}.` };
+      const after = before !== null && code !== null ? endingsOf(before, code) : code;
       if (before === after) continue;
       changes.push({ absolute, file, before, after });
     }
@@ -223,19 +230,25 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
     return { applyId, files: changes.map((c) => ({ file: c.file, ...unifiedDiff(c.file, c.before ?? "", c.after ?? "") })) };
   }
 
-  function undo(applyId: string): { files: string[] } | { error: string; again?: boolean } {
-    const changes = applied.get(applyId);
-    if (!changes) return { error: "Nothing to undo for that apply (the dev server may have restarted)." };
+  /** Takes an apply back, or puts it back after that. Only while the files are as this left them. */
+  function step(action: "undo" | "redo", applyId: string): { files: string[] } | { error: string; again?: boolean } {
+    const [from, to] = action === "undo" ? (["after", "before"] as const) : (["before", "after"] as const);
+    const [held, next] = action === "undo" ? [applied, undone] : [undone, applied];
+    const changes = held.get(applyId);
+    if (!changes) return { error: `Nothing to ${action} for that apply (the dev server may have restarted).` };
     for (const change of changes) {
-      const current = readOrNull(change.absolute);
-      if (current !== change.after) return { error: `${change.file} was edited after applying, so undo it in your editor.` };
+      if (readOrNull(change.absolute) !== change[from])
+        return { error: `${change.file} was edited ${action === "undo" ? "after applying, so undo it in your editor" : "since, so it can't be put back"}.` };
     }
-    const failed = put(changes, "after", "before");
-    if (failed) return { error: `Nothing was undone: ${failed}. Fix that, then undo again.`, again: true };
-    onWrite?.(changes.map((c) => ({ ...c, before: c.after, after: c.before })));
-    applied.delete(applyId);
+    const failed = put(changes, from, to);
+    if (failed) return { error: `Nothing was ${action === "undo" ? "undone" : "redone"}: ${failed}. Fix that, then ${action} again.`, again: true };
+    onWrite?.(changes.map((c) => ({ ...c, before: c[from], after: c[to] })));
+    held.delete(applyId);
+    remember(next, applyId, changes, MAX_UNDO);
     return { files: changes.map((c) => c.file) };
   }
+  const undo = (applyId: string) => step("undo", applyId);
+  const redo = (applyId: string) => step("redo", applyId);
 
   /** How kept changes' elements look in the code now. Reads only. */
   function look(at: LookAt[]): ElementLook[] {
@@ -252,6 +265,12 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
     return looks;
   }
 
+  /** For any endpoint that writes through here. */
+  function answerStep({ action, applyId }: { action: "undo" | "redo"; applyId: string }) {
+    const result = step(action, String(applyId));
+    return "error" in result ? { ok: false as const, ...result } : { ok: true as const, action, ...result };
+  }
+
   /** One entry point for the dev endpoint. */
   function handle(request: ApplyRequest): ApplyResponse {
     try {
@@ -263,10 +282,7 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
         const result = write(String(request.planId));
         return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "write", ...result };
       }
-      if (request.action === "undo") {
-        const result = undo(String(request.applyId));
-        return "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result };
-      }
+      if (request.action === "undo" || request.action === "redo") return answerStep(request);
       if (request.action === "look") {
         if (!Array.isArray(request.at)) return { ok: false, error: "Nothing to look up." };
         const at = request.at
@@ -280,5 +296,5 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
     }
   }
 
-  return { plan, planRewrite, planFiles, planDesign, planWords, write, record, undo, look, handle };
+  return { plan, planRewrite, planFiles, planDesign, planWords, write, record, undo, redo, answerStep, look, handle };
 }

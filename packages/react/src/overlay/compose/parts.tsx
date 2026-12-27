@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { onEscape } from "../../inspect/events";
 import { ArrowDown, ArrowUp, Copy, CopyPlus, Loader2, Move, Trash2, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
@@ -48,9 +49,15 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
     setDrag(null);
     setPanning(false);
   };
+  const dragging = drag !== null;
+  useEffect(() => (dragging ? onEscape(end) : undefined), [dragging]);
   return {
     drag,
     panning,
+    /** The view moved under the pointer: where the part was grabbed moves along. */
+    shift: (dx: number, dy: number) => {
+      if (start.current) start.current = { ...start.current, x: start.current.x + dx, y: start.current.y + dy };
+    },
     /** For the toolbar's Move button; absent when nothing here can be moved. */
     move: onMove && { on: moving, toggle: () => setMovingIn(moving ? null : id) },
     insertion: drag && resolve(drag.x, drag.y, options(drag.el, drag.flip)),

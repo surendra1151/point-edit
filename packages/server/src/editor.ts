@@ -220,30 +220,35 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     return error(problem);
   }
 
-  async function undo(applyId: string): Promise<EditResponse> {
-    const entry = saved.get(applyId);
-    if (!entry) return error("Nothing to undo for that save (the dev server may have restarted).");
+  const undone = new Map<string, Saved>();
+  async function step(action: "undo" | "redo", applyId: string): Promise<EditResponse> {
+    const [held, next] = action === "undo" ? [saved, undone] : [undone, saved];
+    const entry = held.get(applyId);
+    if (!entry) return error(`Nothing to ${action} for that save (the dev server may have restarted).`);
     if (entry.restore) {
       const draft = entry.restore();
       if ("error" in draft) return error(draft.error);
       saved.delete(applyId);
-      return { ok: true, action: "undo", file: entry.file, revision: revisionOf(draft.code), updated: draft };
+      return { ok: true, action: "undo", file: entry.file, revision: revisionOf(draft.code), updated: draft, final: true };
     }
     if (entry.draft) {
-      const { id, before, after } = entry.draft;
+      const { id } = entry.draft;
+      const [from, to] = action === "undo" ? [entry.draft.after, entry.draft.before] : [entry.draft.before, entry.draft.after];
       const draft = await compose?.codeOf(id);
       if (!draft) return error("That draft is gone.");
-      if (draft.code !== after) return error("The draft was changed after that save, so it can't be undone here.");
-      const problem = await compose!.setCode(id, before, await compose!.checkCode(id, before));
+      if (draft.code !== from) return error(`The draft was changed after that save, so it can't be ${action === "undo" ? "undone" : "redone"} here.`);
+      const problem = await compose!.setCode(id, to, await compose!.checkCode(id, to));
       if (problem) return error(problem);
     } else {
-      const result = apply.undo(applyId);
+      const result = apply[action](applyId);
       if ("error" in result) return { ok: false, reason: "error", ...result };
     }
-    saved.delete(applyId);
+    held.delete(applyId);
+    next.set(applyId, entry);
+    while (next.size > MAX_KEPT) next.delete(next.keys().next().value as string);
     const now = await read(entry.file);
     const updated = entry.draft && ((await compose?.codeOf(entry.draft.id)) ?? undefined);
-    return { ok: true, action: "undo", file: entry.file, revision: revisionOf(toEditor(now?.raw ?? "")), updated };
+    return { ok: true, action, file: entry.file, revision: revisionOf(toEditor(now?.raw ?? "")), updated };
   }
 
   async function handle(request: EditRequest): Promise<EditResponse> {
@@ -253,7 +258,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       if (request?.action === "save" && typeof request.file === "string" && typeof request.code === "string")
         return await save(request.file, String(request.revision), request.code, request.force === true);
       if (request?.action === "part" && request.target && request.edit) return await part(request);
-      if (request?.action === "undo") return await undo(String(request.applyId));
+      if (request?.action === "undo" || request?.action === "redo") return await step(request.action, String(request.applyId));
       return error("Malformed request.");
     } catch (err) {
       return error(err instanceof Error ? err.message : String(err));

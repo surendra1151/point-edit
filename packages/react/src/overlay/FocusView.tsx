@@ -5,7 +5,7 @@ import { drawSnapshot, type SnapshotResult } from "../inspect/snapshot";
 import { boxesIn, hitTest, markersIn, type Box, type MarkerKind } from "../inspect/markers";
 import { wholeOf } from "../inspect/notes";
 import { describe } from "./describe";
-import { useZoom, ZoomControls } from "./zoom";
+import { useEdgePan, useZoom, ZoomControls } from "./zoom";
 import type { Insertion } from "./compose/elements";
 import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
@@ -39,6 +39,8 @@ type Props = {
   /** An element or component from the palette is being dragged here. */
   dragging?: ({ x: number; y: number } & DropOptions) | null;
   registerDrop?: (resolve: DropResolver | null) => void;
+  /** Where something was just dropped, until the page shows it. */
+  landing?: Insertion | null;
   /** Moving parts and tidying the layout, when the dev server can change the code. */
   tools?: PartTools;
   onMove?: (el: Element, drop: PartDrop) => void;
@@ -93,6 +95,7 @@ export default function FocusView(props: Props) {
     onClose,
     dragging,
     registerDrop,
+    landing,
     tools,
     onMove,
   } = props;
@@ -127,6 +130,7 @@ export default function FocusView(props: Props) {
     content: { width: size.w, height: size.h },
     frame: { width: area.width - 2, height: area.height - HEADER - 2 },
     pad: PAD,
+    long: true,
     id: el,
   });
   const { scale } = zoom;
@@ -198,6 +202,10 @@ export default function FocusView(props: Props) {
     onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
+  useEdgePan(zoom, { width: size.w, height: size.h }, dragging ?? parts.drag, parts.shift);
+  // Places are measured while rendering: once more when the view has moved.
+  const [, redraw] = useState(0);
+  useLayoutEffect(() => redraw((n) => n + 1), [zoom.scale, zoom.x, zoom.y]);
   const hoverBox = hover && hover !== selected ? boxOf(hover) : undefined;
   const selectedBox = boxOf(selected);
   const count = node.elements.length;
@@ -330,8 +338,8 @@ export default function FocusView(props: Props) {
                     }}
                   />
                 )}
-                {insertion && screen.current && (
-                  <InsertionMark insertion={insertion} origin={screen.current.getBoundingClientRect()} />
+                {(insertion ?? landing) && screen.current && (
+                  <InsertionMark insertion={(insertion ?? landing)!} landing={!insertion} origin={screen.current.getBoundingClientRect()} />
                 )}
                 {hoverBox && hover && !parts.drag && !words && (
                   <Outline

@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
-import type { ComposeEnd, Draft, PartEdit, WordsFound } from "@point-edit/core";
+import type { ComposeEnd, ComposeResponse, Draft, PartEdit, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
-import { lastWrite, rememberWrite, undoLastWrite } from "../undoStack";
+import { lastWrite, redoLastWrite, rememberWrite, undoLastWrite } from "../undoStack";
+import { postCode } from "../CodeChangeCard";
 import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
 import { findWords } from "../../patch/words";
@@ -36,6 +37,25 @@ function nextUpdate(el: Element) {
   };
 }
 
+/**
+ * Finds an element again after the page redrew it: React makes new ones when
+ * something is added before them. Null when it can't be told which one it is.
+ */
+export function refind(el: Element): () => Element | null {
+  const owner = (e: Element) => (e.getAttribute(POINT_EDIT.attr) ?? "").replace(/:\d+:\d+(?=:|$)/, "");
+  const look = (e: Element) => `${e.tagName} ${owner(e)} ${e.getAttribute("class")} ${e.textContent}`;
+  const mine = look(el);
+  const alike = () =>
+    [document, ...draftRoots].flatMap((root) => [...root.querySelectorAll(el.localName)]).filter((e) => e.hasAttribute(POINT_EDIT.attr) && look(e) === mine);
+  const then = alike();
+  const nth = then.indexOf(el);
+  return () => {
+    if (el.isConnected) return el;
+    const now = alike();
+    return nth >= 0 && now.length === then.length ? now[nth] : null;
+  };
+}
+
 type Options = {
   endOf: (el: Element) => ComposeEnd | null;
   componentRoot: (el: Element) => Element;
@@ -58,6 +78,25 @@ function wholeComponent(end: ComposeEnd | null): { file: string; name: string } 
   return end.usage.some((u) => draftIdOf(u.file)) ? null : { file: end.file, name: end.component };
 }
 
+type Plan = Extract<ComposeResponse, { action: "plan" }>;
+export type Drop = {
+  /** `anchor` is where it was dropped, as the page has it now. */
+  plan: (anchor: Element) => Promise<ComposeResponse>;
+  /** For the undo list, when the server gives no summary. */
+  what: string;
+  /** Said once it's there, e.g. `Added the Button after “Save”.` */
+  done: string;
+  /** Said after that when it isn't one of the project's components. */
+  plain?: string;
+  /** Show the diff before writing. */
+  look?: boolean;
+  review: (plan: Plan) => void;
+  /** What's wrong with the layout now, measured on the page. */
+  after?: () => Promise<string[]>;
+  /** Whatever came of it. */
+  settled: () => void;
+};
+
 export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone, onWords }: Options) {
   /** The message that Undo goes with. */
   const [undoable, setUndoable] = useState<string | null>(null);
@@ -76,21 +115,95 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
 
   /** Undone, and only waiting for the page to show it. */
   const settling = useRef(false);
-  const undoNow = async () => {
+  const undoNow = async (redo = false) => {
     const updated = nextUpdate(document.body);
-    const r = await undoLastWrite();
-    if (!r) say("Nothing to undo.");
-    else if (!r.ok) say(`Couldn't undo “${r.entry.what}”: ${r.error}`);
+    const r = await (redo ? redoLastWrite() : undoLastWrite());
+    const verb = redo ? "redo" : "undo";
+    if (!r) say(`Nothing to ${verb}.`);
+    else if (!r.ok) say(`Couldn't ${verb} “${r.entry.what}”: ${r.error}`);
     else {
       const draft = r.response.updated as Draft | undefined;
       if (draft) upsert(draft);
-      say(`Undone: ${r.entry.what}.`);
+      say(`${redo ? "Done again" : "Undone"}: ${r.entry.what}.`);
     }
     setUndoable(null);
     settling.current = true;
     await updated(Boolean(r?.ok));
     settling.current = false;
     return Boolean(r?.ok);
+  };
+
+  /** Takes a change back when the page can't show it. */
+  const watch = (applyId: string, hadPage: boolean) =>
+    void pageBroke(hadPage).then((broke) => {
+      if (broke && lastWrite()?.applyId === applyId)
+        enqueue(async () => {
+          // When it can't be, undoNow has said why.
+          if (await undoNow()) say(`After that, ${broke}, so it was undone.`);
+        });
+    });
+
+  /**
+   * Something dropped at `anchor`: planned, checked and written at once, or
+   * handed to `look` first when it does more than add or move one thing.
+   * `plan` runs when its turn comes, so drops can follow each other quickly.
+   */
+  const drop = (at: Element, d: Drop) => {
+    const find = refind(at);
+    enqueue(async () => {
+      try {
+        const anchor = find();
+        if (!anchor) return say("That spot was just redrawn. Drop it again.");
+        const hadPage = queryTagged().length > 0;
+        const updated = nextUpdate(anchor);
+        const r = await d.plan(anchor);
+        if (!r.ok) {
+          await updated(false);
+          return say(r.error);
+        }
+        let applyId = "applyId" in r ? r.applyId : undefined;
+        let endpoint = runtimeConfig().composeEndpoint ?? "";
+        const summary = r.action === "plan" ? r.summary : d.what;
+        if (r.action === "plan") {
+          if (d.look || r.note || r.files.length > 1) {
+            await updated(false);
+            return d.review(r);
+          }
+          const written = await postCode({ action: "write", planId: r.planId });
+          endpoint = runtimeConfig().codeEndpoint ?? "";
+          if (!written.ok || written.action !== "write") {
+            await updated(false);
+            if (!written.ok && written.applyId) rememberWrite({ applyId: written.applyId, what: summary, endpoint });
+            return say(written.ok ? "Unexpected answer from the dev server." : written.error);
+          }
+          applyId = written.applyId;
+        } else if (r.action === "draft-updated") upsert(r.draft);
+        else {
+          await updated(false);
+          return say("Unexpected answer from the dev server.");
+        }
+        const used = "used" in r && r.used ? ` It's your own ${r.used} component.` : (d.plain ?? "");
+        const message = `${d.done}${used}`;
+        say(message);
+        if (applyId) {
+          rememberWrite({ applyId, what: summary, endpoint });
+          setUndoable(message);
+        }
+        if (r.action === "plan") {
+          window.dispatchEvent(new Event("pe:written"));
+          watch(applyId!, hadPage);
+        }
+        await updated(true);
+        const moved = r.action === "plan" ? await d.after?.() : undefined;
+        if (moved?.length && lastWrite()?.applyId === applyId) {
+          const warned = `${message} Look at the layout: ${moved.slice(0, 2).join("; ")}.`;
+          say(warned);
+          setUndoable(warned);
+        }
+      } finally {
+        d.settled();
+      }
+    });
   };
 
   const run = (el: Element, edit: PartEdit, what: string, note: (copies: number) => string) =>
@@ -135,15 +248,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       say(message);
       setUndoable(message);
       show(r.updated);
-      if (!r.updated && !draftIdOf(r.file)) {
-        void pageBroke(hadPage).then((broke) => {
-          if (broke && lastWrite()?.applyId === r.applyId)
-            enqueue(async () => {
-              // When it can't be, undoNow has said why.
-              if (await undoNow()) say(`After that, ${broke}, so it was undone.`);
-            });
-        });
-      }
+      if (!r.updated && !draftIdOf(r.file)) watch(r.applyId, hadPage);
       await updated(true);
     });
 
@@ -200,6 +305,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     canUndo: () => lastWrite() !== undefined,
     // With nothing left there's no need to wait for the page first.
     undo: () => (settling.current && !lastWrite() ? say("Nothing to undo.") : enqueue(async () => void (await undoNow()))),
+    redo: () => enqueue(async () => void (await undoNow(true))),
+    drop,
     removeDraft: (draft: Pick<Draft, "id" | "name">) =>
       enqueue(async () => {
         const target = { draftId: draft.id };

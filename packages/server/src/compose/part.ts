@@ -169,6 +169,22 @@ function htmlTag(name: t.JSXOpeningElement["name"], scope: NodePath["scope"]): s
   return undefined;
 }
 
+/** Does the tag the page shows there match the code? The page says the HTML tag or, for a library's component, its name. */
+const sameTag = (code: string, name: t.JSXOpeningElement["name"], scope: NodePath["scope"], tag: string) => {
+  const html = htmlTag(name, scope);
+  return html === tag || code.slice(name.start!, name.end!) === tag;
+};
+/** False when the element at a spot is surely another one than the page shows: the file changed meanwhile. */
+export function showsTag(code: string, at: { file: string; line: number; column: number }, tag: string): boolean {
+  try {
+    const { file, line, column } = at;
+    const hit = locate(parseCode(code, file), { code, file, at: { line, column } });
+    return !("error" in hit) && sameTag(code, (hit.path.node as t.JSXElement).openingElement.name, hit.path.scope, tag);
+  } catch {
+    return true; // It doesn't parse: that has its own message.
+  }
+}
+
 export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
   let ast: t.File;
   try {
@@ -180,8 +196,7 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
   if ("error" in hit) return hit;
   const element = hit.path.node as t.JSXElement;
   const { name } = element.openingElement;
-  // The page says the HTML tag it shows or, for a library's component, the component's name.
-  if (tag && htmlTag(name, hit.path.scope) !== tag && spot.code.slice(name.start!, name.end!) !== tag)
+  if (tag && !sameTag(spot.code, name, hit.path.scope, tag))
     return { error: "The file changed since the page showed it. Try again in a moment." };
 
   switch (edit.do) {

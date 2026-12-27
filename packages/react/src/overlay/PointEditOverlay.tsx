@@ -14,7 +14,7 @@ import {
   scopes,
   sourceOf,
 } from "../inspect/componentInfo";
-import { isTyping, onKeyDown } from "../inspect/events";
+import { isRedo, isTyping, onKeyDown } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
 import { drawnBy, markNow, watchNotes, wholeOf } from "../inspect/notes";
 import { readSaved, save } from "../inspect/storage";
@@ -32,7 +32,7 @@ import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import type { TextSpot } from "./LiveText";
-import { forgetWrite, isRemembered, lastWrite, rememberWrite, undoLastWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import { forgetWrite, isRemembered, lastWrite, redoLastWrite, rememberWrite, undoLastWrite, REDONE_EVENT, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import { asBefore, askForOptions, fitsOptions, measure, optionChangeOf, togetherWith } from "../patch/libraryOptions";
 import {
   handoffPrompt,
@@ -599,11 +599,21 @@ export default function PointEditOverlay({ onExit }: Props) {
     [recordFor, discardPreview, undoChange, notify],
   );
 
-  const undoWrite = useCallback(() => {
-    void undoLastWrite().then((r) =>
-      notify(!r ? "Nothing to undo." : r.ok ? `Undone: ${r.entry.what}.` : `Couldn't undo “${r.entry.what}”: ${r.error}`),
-    );
-  }, [notify]);
+  const undoWrite = useCallback(
+    (redo = false) => {
+      const verb = redo ? "redo" : "undo";
+      void (redo ? redoLastWrite() : undoLastWrite()).then((r) =>
+        notify(
+          !r
+            ? `Nothing to ${verb}.`
+            : r.ok
+              ? `${redo ? "Done again" : "Undone"}: ${r.entry.what}.`
+              : `Couldn't ${verb} “${r.entry.what}”: ${r.error}`,
+        ),
+      );
+    },
+    [notify],
+  );
 
   /** Typed over words that a language file holds: shown first, then written there. */
   const [wordsJob, setWordsJob] = useState<WordsJob | null>(null);
@@ -1034,8 +1044,16 @@ export default function PointEditOverlay({ onExit }: Props) {
       patchChanges((c) => (c.applyId === applyId ? { status: "undone" } : null));
       setApplyState((s) => (s.stage === "done" && s.applyId === applyId ? { stage: "idle" } : s));
     };
+    const onRedone = (e: Event) => {
+      const { applyId } = (e as CustomEvent<UndoneDetail>).detail;
+      patchChanges((c) => (c.applyId === applyId && c.status === "undone" ? { status: "applied" } : null));
+    };
     window.addEventListener(UNDONE_EVENT, onUndone);
-    return () => window.removeEventListener(UNDONE_EVENT, onUndone);
+    window.addEventListener(REDONE_EVENT, onRedone);
+    return () => {
+      window.removeEventListener(UNDONE_EVENT, onUndone);
+      window.removeEventListener(REDONE_EVENT, onRedone);
+    };
   }, [patchChanges, closeRun]);
 
   // On the live page: Cmd/Ctrl+Z undoes the newest write, whatever made it; Delete and Cmd/Ctrl+D
@@ -1051,6 +1069,9 @@ export default function PointEditOverlay({ onExit }: Props) {
         e.preventDefault();
         if (undoTyped()) return;
         undoWrite();
+      } else if (isRedo(e)) {
+        e.preventDefault();
+        undoWrite(true);
       } else if (selected && ((mod && !e.shiftKey && key === "d") || (!mod && (key === "delete" || key === "backspace")))) {
         e.preventDefault();
         notify(
@@ -1605,7 +1626,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onWritten={(message, text) => {
             setWordsJob(null);
             emit("apply");
-            notify(message, false, { label: "Undo", run: undoWrite });
+            notify(message, false, { label: "Undo", run: () => undoWrite() });
             const written = lastWrite()?.applyId;
             void comesToShow(text).then((shows) => {
               if (!shows && lastWrite()?.applyId === written) notify(`${message} The page doesn't show it yet.`, false, { label: "Reload", run: () => location.reload() });

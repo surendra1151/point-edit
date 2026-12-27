@@ -41,10 +41,13 @@ import { assemble, describeLayout, MISTAKES, pickComponents, pickExample, stylin
 import { verifyVisual } from "./visual.js";
 import { classCandidates, compileUtilities } from "../tailwind.js";
 import { converse } from "./chat.js";
-import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, isElementSpec } from "./elements.js";
+import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, elementText, isElementSpec } from "./elements.js";
 import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
-import { exportKind, findUsage, importLine, importPath, placeJsx, replaceJsx } from "./place.js";
+import { exportKind, findUsage, importLine, importPath, placeJsx, repeats, replaceJsx } from "./place.js";
+import { newlyMisplaced } from "./nested.js";
+import { commonProps, ownPart } from "./ownPart.js";
+import { showsTag } from "./part.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, draftIdFrom, previewUrl } from "./store.js";
 import { rendersOf } from "./users.js";
@@ -858,14 +861,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     before: string,
     draftIds: string[],
     summary: string,
+    note?: string,
   ): Promise<ComposeResponse> {
+    const after = entries.find((e) => e.file === mainFile)!.after;
+    const misplaced = newlyMisplaced(before, after, mainFile);
+    if (misplaced) return { ok: false, error: misplaced };
     const extraFiles = new Map(entries.filter((e) => e.create).map((e) => [path.resolve(root, e.file), e.after]));
     const check = (file: string, from: string, after: string) => {
       const absolute = path.resolve(root, file);
       const { packages } = gatherCodeContext(root, absolute, summary);
       return runChecks({ root, file, absolute, before: from, after, packages, extraFiles });
     };
-    const checks: CodeCheck[] = await check(mainFile, before, entries.find((e) => e.file === mainFile)!.after);
+    const checks: CodeCheck[] = await check(mainFile, before, after);
     // A move changes the file it leaves as well.
     for (const e of entries) {
       if (e.create || e.file === mainFile) continue;
@@ -887,7 +894,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       action: "plan",
       summary,
       checks,
-      review: { verdict: "unavailable", issues: [] },
+      review: { verdict: "unavailable", issues: note ? [{ severity: "warning", message: note }] : [] },
+      note,
       context: ["placed by Point-and-Edit (no AI)"],
       model: "none",
       attempts: 1,
@@ -909,7 +917,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       const absolute = resolveProjectFile(root, target.file);
       if (!absolute) return { error: `${target.file} isn't a JSX file inside this project.` };
       const code = fs.readFileSync(absolute, "utf8");
-      return { file: target.file, code, at: { line: target.line, column: target.column }, line: target.line };
+      if (target.tag && !showsTag(code, target, target.tag)) return { error: MOVED_ON };
+      const { line, column, outside } = target;
+      return { file: target.file, code, at: { line, column, outside }, line };
     }
     // The first file that really renders it; a holder may only pass it through as children.
     let problem = "";
@@ -918,7 +928,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       if (!absolute) continue;
       const code = fs.readFileSync(absolute, "utf8");
       try {
-        const use = findUsage(parseCode(code, file), component, nth, within);
+        const use = findUsage(parseCode(code, file), component, nth, within, target.outside);
         if ("error" in use) {
           // In a list: the right file, but no place for a neighbour. Don't look further up.
           if (use.found) return { error: use.error };
@@ -926,7 +936,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           continue;
         }
         const { line, column } = use.element.loc!.start;
-        return { file, code, at: { usage: component, nth, within }, line, column: column + 1 };
+        return { file, code, at: { usage: component, nth, within, outside: target.outside }, line, column: column + 1 };
       } catch {
         return { error: `${file} doesn't parse right now.` };
       }
@@ -936,10 +946,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     if (uses.length === 1) {
       const [file] = uses;
       const code = fs.readFileSync(path.resolve(root, file), "utf8");
-      const use = findUsage(parseCode(code, file), component, 0);
+      const use = findUsage(parseCode(code, file), component, 0, undefined, target.outside);
       if ("error" in use) return { error: use.error };
       const { line, column } = use.element.loc!.start;
-      return { file, code, at: { usage: component, nth: 0 }, line, column: column + 1 };
+      return { file, code, at: { usage: component, nth: 0, outside: target.outside }, line, column: column + 1 };
     }
     if (uses.length > 1)
       return { error: `${component} is used in ${uses.length} places, and it isn't clear which one this is. Pick the element around it instead.` };
@@ -954,9 +964,33 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const at = spot(end, position);
     if ("error" in at || !("usage" in at.at)) return end;
     const draftId = draftIdFrom(at.file);
-    return draftId && drafts.has(draftId) ? { draftId, line: at.line, column: at.column } : end;
+    return draftId && drafts.has(draftId) ? { draftId, line: at.line, column: at.column, outside: end.outside } : end;
   }
   const fileName = (file: string) => file.split("/").pop();
+  const inDraft = (end: Extract<ComposeEnd, { draftId: string }>) =>
+    end.line && end.column ? { line: end.line, column: end.column, outside: end.outside } : ("root" as const);
+  const REPEATS = "It's in a list, so it shows once for every item.";
+  const noteFor = (at: { code: string; file: string; at: Spot["at"] }, position: PlacePosition) =>
+    repeats(at.code, at.file, at.at, position) ? REPEATS : undefined;
+
+  /** Changes made straight to a draft, to take back and put back. */
+  const history = new Map<string, { id: string; before: string; after: string }>();
+  /** The draft with its new code, saved, and how to undo that. */
+  async function drafted(draft: Draft, before: string): Promise<ComposeResponse> {
+    const applyId = randomUUID();
+    history.set(applyId, { id: draft.id, before, after: draft.code });
+    while (history.size > 100) history.delete(history.keys().next().value as string);
+    return { ok: true, action: "draft-updated", draft: await finish(draft), applyId };
+  }
+  async function backTo(action: "undo" | "redo", applyId: string): Promise<ComposeResponse> {
+    const entry = history.get(applyId);
+    const draft = entry && (await codeOf(entry.id));
+    if (!entry || !draft) return { ok: false, error: entry ? "That draft is gone." : `Nothing to ${action} for that change (the dev server may have restarted).` };
+    const [from, to] = action === "undo" ? [entry.after, entry.before] : [entry.before, entry.after];
+    if (draft.code !== from) return { ok: false, error: `The draft was changed since, so that can't be ${action === "undo" ? "undone" : "redone"} here.` };
+    const problem = await setCode(draft.id, to, await checkDraft(draft, to));
+    return problem ? { ok: false, error: problem } : { ok: true, action, updated: draft };
+  }
 
   async function place(
     source: ComposeEnd,
@@ -978,15 +1012,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       if (src.draftId === target.draftId || (src.draftId && allDescendants(src.draftId).includes(target.draftId))) {
         return { ok: false, error: "A draft can't be placed inside itself." };
       }
-      const at = target.line && target.column ? { line: target.line, column: target.column } : ("root" as const);
+      const at = inDraft(target);
       const pos = at === "root" ? insideOnly(position) : position;
       const imp = importLine(src.name, src.kind, importPath(parent.draft.file, src.file));
+      const was = parent.draft.code;
       const placed = placeJsx(parent.draft.code, parent.draft.file, at, pos, jsx, src.name, imp, free?.relative);
       if ("error" in placed) return { ok: false, error: placed.error };
+      const misplaced = newlyMisplaced(was, placed.code, parent.draft.file);
+      if (misplaced) return { ok: false, error: misplaced };
       parent.draft.code = placed.code;
       if (src.draftId && !parent.draft.children.includes(src.draftId)) parent.draft.children.push(src.draftId);
       parent.draft.summary = `${parent.draft.summary} · renders ${src.name}`;
-      return { ok: true, action: "draft-updated", draft: await finish(parent.draft) };
+      return drafted(parent.draft, was);
     }
 
     const at = spot(target, position);
@@ -1002,13 +1039,22 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const where = { before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[
       position
     ];
-    return checkedPlan(
-      [...created, { file: at.file, after: placed.code }],
-      at.file,
-      before,
-      draftIds,
-      `Render ${src.name} ${classes ? "freely placed in" : where} ${target.component ?? "the element"} (${fileName(at.file)}:${at.line})`,
-    );
+    const plan = (after: string) =>
+      checkedPlan(
+        [...created, { file: at.file, after }],
+        at.file,
+        before,
+        draftIds,
+        `Render ${src.name} ${classes ? "freely placed in" : where} ${target.component ?? "the element"} (${fileName(at.file)}:${at.line})`,
+        noteFor(at, position),
+      );
+    const result = await plan(placed.code);
+    // It can't do without some props: start with the ones it has everywhere else.
+    const props = !result.ok && result.checks && !src.draftId ? commonProps(root, src.name) : "";
+    if (!props) return result;
+    const filled = placeJsx(before, at.file, at.at, position, jsx.replace(`<${src.name} />`, `<${src.name}${props} />`), src.name, imp, free?.relative);
+    const again = "error" in filled ? result : await plan(filled.code);
+    return again.ok ? again : result;
   }
 
   /** A component (draft or existing) in place of the target: an element, or where a component is used. */
@@ -1122,12 +1168,15 @@ export function createComposeService(root: string, config: ProviderConfig, apply
 
   /** New code for a draft, when it passes the checks. */
   async function updateDraft(draft: Draft, code: string): Promise<ComposeResponse> {
+    const misplaced = newlyMisplaced(draft.code, code, draft.file);
+    if (misplaced) return { ok: false, error: misplaced };
     const checks = await checkDraft(draft, code);
     if (failed(checks).length)
       return { ok: false, error: `That wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
+    const before = draft.code;
     draft.code = code;
     draft.checks = checks;
-    return { ok: true, action: "draft-updated", draft: await finish(draft) };
+    return drafted(draft, before);
   }
 
   /** The code an end points into (a project file or a draft), and where. */
@@ -1141,7 +1190,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     }
     const draft = drafts.get(end.draftId)?.draft;
     if (!draft) return { error: "That draft is gone." };
-    const at = end.line && end.column ? { line: end.line, column: end.column } : ("root" as const);
+    const at = inDraft(end);
     return { file: draft.file, code: draft.code, at, line: end.line ?? 1, draft };
   }
 
@@ -1185,6 +1234,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       to.code,
       [],
       `${copy ? "Copy" : "Move"} the ${named} ${request.free ? "to a free position in" : WHERE[position]} ${near} (${fileName(to.file)}:${to.line})`,
+      noteFor(to, position),
     );
   }
 
@@ -1232,11 +1282,27 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const named = cleanLabel(targetLabel);
     const label = elementLabel(spec.kind);
     const ask = request?.trim().slice(0, 600);
+    /** Written with the project's own component when it has one and that passes the checks, else as a plain element. */
+    const withOwn = async (
+      { file }: { file: string },
+      put: (jsx: string, name?: string, imp?: string) => ReturnType<typeof placeJsx>,
+      done: (code: string) => Promise<ComposeResponse>,
+    ): Promise<ComposeResponse> => {
+      const own = ownPart(root, spec.kind, file, elementText(spec));
+      for (const jsx of own?.jsx ?? []) {
+        // It may not take a className, so its position goes on a wrapper.
+        const placed = put(classes ? `<div className="${classes}">${jsx}</div>` : jsx, own!.name, own!.importText);
+        const result = "error" in placed ? null : await done(placed.code);
+        if (result?.ok) return "action" in result && (result.action === "plan" || result.action === "draft-updated") ? { ...result, used: own!.name } : result;
+      }
+      const placed = put(elementJsx(spec));
+      return "error" in placed ? { ok: false, error: placed.error } : done(placed.code);
+    };
 
     if ("draftId" in target) {
       const state = drafts.get(target.draftId);
       if (!state) return { ok: false, error: "That draft is gone." };
-      const at = target.line && target.column ? { line: target.line, column: target.column } : ("root" as const);
+      const at = inDraft(target);
       if (ask) {
         const where =
           at === "root"
@@ -1244,18 +1310,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
             : `${WHERE[position]} the element on line ${at.line}`;
         return revise(target.draftId, `Add a ${label} ${where}: ${ask}.${freely} Change nothing else.`);
       }
-      const placed = placeJsx(
-        state.draft.code,
-        state.draft.file,
-        at,
-        at === "root" ? insideOnly(position) : position,
-        elementJsx(spec),
-        undefined,
-        undefined,
-        free?.relative,
-      );
-      if ("error" in placed) return { ok: false, error: placed.error };
-      return updateDraft(state.draft, placed.code);
+      const { draft } = state;
+      const pos = at === "root" ? insideOnly(position) : position;
+      return withOwn(draft, (jsx, name, imp) => placeJsx(draft.code, draft.file, at, pos, jsx, name, imp, free?.relative), (code) => updateDraft(draft, code));
     }
 
     const at = spot(target, position);
@@ -1278,19 +1335,23 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       if (!result.ok) return { ok: false, error: result.error, checks: result.checks, attempts: result.attempts };
       return { ...result, action: "plan", drafts: [], file: at.file };
     }
-    const placed = placeJsx(at.code, at.file, at.at, position, elementJsx(spec), undefined, undefined, free?.relative);
-    if ("error" in placed) return { ok: false, error: placed.error };
     const near = viaParent
       ? target.component
       : named
         ? `the ${named}${target.component ? ` in ${target.component}` : ""}`
         : (target.component ?? "the element");
-    return checkedPlan(
-      [{ file: at.file, after: placed.code }],
-      at.file,
-      at.code,
-      [],
-      `Add a ${label} ${classes ? "at a free position in" : WHERE[position]} ${near} (${fileName(at.file)}:${at.line})`,
+    return withOwn(
+      at,
+      (jsx, name, imp) => placeJsx(at.code, at.file, at.at, position, jsx, name, imp, free?.relative),
+      (after) =>
+        checkedPlan(
+          [{ file: at.file, after }],
+          at.file,
+          at.code,
+          [],
+          `Add a ${label} ${classes ? "at a free position in" : WHERE[position]} ${near} (${fileName(at.file)}:${at.line})`,
+          noteFor(at, position),
+        ),
     );
   }
 
@@ -1352,6 +1413,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
             source: throughDraft(request.source, "replace"),
             target: throughDraft(request.target, request.position),
           });
+        case "undo":
+        case "redo":
+          return await backTo(request.action, String(request.applyId));
         case "tidy":
           return await tidy(request.target, request.problems);
         case "blank":
@@ -1412,6 +1476,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
 
 /** A name the overlay sent for an element, safe to show in a summary. */
 const cleanLabel = (label?: string) => label?.replace(/[^\p{L}\p{N}\s“”"'.,:!?&()/-]/gu, "").slice(0, 60);
+
+const MOVED_ON = "The file changed since the page showed it. Try again in a moment.";
 
 const insideOnly = (position: PlacePosition): PlacePosition =>
   position === "inside-start" || position === "before" ? "inside-start" : "inside-end";

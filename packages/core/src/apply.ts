@@ -69,13 +69,13 @@ export type ApplyRequest =
   /** `dry` only says what could be written; the plan isn't kept. */
   | { action: "plan"; edits: SourceEdit[]; dry?: boolean }
   | { action: "write"; planId: string }
-  | { action: "undo"; applyId: string }
+  | { action: "undo" | "redo"; applyId: string }
   | { action: "look"; at: LookAt[] };
 
 export type ApplyResponse =
   | ({ ok: true; action: "plan" } & ApplyPlan)
   | { ok: true; action: "write"; applyId: string; files: string[] }
-  | { ok: true; action: "undo"; files: string[] }
+  | { ok: true; action: "undo" | "redo"; files: string[] }
   | { ok: true; action: "look"; looks: ElementLook[] }
   /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
   | { ok: false; error: string; again?: boolean };

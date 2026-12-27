@@ -93,12 +93,13 @@ export type CodeChangeResponse =
   | { ok: false; error: string; checks?: CodeCheck[]; attempts?: number };
 
 export type CodeEndpointRequest =
-  ({ action?: "suggest" } & CodeChangeRequest) | { action: "write"; planId: string } | { action: "undo"; applyId: string };
+  ({ action?: "suggest" } & CodeChangeRequest) | { action: "write"; planId: string } | { action: "undo"; applyId: string }
+  | { action: "redo"; applyId: string };
 
 /** After writing, the dev server compiles the file; if that fails it undoes the write itself. */
 export type CodeWriteResponse =
   | { ok: true; action: "write"; applyId: string; files: string[] }
-  | { ok: true; action: "undo"; files: string[] }
+  | { ok: true; action: "undo" | "redo"; files: string[] }
   /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
   /** `applyId`: the write is still in the code and can be undone. */
   | { ok: false; error: string; undone?: boolean; again?: boolean; applyId?: string };

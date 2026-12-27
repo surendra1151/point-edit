@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, type ComposeSpot, type Draft, type ElementKind, type FreePosition, type PlacePosition, type WordsFound } from "@point-edit/core";
+import { AppWindow, ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
+import { atPosition, type ComposeEnd, type ComposeSpot, type Draft, type ElementKind, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -10,12 +10,16 @@ import { later } from "./later";
 import FocusView, { type DropResolver } from "./FocusView";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
 import { layoutAt } from "./compose/layout";
-import { ELEMENT_SIZE, componentSize, isPlacedFreely, type DropSize } from "./compose/free";
+import { ELEMENT_SIZE, componentSize, isPlacedFreely, layoutSize, type DropSize } from "./compose/free";
 import {
+  carryOf,
   checkBox,
   checkFit,
   checkMove,
   classesOf,
+  copiesOf,
+  type Carry,
+  type Insertion,
   kindLabel,
   layoutIssues,
   matchStyle,
@@ -27,14 +31,16 @@ import {
   usagesOf,
 } from "./compose/elements";
 import type { PartTools } from "./compose/parts";
-import { useEdits } from "./compose/useEdits";
+import { rememberWrite } from "./undoStack";
+import { refind, useEdits } from "./compose/useEdits";
 import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { Thumbnail } from "./Thumbnail";
-import { isTyping, onKeyDown } from "../inspect/events";
+import { isRedo, isTyping, onEscape, onKeyDown } from "../inspect/events";
 import { draftIdOf, sourceOf } from "../inspect/componentInfo";
+import { drawnBy } from "../inspect/notes";
 import type { CodeJob } from "./CodeChangeCard";
 import {
   compose,
@@ -560,12 +566,14 @@ export default function Canvas({
     if (r.ok && (r.action === "draft-updated" || r.action === "revise")) {
       upsert(r.draft);
       setNote(done);
+      if (r.action === "draft-updated" && r.applyId)
+        rememberWrite({ applyId: r.applyId, what: done.replace(/\.$/, ""), endpoint: runtimeConfig().composeEndpoint ?? "" });
     } else if (r.ok && r.action === "plan") {
       setNote(null);
       review(r.file ?? "", async () => r);
     } else setNote(r.ok ? null : r.error);
   };
-  const link = async (source: End, target: End, choice: LinkChoice, free?: FreePosition) => {
+  const link = async (source: End, target: End, choice: LinkChoice) => {
     setLinkMenu(null);
     if ("draftId" in target || (choice.mode === "place" && changesDraft(target, choice.position))) {
       setNote(`Placing ${source.label} inside ${target.label}…`);
@@ -574,7 +582,6 @@ export default function Canvas({
         source: strip(source),
         target: strip(target),
         position: choice.mode !== "wire" ? choice.position : "inside-end",
-        free,
       });
       const into = r.ok && r.action === "draft-updated" ? r.draft.name : target.label;
       settle(r, `${into} now renders ${source.label}. It's written with ${into}.`);
@@ -596,12 +603,15 @@ export default function Canvas({
   };
 
   // ── Elements from the palette ──────────────────────────────────────────────
-  type Drop = { anchor: Element; position: PlacePosition; scope: Element; free?: FreePosition };
+  type Drop = Partial<Insertion> & { anchor: Element; position: PlacePosition; scope: Element };
+  /** Where something was just dropped, until the page shows it. */
+  const [landing, setLanding] = useState<Insertion | null>(null);
   const [palette, setPalette] = useState(false);
   const [elementRequest, setElementRequest] = useState("");
   const [elementDrag, setElementDrag] = useState<{
     item: PaletteItem;
     size: DropSize;
+    carry?: Carry;
     x: number;
     y: number;
     sx: number;
@@ -638,8 +648,40 @@ export default function Canvas({
     return (full ? at('[aria-label$=", full size"]') : null) ?? at("[data-card]");
   };
 
+  /** The code place of a drop, as the page has it now. */
+  const targetOf = (drop: Drop, anchor = drop.anchor) => {
+    const end = endOf(anchor);
+    return end && { ...strip(end), ...("file" in end && { tag: drawnBy(anchor) ?? anchor.tagName.toLowerCase() }), outside: drop.outside };
+  };
+  /** Writes a drop at once. What reaches further than the one place, or doesn't fit, is shown first. */
+  const put = (drop: Drop, d: { plan: (target: ComposeEnd) => ReturnType<typeof compose>; what: string; done: string; plain?: string; problems: string[] | null }) => {
+    const scope = scopeFor(drop);
+    const job = measured(scope, d.problems);
+    const copies = drop.copies ?? copiesOf(drop);
+    if (drop.line) setLanding(drop as Insertion);
+    setNote(null);
+    void edits.drop(drop.anchor, {
+      ...d,
+      plan: async (anchor) => {
+        const target = targetOf(drop, anchor);
+        return target ? d.plan(target) : { ok: false, error: "That spot has no source tag, so there's nowhere to write it." };
+      },
+      look: Boolean(d.problems?.length) || copies > 1,
+      after: job.afterWrite,
+      settled: () => setLanding((l) => (l === drop ? null : l)),
+      review: (plan) => {
+        const issues = [...plan.review.issues];
+        if (copies > 1 && !plan.note)
+          issues.push({ severity: "warning", message: `This code shows in ${copies} places on the page, so all of them change.` });
+        if (plan.files.length > 1) issues.push({ severity: "warning", message: `It changes ${plan.files.length} files.` });
+        review(plan.file ?? "", async () => ({ ...plan, review: { ...plan.review, issues } }), job);
+      },
+    });
+  };
+
   const addElement = async (kind: ElementKind, drop: Drop) => {
     setElementMenu(null);
+    if (drop.refused) return setNote(`${drop.why}. Try another place.`);
     const end = endOf(drop.anchor);
     if (!end) return setNote("That spot has no source tag, so there's nowhere to write the element.");
     const request = elementRequest.trim() || undefined;
@@ -661,36 +703,37 @@ export default function Canvas({
     const body = {
       action: "element" as const,
       element: spec,
-      target: strip(end),
+      target: targetOf(drop)!,
       position: drop.position,
       free,
       request,
       label: end.label,
     };
+    const plain =
+      runtimeConfig().tailwind === false
+        ? " It has the page's plain look: select it and say how it should look."
+        : matched
+          ? " It copies the look of a similar element on the page."
+          : "";
+    const add = (problems: string[] | null) =>
+      put(drop, { plan: (target) => compose({ ...body, target }), what: `Added the ${what}`, done: `Added the ${what}.`, plain, problems });
 
     if (changesDraft(end, drop.position)) {
-      const run = async () => {
-        setConfirm(null);
-        setNote(request ? `The AI is adding the ${what}…` : `Adding the ${what}…`);
-        const r = await compose(body);
-        const look = request
-            ? ""
-            : runtimeConfig().tailwind === false
-              ? " It has the page's plain look: select it and say how it should look."
-              : matched
-                ? " It copies the look of a similar element on the page."
-                : "";
-        settle(r, `Added the ${what}.${look}`);
-      };
-      if (request) return void run();
+      if (request) {
+        setNote(`The AI is adding the ${what}…`);
+        return settle(await compose(body), `Added the ${what}.`);
+      }
       const problems = await checkFit(drop.anchor, drop.position, spec, drop.scope, free);
-      if (problems.length) return setConfirm({ title: `The ${what} doesn't fit`, problems, go: () => void run() });
-      return void run();
+      const go = () => {
+        setConfirm(null);
+        add(null);
+      };
+      return problems.length ? setConfirm({ title: `The ${what} doesn't fit`, problems, go }) : go();
     }
 
     const scope = scopeFor(drop);
-    const problems = request ? null : await checkFit(drop.anchor, drop.position, spec, scope, free);
-    review(fileOfEnd(end, drop.position), () => compose(body), measured(scope, problems));
+    if (request) return review(fileOfEnd(end, drop.position), () => compose(body), measured(scope, null));
+    add(await checkFit(drop.anchor, drop.position, spec, scope, free));
   };
 
   /** What a palette component is: where its code comes from, and the element it shows as now. */
@@ -703,9 +746,16 @@ export default function Canvas({
     const end = picked && endOf(picked.el);
     return end ? { source: { ...end, label: picked.label }, el: picked.el } : null;
   };
+  /** What a palette item is as HTML, for where it may go. */
+  const carried = (item: PaletteItem): Carry | undefined => {
+    if ("kind" in item) return carryOf(item.kind);
+    const el = paletteSource(item.key)?.el;
+    return el ? carryOf(el) : undefined;
+  };
   /** A component or draft dropped into a full-size view. */
   const [already, setAlready] = useState<{ label: string; move: () => void; copy: () => void } | null>(null);
   const placeComponent = (key: string, drop: Drop, size: DropSize, asked = false) => {
+    if (drop.refused) return setNote(`${drop.why}. Try another place.`);
     const from = paletteSource(key);
     const target = endOf(drop.anchor);
     if (!from || !target) return setNote("That can't be placed there.");
@@ -724,18 +774,24 @@ export default function Canvas({
       });
     const scope = scopeFor(drop);
     const problems = free ? checkBox(drop.anchor, free, size, scope, source.label) : null;
-    if (changesDraft(target, drop.position)) {
-      const go = () => {
-        setConfirm(null);
-        void link(source, target, { mode: "place", position: drop.position }, free);
-      };
-      return problems?.length ? setConfirm({ title: `${source.label} doesn't fit there`, problems, go }) : go();
-    }
-    review(
-      fileOfEnd(target, drop.position),
-      () => compose({ action: "place", source: strip(source), target: strip(target), position: drop.position, free }),
-      measured(scope, problems),
-    );
+    const what = `Added ${source.label} to ${target.label}`;
+    const go = (problems: string[] | null) =>
+      put(drop, {
+        plan: (target) => compose({ action: "place", source: strip(source), target, position: drop.position, free }),
+        what,
+        done: `${what}.`,
+        problems,
+      });
+    if (changesDraft(target, drop.position) && problems?.length)
+      return setConfirm({
+        title: `${source.label} doesn't fit there`,
+        problems,
+        go: () => {
+          setConfirm(null);
+          go(null);
+        },
+      });
+    go(problems);
   };
 
   /** Beside a component's outer element, the layout to check is the parent's. */
@@ -775,17 +831,23 @@ export default function Canvas({
     options: { copy?: boolean; request?: string; label?: string } = {},
   ) => {
     const { copy, request } = options;
+    if (drop.refused) return setNote(`${drop.why}. Try another place.`);
     const source = endOf(el);
     const target = endOf(drop.anchor);
     if (!source || !target) return setNote("That part has no source tag, so its code can't be moved.");
     const { free } = drop;
     const spacing = free ? undefined : spacingAt(drop.anchor, drop.position, el);
     const label = options.label ?? nameOf(el).replace(/^the /, "");
-    const run = () =>
-      compose({
+    const find = refind(el);
+    const run = (to: ComposeEnd = targetOf(drop)!): ReturnType<typeof compose> => {
+      // Drops before this one may have moved its code.
+      const again = find();
+      const now = again && endOf(again);
+      if (!now) return Promise.resolve({ ok: false, error: "That part was just redrawn. Move it again." });
+      return compose({
         action: "move",
-        source: strip(source),
-        target: strip(target),
+        source: { ...strip(now), ...("file" in source && { tag: drawnBy(el) ?? el.tagName.toLowerCase() }) },
+        target: to,
         position: drop.position,
         free,
         copy,
@@ -798,21 +860,31 @@ export default function Canvas({
             ? ("component" in target && target.component) || undefined
             : `the ${nameOf(drop.anchor).replace(/^the /, "")}`,
       });
+    };
+    const left = el.parentElement;
+    const beside = drop.position === "before" || drop.position === "after";
+    const rest = left?.textContent?.replace(el.textContent ?? "", "").trim();
+    const empties = !copy && left && (beside ? drop.anchor.parentElement : drop.anchor) !== left && left.children.length === 1 && !rest;
+    const what = `${copy ? "Copied" : "Moved"} the ${label}`;
+    const done = `${what}.${empties ? ` The ${nameOf(left).replace(/^the /, "")} it was in is empty now.` : ""}`;
+    const go = (problems: string[] | null) => put(drop, { plan: run, what, done, problems });
     const scope = scopeFor(drop);
     const sameTree = el.getRootNode() === drop.anchor.getRootNode();
     const problems =
       sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scope, { copy, spacing, free }) : null;
     if (changesDraft(target, drop.position)) {
-      const go = async () => {
+      if (request) {
+        setNote(`The AI is adapting the ${label}…`);
+        return settle(await run(), done);
+      }
+      const start = () => {
         setConfirm(null);
-        if (request) setNote(`The AI is adapting the ${label}…`);
-        const r = await run();
-        settle(r, `${copy ? "Copied" : "Moved"} the ${label}.`);
+        go(null);
       };
-      if (problems?.length) return setConfirm({ title: `The ${label} doesn't fit there`, problems, go: () => void go() });
-      return void go();
+      return problems?.length ? setConfirm({ title: `The ${label} doesn't fit there`, problems, go: start }) : start();
     }
-    review(fileOfEnd(target, drop.position), run, measured(scope, request ? null : problems));
+    if (request) return review(fileOfEnd(target, drop.position), () => run(), measured(scope, null));
+    go(problems);
   };
 
   const [sharing, setSharing] = useState<Draft | null>(null);
@@ -1102,14 +1174,14 @@ export default function Canvas({
 
   useEffect(() => {
     if (!elementDrag) return;
-    const { item, size } = elementDrag;
+    const { item, size, carry } = elementDrag;
     const move = (e: PointerEvent) => setElementDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY, flip: e.altKey } : d));
     const { sx, sy } = elementDrag;
     const up = (e: PointerEvent) => {
       setElementDrag(null);
       // Barely moved: a click, which adds to what's selected.
       if (Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return pickItem(item);
-      const drop = dropZone.current?.(e.clientX, e.clientY, { size, flip: e.altKey });
+      const drop = dropZone.current?.(e.clientX, e.clientY, { size, carry, flip: e.altKey });
       if (drop) return void ("kind" in item ? addElement(item.kind, drop) : placeComponent(item.key, drop, size));
       const shadow = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
       const hits = (shadow && "elementsFromPoint" in shadow ? shadow : document).elementsFromPoint(e.clientX, e.clientY);
@@ -1140,7 +1212,9 @@ export default function Canvas({
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
+    const free = onEscape(() => setElementDrag(null));
     return () => {
+      free();
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
@@ -1358,6 +1432,7 @@ export default function Canvas({
       const key = e.key.toLowerCase();
       // Undo always answers: what it undid, or that there's nothing to undo.
       if (mod && !e.shiftKey && key === "z") edits.undo();
+      else if (isRedo(e)) edits.redo();
       else if (!composeOn || mode === "design") return;
       else if (mod && !e.shiftKey && key === "d") {
         if (openTools?.onDuplicate) openTools.onDuplicate();
@@ -1375,6 +1450,12 @@ export default function Canvas({
     return onKeyDown(onKey);
   });
 
+  // What the whole page is drawn by: the biggest of the outer components.
+  const pageArea = (el?: Element) => (el ? layoutSize(el).w * layoutSize(el).h : 0);
+  const pageCard =
+    entered || groups || !tagged
+      ? undefined
+      : nodes.map((n) => byKey.get(n.key)).reduce<PlacedCard | undefined>((a, b) => (b && pageArea(b.node.elements[0]) > pageArea(a?.node.elements[0]) ? b : a), undefined);
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
   const grid = 24 * view.k;
 
@@ -1583,6 +1664,7 @@ export default function Canvas({
           onSelectElement={onSelectElement}
           dragging={elementDrag}
           registerDrop={registerDrop}
+          landing={landing}
           onShowPage={onShowPage}
           onClose={() => setFocus(null)}
           tools={sourceOf(focusEl) ? openTools : undefined}
@@ -1600,6 +1682,7 @@ export default function Canvas({
           onClose={() => setDraftOpen(null)}
           dragging={elementDrag}
           registerDrop={registerDrop}
+          landing={landing}
           tools={openTools}
           onMove={(el, drop) => void moveElement(el, drop)}
         />
@@ -1678,6 +1761,17 @@ export default function Canvas({
           >
             <Plus size={13} />
           </button>
+          {pageCard && (
+            <button
+              type="button"
+              onClick={() => pick(pageCard.node)}
+              aria-label="Open the whole page"
+              title="Open the whole page"
+              className="rounded p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+            >
+              <AppWindow size={13} />
+            </button>
+          )}
           <button
             type="button"
             onClick={fit}
@@ -1746,7 +1840,12 @@ export default function Canvas({
             const { clientX: x, clientY: y } = e;
             const el = "kind" in item ? null : paletteSource(item.key)?.el;
             const size = "kind" in item ? ELEMENT_SIZE[item.kind] : componentSize(el);
-            setElementDrag({ item, size, x, y, sx: x, sy: y, flip: e.altKey });
+            setElementDrag({
+              item,
+              size,
+              carry: carried(item),
+              x,
+              y, sx: x, sy: y, flip: e.altKey });
           }}
           onPick={pickItem}
           onClose={() => setPalette(false)}
@@ -1882,7 +1981,8 @@ export default function Canvas({
           onClose={() => setLinkMenu(null)}
         />
       )}
-      {note && (
+      {/* A question comes first: this would cover its buttons. */}
+      {note && !already && !confirm && !elementMenu && (
         <p
           role="status"
           className="absolute bottom-[136px] left-4 max-w-[420px] rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl"

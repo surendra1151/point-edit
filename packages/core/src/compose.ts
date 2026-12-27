@@ -19,7 +19,7 @@ export const DEV_COMPOSE_ENDPOINT = "/__point-edit/compose";
 export type ComponentUse = { file: string; nth: number; within?: { line: number; column: number } };
 
 export type ComposeEnd =
-  | { draftId: string; line?: number; column?: number }
+  | { draftId: string; line?: number; column?: number; outside?: boolean }
   | {
       file: string;
       line: number;
@@ -31,6 +31,10 @@ export type ComposeEnd =
        * after it (or replacing it) edits the file that renders it.
        */
       usage?: ComponentUse[];
+      /** What the page shows there (an HTML tag, or a library component's name), so a file that changed meanwhile is noticed. */
+      tag?: string;
+      /** Before the first or after the last thing a list makes: beside the whole list, not in it once per item. */
+      outside?: boolean;
     };
 
 /** Elements you can drop into a component from the canvas palette. */
@@ -197,7 +201,9 @@ export type ComposeRequest =
       near?: string;
     }
   /** The AI suggests a better layout for a component: classes and order only, reviewed like any change. */
-  | { action: "tidy"; target: ComposeEnd; problems?: string[] };
+  | { action: "tidy"; target: ComposeEnd; problems?: string[] }
+  /** Takes back, or puts back, a change a draft-updated answer came with. */
+  | { action: "undo" | "redo"; applyId: string };
 
 export type ComposeResponse =
   /** `step` is null when the AI asks something; `replies` are answers to offer. */
@@ -207,7 +213,8 @@ export type ComposeResponse =
   | { ok: true; action: "discard" }
   | { ok: true; action: "share"; share: ShareInfo; draft: Draft }
   /** Placing a draft inside another draft changes the draft, not your files. */
-  | { ok: true; action: "draft-updated"; draft: Draft }
+  | { ok: true; action: "draft-updated"; draft: Draft; applyId?: string; used?: string }
+  | { ok: true; action: "undo" | "redo"; updated: Draft }
   /** A reviewable plan, written through the code endpoint's write action. */
   | ({
       ok: true;
@@ -222,5 +229,9 @@ export type ComposeResponse =
       drafts: string[];
       /** The file whose rendering proves the link worked (the target's file). */
       file: string;
+      /** It does more than add or move one thing, such as show once per item of a list: a reason to look before writing. */
+      note?: string;
+      /** The project's own component it used, such as `Button`. */
+      used?: string;
     } & ApplyPlan)
   | { ok: false; error: string; checks?: CodeCheck[]; attempts?: number };

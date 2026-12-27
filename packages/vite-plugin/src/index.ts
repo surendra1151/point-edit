@@ -732,13 +732,9 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
             const result = await writeCodeChange(apply, String(body.planId), compile);
             return sendJson(res, result.ok ? 200 : 409, result);
           }
-          if (body.action === "undo") {
-            const result = apply.undo(String(body.applyId));
-            return sendJson(
-              res,
-              "error" in result ? 409 : 200,
-              "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result },
-            );
+          if (body.action === "undo" || body.action === "redo") {
+            const result = apply.answerStep(body);
+            return sendJson(res, result.ok ? 200 : 409, result);
           }
           const result = await suggestCodeChange(root, body, provider, apply);
           sendJson(res, result.ok ? 200 : 422, result);

@@ -26,7 +26,7 @@ The page then reloads, and Point-and-Edit checks that it shows each change.
 ## Undo
 
 - **Undo apply** puts the files back, unless you've edited them since.
-- <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd> undoes the last edit made on the canvas.
+- <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd> undoes the last edit made on the canvas. Add <kbd>Shift</kbd>, or press <kbd>Ctrl</kbd> + <kbd>Y</kbd>, to put it back.
 
 ::: warning Undo ends when the dev server restarts
 Commit in Git before a longer session. If a write ever fails and can't be put back, the error shows where the backup is.

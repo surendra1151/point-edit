@@ -87,7 +87,7 @@ export type DesignRequest =
   | { action: "approve"; kind: DesignKind; name: string; file?: string; approved: boolean }
   | { action: "plan"; change: DesignChange }
   | { action: "write"; planId: string }
-  | { action: "undo"; applyId: string };
+  | { action: "undo" | "redo"; applyId: string };
 
 /** For `read` and `approve`. `plan` answers like a code change, `write` and `undo` like writing one. */
 export type DesignResponse = { ok: true; system: DesignSystem } | { ok: false; error: string };

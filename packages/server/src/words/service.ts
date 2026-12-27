@@ -296,10 +296,7 @@ export function createWordsService(root: string, apply: ReturnType<typeof create
       if (request?.action === "find" && typeof request.file === "string" && typeof request.shown === "string") return find(root, request, canTranslate);
       if (request?.action === "translate" && request.from && Array.isArray(request.to)) return await translate(request);
       if (request?.action === "write" && Array.isArray(request.changes) && request.changes.every((c) => typeof c?.file === "string" && Array.isArray(c.path))) return write(request.changes);
-      if (request?.action === "undo") {
-        const result = apply.undo(String(request.applyId));
-        return "error" in result ? { ok: false, ...result } : { ok: true, action: "undo", ...result };
-      }
+      if (request?.action === "undo" || request?.action === "redo") return apply.answerStep(request);
       return { ok: false, error: "Malformed request." };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };

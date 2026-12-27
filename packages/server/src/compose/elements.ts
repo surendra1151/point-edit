@@ -85,6 +85,10 @@ const cleanText = (value: string) =>
     .trim()
     .slice(0, 200);
 
+/** The words a new element starts with. */
+export const elementText = (spec: ElementSpec) =>
+  (spec.text != null && cleanText(spec.text)) || (ELEMENT_TEMPLATES[spec.kind].text ?? "");
+
 export function isElementSpec(value: unknown): value is ElementSpec {
   const v = value as ElementSpec | null;
   return Boolean(v && typeof v === "object" && (ELEMENT_KINDS as readonly string[]).includes(v.kind));
@@ -99,8 +103,7 @@ export function elementJsx(spec: ElementSpec): string {
   const open = `<${tag}${attrs ? ` ${attrs}` : ""}`;
   if (tag === "input" || tag === "img" || tag === "hr") return `${open} />`;
   if (t.children) return `${open}>${t.children}</${tag}>`;
-  const text = spec.text != null ? cleanText(spec.text) : (t.text ?? "");
-  return `${open}>${text || (t.text ?? "")}</${tag}>`;
+  return `${open}>${elementText(spec)}</${tag}>`;
 }
 
 /** Code for a blank component: one empty container to drop elements into (it has a size, so you can see it and drop on it). */

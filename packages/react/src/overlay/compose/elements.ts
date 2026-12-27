@@ -1,5 +1,6 @@
 import {
   atPosition,
+  cantGo,
   inFlow,
   type ComponentUse,
   type ElementKind,
@@ -8,7 +9,7 @@ import {
   type PlacePosition,
 } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
-import { sourceOf } from "../../inspect/componentInfo";
+import { instancesOf, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
 import { ensureCss } from "../../patch/css";
 
@@ -177,7 +178,21 @@ export type Insertion = {
   /** The container's inside, and how far the line or box is from each of its borders, in the page's pixels. */
   within?: Rect;
   gaps?: Gaps;
+  /** Beside the whole list that makes the anchor, not in it once per item. */
+  outside?: boolean;
+  /** Why it isn't where the pointer is; with `refused`, why it can't go anywhere here. */
+  why?: string;
+  refused?: boolean;
+  /** How many places on the page show the code it goes into. */
+  copies?: number;
 };
+/** What's being dragged, as tags: its outer one and those inside it. */
+export type Carry = { top: string; within: string[] };
+export const carryOf = (what: Element | ElementKind): Carry =>
+  typeof what === "string"
+    ? { top: DEFAULTS[what].tag, within: [] }
+    : { top: tagName(what), within: [...new Set(Array.from(what.querySelectorAll("*"), tagName))] };
+const tagName = (el: Element) => el.tagName.toLowerCase();
 export type Gaps = { top: number; right: number; bottom: number; left: number };
 
 export const LEAF = new Set([
@@ -218,14 +233,113 @@ const edge = (r: Rect, across: boolean, end: boolean): Rect =>
     ? { left: end ? r.left + r.width : r.left, top: r.top, width: 0, height: r.height }
     : { left: r.left, top: end ? r.top + r.height : r.top, width: r.width, height: 0 };
 
+/** Which way the things in a container follow each other; `back` for reversed rows and right-to-left pages. */
+type Flow = { across: boolean; back: boolean };
+function flowOf(parent: Element, rectOf: (el: Element) => Rect | null): Flow {
+  // The one being moved counts too: without it a row of two looks like no row at all.
+  const rects = Array.from(parent.children)
+    .filter((k) => tagged(k) && !/absolute|fixed/.test(getComputedStyle(k).position))
+    .map(rectOf)
+    .filter((k): k is Rect => Boolean(k && k.width > 0 && k.height > 0));
+  if (rects.length < 2) {
+    const s = getComputedStyle(parent);
+    const row = /flex/.test(s.display) && !/column/.test(s.flexDirection);
+    return { across: row, back: row && /reverse/.test(s.flexDirection) !== (s.direction === "rtl") };
+  }
+  if (flowsAcross(rects)) return { across: true, back: false };
+  const [a, b] = rects;
+  if (flowsAcross([b, a])) return { across: true, back: true };
+  return { across: false, back: b.top + b.height <= a.top + 1 };
+}
+/** Whether a point is on the side of a box where something before it goes. */
+const isBefore = (r: Rect, { across, back }: Flow, x: number, y: number) =>
+  (across ? x < r.left + r.width / 2 : y < r.top + r.height / 2) !== back;
+/** The line at a box's start or end, the way things flow. */
+const side = (r: Rect, { across, back }: Flow, end: boolean) => edge(r, across, end !== back);
+
+const isBeside = (position: PlacePosition) => position === "before" || position === "after";
+/** The element whose children a place is among. */
+const holderOf = ({ anchor, position }: Pick<Insertion, "anchor" | "position">) => (isBeside(position) ? anchor.parentElement : anchor);
+const tagsUp = (el: Element | null) => {
+  const out: string[] = [];
+  for (let at = el; at; at = at.parentElement) out.push(tagName(at));
+  return out;
+};
+
 /**
- * Where a drop at x,y inside `root` goes: before or after the element under
+ * Where a drop at x,y inside `root` goes: the nearest gap, or the nearest one
+ * further out when HTML doesn't allow it there, with the reason. Beside the
+ * first or last thing a list makes it goes outside the list.
+ */
+export function insertionAt(
+  root: Element,
+  x: number,
+  y: number,
+  rectOf: (el: Element) => Rect | null,
+  skip?: Element,
+  carry: Carry | undefined = skip && carryOf(skip),
+): Insertion | null {
+  let at = gapAt(root, x, y, rectOf, skip);
+  let why: string | undefined;
+  while (at && carry) {
+    const holder = holderOf(at);
+    const problem = holder && cantGo(tagsUp(holder), carry.top, carry.within);
+    if (!problem) break;
+    why ??= problem;
+    // Beside what holds it instead, on the nearer side.
+    const up = taggedAt(holder);
+    const parent = up && up !== root && root.contains(up) ? up.parentElement : null;
+    const r = parent && rectOf(up!);
+    if (!r || !(fileOf(taggedAt(parent)) === fileOf(up) || usagesOf(up!))) return { ...at, why, refused: true };
+    const flow = flowOf(parent!, rectOf);
+    const before = isBefore(r, flow, x, y);
+    at = { anchor: up!, position: before ? "before" : "after", line: side(r, flow, !before) };
+  }
+  if (!at) return null;
+  at = besideList(at, x, y, rectOf, skip);
+  return { ...at, why: why ?? at.why, copies: copiesOf(at) };
+}
+
+/** How many places on the page show the code something dropped there goes into. */
+export function copiesOf(at: Pick<Insertion, "anchor" | "position" | "outside">): number {
+  // Beside a component, or outside a list, the code around it changes.
+  const own = isBeside(at.position) && !at.outside && !usagesOf(at.anchor) ? at.anchor : taggedAt(holderOf(at));
+  return own ? Math.max(1, instancesOf(own.getAttribute(POINT_EDIT.attr)!).length) : 1;
+}
+
+/** A place beside something a list makes. Between two of its components nothing can go, so it's the list's nearer end. */
+function besideList(at: Insertion, x: number, y: number, rectOf: (el: Element) => Rect | null, skip?: Element): Insertion {
+  const parent = isBeside(at.position) && at.anchor.parentElement;
+  if (!parent) return at;
+  const id = at.anchor.getAttribute(POINT_EDIT.attr);
+  const same = Array.from(parent.children).filter((k) => k !== skip && k.getAttribute(POINT_EDIT.attr) === id);
+  if (same.length < 2) return at;
+  const first = same[0];
+  const last = same[same.length - 1];
+  if (at.position === "before" ? at.anchor === first : at.anchor === last) return { ...at, outside: true };
+  if (!usagesOf(at.anchor)) return at;
+  const [a, b] = [rectOf(first), rectOf(last)];
+  if (!a || !b) return at;
+  const flow = flowOf(parent, rectOf);
+  const far = (r: Rect) => Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2);
+  const start = far(a) < far(b);
+  return {
+    anchor: start ? first : last,
+    position: start ? "before" : "after",
+    line: side(start ? a : b, flow, !start),
+    outside: true,
+    why: "A list makes these, so it goes before or after all of them",
+  };
+}
+
+/**
+ * The gap under a point inside `root`: before or after the element under
  * the pointer, or between a container's children. Only tagged elements count.
  * Next to a child component means next to where it's used, so the element
  * lands in the file you're looking at, never in the child's. `skip` is the
  * element being moved: it isn't a place for itself.
  */
-export function insertionAt(
+function gapAt(
   root: Element,
   x: number,
   y: number,
@@ -259,11 +373,11 @@ export function insertionAt(
   if (hit !== root && (LEAF.has(hit.tagName.toUpperCase()) || visibleKids(hit).length === 0)) {
     const parent = hit.parentElement;
     if (parent && fileOf(parent) === fileOf(hit)) {
-      const across = flowsAcross(visibleKids(parent).map((k) => k.r));
+      const flow = flowOf(parent, rectOf);
       const r = rectOf(hit)!;
-      const before = across ? x < r.left + r.width / 2 : y < r.top + r.height / 2;
+      const before = isBefore(r, flow, x, y);
       if (LEAF.has(hit.tagName.toUpperCase()) || !contains(inset(r, 12), x, y)) {
-        return { anchor: hit, position: before ? "before" : "after", line: edge(r, across, !before) };
+        return { anchor: hit, position: before ? "before" : "after", line: side(r, flow, !before) };
       }
     }
     if (!LEAF.has(hit.tagName.toUpperCase())) return { anchor: hit, position: "inside-end", line: rectOf(hit)! };
@@ -273,11 +387,15 @@ export function insertionAt(
   // In a container: between its children, along the way they flow.
   const kids = visibleKids(hit);
   if (!kids.length) return { anchor: hit, position: "inside-end", line: rectOf(hit)! };
-  const across = flowsAcross(kids.map((k) => k.r));
-  const at = across ? x : y;
-  let index = kids.findIndex((k) => at < (across ? k.r.left + k.r.width / 2 : k.r.top + k.r.height / 2));
-  if (index === -1) index = kids.length;
-  const line = index < kids.length ? edge(kids[index].r, across, false) : edge(kids[kids.length - 1].r, across, true);
+  const flow = flowOf(hit, rectOf);
+  // Things that wrap make several rows: only the one the pointer is in, or nearest to, counts.
+  const off = ({ r }: { r: Rect }) => (flow.across ? Math.max(r.top - y, y - r.top - r.height, 0) : 0);
+  const least = Math.min(...kids.map(off));
+  const row = kids.filter((k) => off(k) <= least + 1);
+  const next = row.find((k) => isBefore(k.r, flow, x, y));
+  const last = row[row.length - 1];
+  const index = next ? kids.indexOf(next) : kids.indexOf(last) + 1;
+  const line = side((next ?? last).r, flow, !next);
   const file = fileOf(hit);
   // Anchors whose place is known: from this file, or a component used in it.
   const same = kids.map((k) => fileOf(k.el) === file || Boolean(usagesOf(k.el)));
