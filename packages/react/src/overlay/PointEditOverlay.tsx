@@ -32,7 +32,7 @@ import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import type { TextSpot } from "./LiveText";
-import { forgetWrite, isRemembered, lastWrite, redoLastWrite, rememberWrite, undoLastWrite, REDONE_EVENT, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import { forgetWrite, isRemembered, lastWrite, redoLastWrite, rememberWrite, undoLastWrite, REDONE_EVENT, UNDONE_EVENT, type UndoneDetail, redraw } from "./undoStack";
 import { asBefore, askForOptions, fitsOptions, measure, optionChangeOf, togetherWith } from "../patch/libraryOptions";
 import {
   handoffPrompt,
@@ -391,6 +391,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         last = selected.getBoundingClientRect();
         return;
       }
+      if (redraw.busy) return;
       // A saved change or a re-render can rebuild it: the same line's element takes its place.
       const id = nearestSource(selected).source?.id;
       const again = id ? replacementFor(selected, last, instancesOf(id)) : null;

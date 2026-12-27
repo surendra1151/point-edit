@@ -133,3 +133,6 @@ async function step(action: "undo" | "redo", entry: UndoEntry, back: () => void)
     return { ok: false, entry, error: "Couldn't reach the dev server." };
   }
 }
+
+/** While the page redraws after an edit: whoever made it finds the selection again. */
+export const redraw = { busy: 0 };

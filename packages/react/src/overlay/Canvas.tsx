@@ -69,6 +69,7 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
 
 // Loads when the Design system tab is opened.
 const SettingsPanel = later(() => import("./compose/SettingsPanel"));
+const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
 const DesignView = later(
   () => import("./design/DesignView"),
@@ -952,6 +953,8 @@ export default function Canvas({
   };
 
   const [sharing, setSharing] = useState<Draft | null>(null);
+  /** What's selected and open, for after the page has redrawn. */
+  const place = useRef<{ selected: Element | null; focus: { key: string; el: Element } | null }>({ selected: null, focus: null });
   const [deletion, setDeletion] = useState<Deletion | null>(null);
   const edits = useEdits({
     endOf: (el) => {
@@ -961,6 +964,21 @@ export default function Canvas({
     componentRoot,
     upsert,
     onSelect: onSelectElement,
+    hold: () => {
+      const { selected: was, focus: open } = place.current;
+      const [same, alike] = was ? [refind(was), refind(was, false)] : [];
+      const screen = open && refind(open.el, false);
+      return () => {
+        const { selected: now, focus: still } = place.current;
+        const el = open && still === open && !open.el.isConnected ? screen!() : null;
+        if (el) setFocus({ key: open!.key, el });
+        // Only what the page made anew: something else may be selected by now.
+        if (was && now === was && !was.isConnected) {
+          const again = same!() ?? alike!();
+          if (again) onSelectElement(again);
+        }
+      };
+    },
     say: setNote,
     onConfirm: setDeletion,
     onWords,
@@ -1483,6 +1501,7 @@ export default function Canvas({
   // Picking a card selects it, then opens it full size (unless the click was the start of a double-click).
   // The full-size screen stays on that card while you select parts inside it.
   const [focus, setFocus] = useState<{ key: string; el: Element } | null>(null);
+  useEffect(() => void (place.current = { selected, focus }));
   const focusTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(focusTimer.current), []);
   const lastSelected = useRef(selected);
@@ -1616,6 +1635,24 @@ export default function Canvas({
           ? { step: (by) => edits.stepItem(settable, by), add: () => edits.duplicate(settable), remove: () => edits.remove(settable) }
           : null
       }
+    />
+  );
+
+  /** The use of the component an element is in, for what's around that. */
+  const ownerEnd = (el: Element | null) => {
+    const end = el && endOf(componentRoot(el));
+    return end && "file" in end && end.usage?.length ? strip(end) : undefined;
+  };
+  const used = settableEnd && "file" in settableEnd && settableEnd.usage?.length ? settableEnd : undefined;
+  const actionsPart = settable && settableEnd && (
+    <ActionsPanel
+      target={strip(settableEnd)}
+      owner={used ? ownerEnd(taggedAt(settable.parentElement)) : ownerEnd(settable)}
+      inside={used && { target: { ...strip(used), usage: undefined }, owner: strip(used) }}
+      version={edits.version}
+      locked={lockedAt(settable) ? IS_LOCKED : undefined}
+      onEdit={(edit, what, done, inside, sure) => edits.act(settable, edit, what, done, inside, sure)}
+      onShow={(event, show, name, target, owner) => change(settable, () => ({ action: "show", target, owner, event, show }), `${show.how} ${name}`, `It ${show.how === "toggle" ? "opens and closes" : `${show.how}s`} ${name} now. Try it on the live page.`)}
     />
   );
 
@@ -2015,7 +2052,13 @@ export default function Canvas({
           onClose={() => setMaking(null)}
         />
       )}
-      {settingsPart && settingsSlot && createPortal(settingsPart, settingsSlot)}
+      {settingsPart && settingsSlot && createPortal(
+          <>
+            {settingsPart}
+            {actionsPart}
+          </>,
+          settingsSlot,
+        )}
       {layers && mode !== "design" && (
         <Layers
           root={layerRoot ?? null}

@@ -1,5 +1,5 @@
 import type { ApplyPlan } from "./apply.js";
-import type { SettingValue } from "./edit.js";
+import type { Action, SettingValue } from "./edit.js";
 import type { FreePosition } from "./position.js";
 import type { CodeCheck, CodeReview } from "./source.js";
 
@@ -215,6 +215,8 @@ export type ComposeRequest =
   | { action: "setting-everywhere"; target: ComposeEnd; name: string; value: SettingValue | null }
   /** Text that every copy of a component shares, changed in one of them: it becomes a setting, filled in at `owner`. */
   | { action: "text-here"; target: ComposeEnd; owner: ComposeEnd; from: string; to: string }
+  /** Makes one part open, close or toggle another. `owner` is the use of the component `target` is in, for when the other part is outside it. */
+  | { action: "show"; target: ComposeEnd; owner?: ComposeEnd; event: string; show: Extract<Action, { kind: "show" }> }
   /** Moves the part to a component of its own. Several alike become one component; what differs is a setting. */
   | { action: "extract"; target: ComposeEnd; also?: ComposeEnd[]; name: string }
   /** Takes back, or puts back, a change a draft-updated answer came with. */

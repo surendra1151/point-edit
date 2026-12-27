@@ -2,7 +2,7 @@ import { applyRepair, draftSchema, localRepair, repairSchema, type Repair } from
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import {
+import { type Action,
   atPosition,
   cleanPosition,
   DRAFT_STATUSES,
@@ -48,6 +48,7 @@ import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, elementTex
 import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, repeats, replaceJsx } from "./place.js";
+import { showPart } from "./actions.js";
 import { extractComponent, textAsSetting } from "./extract.js";
 import { newlyMisplaced } from "./nested.js";
 import { commonProps, ownPart } from "./ownPart.js";
@@ -1273,6 +1274,24 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return checkedPlan(done.files, own.file, own.code, [], `Change “${from.slice(0, 40)}” only here: it becomes ${component}'s setting ${done.name}`);
   }
 
+  async function show(target: ComposeEnd, owner: ComposeEnd | undefined, event: string, what: Extract<Action, { kind: "show" }>): Promise<ComposeResponse> {
+    const [source, at, use] = [useOf(target), useOf(what.at), owner && useOf(owner)];
+    if ("error" in source) return { ok: false, error: source.error };
+    if ("error" in at) return { ok: false, error: at.error };
+    if (source.draft || at.draft) return { ok: false, error: "That works once the draft is on the page. Place it first." };
+    const ways = showPart(root, { source, target: at, ...(use && !("error" in use) && !use.draft && { owner: use }) }, event, what, usesTailwind(root));
+    if ("error" in ways) return { ok: false, error: ways.error };
+    let refused: ComposeResponse | undefined;
+    // Several when only the type check can say how a component wants to be closed.
+    for (const { files, note } of ways) {
+      const [main] = files;
+      const plan = await checkedPlan(files, main.file, main.file === source.file ? source.code : at.code, [], `Make ${what.how === "toggle" ? "a part toggle" : `a part ${what.how}`} another one`, note);
+      if (plan.ok) return plan;
+      refused ??= plan;
+    }
+    return refused!;
+  }
+
   async function extract(ends: ComposeEnd[], name: string): Promise<ComposeResponse> {
     if (!NAME.test(name ?? "")) return { ok: false, error: "Name it in PascalCase, like PricingCard." };
     const spots: Spot[] = [];
@@ -1485,6 +1504,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           return await everywhere(request.target, String(request.name), request.value);
         case "text-here":
           return await textHere(request.target, request.owner, String(request.from), String(request.to));
+        case "show":
+          return await show(request.target, request.owner, String(request.event), request.show);
         case "extract":
           return await extract([request.target, ...(Array.isArray(request.also) ? request.also.slice(0, 100) : [])], request.name);
         case "tidy":

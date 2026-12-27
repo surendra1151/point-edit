@@ -39,6 +39,68 @@ export type Setting = {
 /** One item of a list on the page: the element that shows it, and React's key for it. */
 export type ListItem = { at: ComposeEnd; index: number; key?: string };
 
+/** What a part does, one step of it. Names are of state, or of functions in reach. */
+export type Action =
+  /** A page of the app, a place on the page or another site. */
+  | { kind: "go"; to: string; newTab?: boolean }
+  /** `at` is the part. It starts hidden unless this closes it. `dialog` puts it in a dialog of its own. */
+  | { kind: "show"; how: "open" | "close" | "toggle"; at: ComposeEnd; dialog?: boolean }
+  | { kind: "set"; state: string; value: SettingValue }
+  | { kind: "flip"; state: string }
+  | { kind: "add"; state: string; by: number }
+  /** Keeps what's typed or picked in a field. */
+  | { kind: "typed"; state: string }
+  /** `run` is the id of one of the part's `runs`. `give` is what it's called with: a value, or the name of one in reach. */
+  | { kind: "run"; run: string; give?: { value: SettingValue } | { name: string } };
+
+/** When a part shows. */
+export type ShownWhen = { name: string; is: "on" | "off" | "equal" | "not" | "filled" | "empty"; value?: SettingValue };
+
+/** A value code in the component can read. */
+export type InReach = {
+  /** As code reads it, such as `open` or `plan.featured`. */
+  name: string;
+  kind: "boolean" | "number" | "text" | "choice" | "list" | "other";
+  choices?: SettingValue[];
+  /** The component's own state: what it starts as, and how often it's used. */
+  state?: { start?: SettingValue; code?: string; uses: number };
+  /** It belongs to the list item the part is in. */
+  item?: true;
+};
+
+export type ReachablePart = {
+  name: string;
+  depth: number;
+  at: { file: string; line: number; column: number };
+  /** In another component than the part's own: the one that uses it. */
+  outside?: true;
+  /** It has the part in it, so it can only be closed. */
+  holds?: true;
+  /** It opens and closes in a way of its own. */
+  opens?: true;
+  /** The code of the condition it shows on. */
+  when?: string;
+};
+
+export type PartActions = {
+  /** The component whose code this is in, where the state is kept. */
+  component: string;
+  /** When it can do something, such as `onClick`. */
+  events: string[];
+  /** What it does now. A step without `index` can't be taken away here. */
+  does: { event: string; index?: number; text: string; code: string }[];
+  values: InReach[];
+  /** `needs` is what it has to be given. `why` says it can't be used here. */
+  runs: { id: string; name: string; from?: string; needs?: string; why?: string }[];
+  pages: string[];
+  /** It shows on a condition; `code` when that isn't one of the simple ones. */
+  shown?: { when?: ShownWhen; code: string };
+  /** The parts it can open or close, also those the page isn't showing. */
+  parts: ReachablePart[];
+  /** Why nothing can be added. */
+  why?: string;
+};
+
 /** A change made right on the preview, written at once (and undoable). */
 export type PartEdit =
   /**
@@ -68,7 +130,16 @@ export type PartEdit =
   /** The `item` some places earlier (less than 0) or later in its list. */
   | { do: "step"; by: number }
   /** Makes a list of the part: its texts become data, `count` times. Several alike become its items. */
-  | { do: "repeat"; count?: number };
+  | { do: "repeat"; count?: number }
+  /** Adds a step to what it does on an event, or takes one away. */
+  | { do: "act"; event: string; action: Action }
+  | { do: "unact"; event: string; index: number }
+  /** Shows it only when; null shows it always. */
+  | { do: "when"; when: ShownWhen | null }
+  /** Shows a value in reach as its text, or gives it to a setting. */
+  | { do: "bind"; name: string; to: { text: true } | { setting: string } }
+  /** Adds state to the component the part is in, changes what it starts as, or (null) takes it away. */
+  | { do: "state"; name: string; add?: boolean; value: SettingValue | null };
 
 export type EditRequest =
   /**
@@ -80,6 +151,8 @@ export type EditRequest =
   | { action: "part"; target: ComposeEnd; also?: ComposeEnd[]; tag?: string; owner?: ComposeEnd; item?: ListItem; edit: PartEdit }
   /** What can be set on the part. */
   | { action: "settings"; target: ComposeEnd; item?: ListItem }
+  /** What the part does, and what it could. */
+  | { action: "actions"; target: ComposeEnd; /** The use of the component it's in, for the parts around that. */ owner?: ComposeEnd }
   /** The whole file, and where the element at line/column and its component are in it. */
   | { action: "open"; file: string; line?: number; column?: number }
   /** `revision` is the one the edit started from; `force` saves with failed checks (never with a syntax error). */
@@ -143,5 +216,6 @@ export type EditResponse =
   /** `list` is the one it's an item of, and how many that has. */
   | { ok: true; action: "look"; keep?: string; list?: { name: string; count: number } }
   | ({ ok: true; action: "settings" } & PartSettings)
+  | ({ ok: true; action: "actions" } & PartActions)
   | { ok: true; action: "undo" | "redo"; file: string; revision: string; updated?: Draft; /** Undoing it can't be taken back. */ final?: true }
   | EditFailure;

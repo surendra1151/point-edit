@@ -12,6 +12,7 @@ import { newlyMisplaced } from "./compose/nested.js";
 import type { Spot } from "./compose/move.js";
 import { editPart } from "./compose/part.js";
 import { repeatParts } from "./compose/extract.js";
+import { addAction, bindValue, changeState, readActions, removeAction, setWhen, type Ways } from "./compose/actions.js";
 import { deleteItem, duplicateItem, fieldsOf, findItem, retypeItem, setField, stepItem } from "./compose/lists.js";
 import { editParts, namePart, ungroup } from "./compose/several.js";
 import { changeSetting, readSettings } from "./compose/settings.js";
@@ -231,6 +232,40 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     return { ...answer, item: { list: found.name, index: found.index, count: found.items.length, fields: fieldsOf(found) } };
   }
 
+  /** What a part does and when it shows, and what it could do. */
+  function actions({ target, owner }: Extract<EditRequest, { action: "actions" }>): EditResponse {
+    if (!compose) return error("Actions need AI on in the Vite plugin options.");
+    const at = compose.spotIn("file" in target ? { ...target, outside: true } : target, "replace");
+    if ("error" in at) return error(at.error);
+    const use = owner && compose.spotIn("file" in owner ? { ...owner, outside: true } : owner, "replace");
+    const now = readActions(root, at, use && !("error" in use) ? use : undefined);
+    return "error" in now ? error(now.error) : { ok: true, action: "actions", ...now };
+  }
+
+  /** Saves the first way of writing a change that passes the checks. */
+  async function saveOne(spot: Spot & { draft?: Draft }, ways: Ways): Promise<EditResponse> {
+    if ("error" in ways) return error(ways.error);
+    const file = spot.draft ? previewUrl(spot.draft).slice(1) : spot.file;
+    const revision = revisionOf(toEditor(spot.code));
+    let refused: EditResponse | undefined;
+    for (const { code, note } of ways) {
+      const misplaced = newlyMisplaced(spot.code, code, spot.file);
+      if (misplaced) return error(misplaced);
+      let result = await save(file, revision, code, false);
+      if (!result.ok && result.reason === "checks") {
+        const real = failed(result.checks).flatMap((c) => c.problems).filter((p) => !UNUSED.test(p));
+        if (real.length || !result.canForce) {
+          refused ??= { ...result, error: real[0] ?? result.error };
+          continue;
+        }
+        result = await save(file, revision, code, true);
+      }
+      if (result.ok && result.action === "save" && note) result.note = note;
+      return result;
+    }
+    return refused!;
+  }
+
   const draftOfFile = (file: string) => /^\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file)?.[1];
   const UNUSED = /never (?:used|read)|is defined but|unused/i;
   /**
@@ -255,6 +290,23 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       if (!item) return error("It isn't an item of a list.");
       const done = await itemEdit(item, edit);
       if (done) return done;
+    }
+    if (edit.do === "act" || edit.do === "unact" || edit.do === "when" || edit.do === "bind" || edit.do === "state") {
+      const at = compose.spotIn("file" in target ? { ...target, outside: true } : target, "replace");
+      if ("error" in at) return error(at.error);
+      if (edit.do === "act" && edit.action.kind === "show") return error("Opening another part goes through a plan.");
+      return await saveOne(
+        at,
+        edit.do === "act"
+          ? addAction(root, at, String(edit.event), edit.action as Parameters<typeof addAction>[3])
+          : edit.do === "unact"
+            ? removeAction(root, at, String(edit.event), Number(edit.index))
+            : edit.do === "when"
+              ? setWhen(root, at, edit.when)
+              : edit.do === "bind"
+                ? bindValue(root, at, String(edit.name), edit.to)
+                : changeState(root, at, String(edit.name), edit.value, edit.add === true),
+      );
     }
     // Deleting or copying a component means its use in the parent; its text and size are its own.
     const own = "file" in target ? { ...target, usage: undefined } : target;
@@ -380,6 +432,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
         return await save(request.file, String(request.revision), request.code, request.force === true);
       if (request?.action === "part" && request.target && request.edit) return await part(request);
       if (request?.action === "settings" && request.target) return await settings(request);
+      if (request?.action === "actions" && request.target) return actions(request);
       if (request?.action === "undo" || request?.action === "redo") return await step(request.action, String(request.applyId));
       return error("Malformed request.");
     } catch (err) {

@@ -22,11 +22,11 @@ type Props = {
   onItem: { step: (by: -1 | 1) => void; add: () => void; remove: () => void } | null;
 };
 
-const box = "w-full min-w-0 rounded border border-white/15 bg-neutral-900 px-1.5 py-1 text-xs text-white disabled:opacity-50";
-const small = "rounded p-1 text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-35";
+export const box = "w-full min-w-0 rounded border border-white/15 bg-neutral-900 px-1.5 py-1 text-xs text-white disabled:opacity-50";
+export const small = "rounded p-1 text-white/60 hover:bg-white/10 hover:text-white disabled:opacity-35";
 
 /** `aria-label` as "Aria label", `maxItems` as "Max items". */
-const said = (name: string) => {
+export const said = (name: string) => {
   const words = name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[-_:]+/g, " ").toLowerCase();
   return words[0].toUpperCase() + words.slice(1);
 };
@@ -88,7 +88,7 @@ function Typed({ id, setting, disabled, onChange }: { id: string; setting: Setti
   );
 }
 
-function Row({ setting, disabled, onChange: save }: { setting: Setting; disabled: boolean; onChange: (value: SettingValue | null) => void }) {
+export function Row({ setting, disabled, onChange: save }: { setting: Setting; disabled: boolean; onChange: (value: SettingValue | null) => void }) {
   const id = useId();
   const { kind, choices = [], required } = setting;
   // What was picked shows at once, until the code is read again.
@@ -153,7 +153,7 @@ function Row({ setting, disabled, onChange: save }: { setting: Setting; disabled
   );
 }
 
-const heading = "mb-2 text-[11px] font-semibold uppercase tracking-wider text-amber-300/80";
+export const heading = "mb-2 text-[11px] font-semibold uppercase tracking-wider text-amber-300/80";
 
 export default function SettingsPanel({ target, item, version, locked, onSetting, onField, onItem }: Props) {
   const [found, setFound] = useState<PartSettings | null>(null);

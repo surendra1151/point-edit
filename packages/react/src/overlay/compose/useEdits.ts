@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
-import { lastWrite, redoLastWrite, rememberWrite, undoLastWrite } from "../undoStack";
+import { lastWrite, redoLastWrite, redraw, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
 import { draftIdOf, draftRoots, instancesOf, listedIn, queryTagged, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
@@ -40,11 +40,13 @@ function nextUpdate(el: Element) {
 
 /**
  * Finds an element again after the page redrew it: React makes new ones when
- * something is added before them. Null when it can't be told which one it is.
+ * something is added before them, and all of a component's when it gets state.
+ * `words` is false for one whose text may differ then. Null when it can't be
+ * told which one it is.
  */
-export function refind(el: Element): () => Element | null {
+export function refind(el: Element, words = true): () => Element | null {
   const owner = (e: Element) => (e.getAttribute(POINT_EDIT.attr) ?? "").replace(/:\d+:\d+(?=:|$)/, "");
-  const look = (e: Element) => `${e.tagName} ${owner(e)} ${e.getAttribute("class")} ${e.textContent}`;
+  const look = (e: Element) => `${e.tagName} ${owner(e)} ${e.getAttribute("class")} ${words ? e.textContent : ""}`;
   const mine = look(el);
   const alike = () =>
     [document, ...draftRoots].flatMap((root) => [...root.querySelectorAll(el.localName)]).filter((e) => e.hasAttribute(POINT_EDIT.attr) && look(e) === mine);
@@ -62,6 +64,8 @@ type Options = {
   componentRoot: (el: Element) => Element;
   upsert: (draft: Draft) => void;
   onSelect: (el: Element) => void;
+  /** Called before the code changes; what it gives back is called once the page shows it, to find what was open and selected. */
+  hold: () => () => void;
   say: (message: string) => void;
   /** Shows the warning that comes before every delete. */
   onConfirm: (deletion: Deletion) => void;
@@ -100,7 +104,7 @@ export type Drop = {
   settled: () => void;
 };
 
-export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfirm, onDraftGone, onWords, onOnlyHere }: Options) {
+export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, onConfirm, onDraftGone, onWords, onOnlyHere }: Options) {
   /** The message that Undo goes with. */
   const [undoable, setUndoable] = useState<string | null>(null);
   /** Text that changed in every copy, and how to change only the one that was typed in. */
@@ -129,10 +133,22 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     else window.dispatchEvent(new Event("pe:written"));
   };
 
+  /** Watches for the page to show a change, and keeps the user's place in it. */
+  const begin = (el: Element) => {
+    const updated = nextUpdate(el);
+    const back = hold();
+    redraw.busy++;
+    return async (wait: boolean) => {
+      await updated(wait);
+      redraw.busy--;
+      if (wait) back();
+    };
+  };
+
   /** Undone, and only waiting for the page to show it. */
   const settling = useRef(false);
   const undoNow = async (redo = false) => {
-    const updated = nextUpdate(document.body);
+    const updated = begin(document.body);
     const r = await (redo ? redoLastWrite() : undoLastWrite());
     const verb = redo ? "redo" : "undo";
     if (!r) say(`Nothing to ${verb}.`);
@@ -172,7 +188,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
         const anchor = find();
         if (!anchor) return say("That spot was just redrawn. Drop it again.");
         const hadPage = queryTagged().length > 0;
-        const updated = nextUpdate(anchor);
+        const updated = begin(anchor);
         const r = await d.plan(anchor);
         if (!r.ok) {
           await updated(false);
@@ -238,6 +254,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     then?: () => Element | null | undefined;
     /** What's wrong with the layout now, measured on the page. */
     after?: () => Promise<string[]>;
+    /** For a component's outer element: the code in the component, not where it's used. */
+    inside?: boolean;
   };
   /** `edit` can wait for its turn to say what it is: a place may have moved by then. */
   const run = (
@@ -245,7 +263,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     given: PartEdit | (() => PartEdit | null),
     what: string,
     note: (copies: number) => string,
-    { more = [], then, after }: Extra = {},
+    { more = [], then, after, inside }: Extra = {},
   ) =>
     enqueue(async () => {
       if (![el, ...more].every((e) => e.isConnected)) return say("That part was just redrawn. Select it again.");
@@ -257,7 +275,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       const edit = typeof given === "function" ? given() : given;
       if (!edit) return say("That spot was just redrawn. Drop it again.");
       if (!end || also.some((e) => !e)) return say("That part has no source tag, so its code can't be changed.");
-      const own = edit.do === "text" || edit.do === "size" || edit.do === "name";
+      const own = inside || edit.do === "text" || edit.do === "size" || edit.do === "name";
       const root = componentRoot(el);
       const owner = edit.do === "text" ? endOf(root) : null;
       const item = more.length ? undefined : itemOf(el, edit.do === "text" || edit.do === "field" || edit.do === "step");
@@ -268,10 +286,10 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       let parent = taggedAt(el.parentElement);
       while (parent && more.some((e) => e.contains(parent))) parent = taggedAt(parent.parentElement);
       const hadPage = queryTagged().length > 0;
-      const updated = nextUpdate(el);
+      const updated = begin(el);
       const r = await ask({
         action: "part",
-        target: end,
+        target: inside && "file" in end ? { ...end, usage: undefined } : end,
         also: also.length ? (also as ComposeEnd[]) : undefined,
         tag: tagOf(el),
         owner: owner && "usage" in owner && owner.usage?.length ? owner : undefined,
@@ -488,6 +506,12 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       run(el, { do: "text", from, to }, "change the text", (n) => `Changed the text.${everywhere(n, "it changed")}`),
     setting: (part: Element, name: string, value: SettingValue | null) =>
       run(part, { do: "setting", name, value }, `set ${name}`, (n) => `${value === null ? `Took ${name} away` : `Set ${name} to ${JSON.stringify(value)}`}.${everywhere(n, "it changed")}`),
+    /** What it does, when it shows, and the values behind both. */
+    act: (part: Element, edit: PartEdit, what: string, done: string, inside: boolean, sure?: { name: string; text: string }) => {
+      const go = () => run(part, edit, what, (n) => `${done}.${everywhere(n, "it changed")}`, { inside });
+      if (sure) onConfirm({ ...sure, onDelete: go });
+      else go();
+    },
     field: (part: Element, name: string, value: SettingValue | null) => run(part, { do: "field", name, value }, `change ${name} of a list item`, () => `Changed ${name} of this item.`),
     stepItem: (part: Element, by: number) => {
       const name = label(part);

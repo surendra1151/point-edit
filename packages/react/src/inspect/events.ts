@@ -56,6 +56,8 @@ export function keepKey(e: Event) {
 /** True when the user is typing in a field or answering a popup, so shortcuts must not fire. */
 export function isTyping(e: Event): boolean {
   const target = realTarget(e);
+  // A box to tick or a list to pick from has no undo of its own, so Cmd/Ctrl+Z there is ours.
+  if (e instanceof KeyboardEvent && (e.metaKey || e.ctrlKey) && target instanceof HTMLElement && target.matches("select, [type='checkbox'], [type='radio']")) return target.closest("[aria-modal='true']") !== null;
   return (
     target instanceof HTMLElement &&
     target.closest("input, textarea, select, [contenteditable='true'], [aria-modal='true']") !== null
