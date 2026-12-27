@@ -94,6 +94,8 @@ describe("a style change to a library's component", () => {
     expect(readOptionChange({ tag: "Button", styles: [{ property: "padding; x", value: "1px" }] })).toBeUndefined();
     expect(readOptionChange({ tag: "Menu.Item", styles: options.styles })).toMatchObject({ tag: "Menu.Item" });
     expect(wantedText(options)).toBe("Give this <Button> exactly this look, and change nothing else:\n- padding: from 4px to 16px. In this app's theme, --acme-space-md comes to 16px too");
+    // One that stays isn't a change to make.
+    expect(wantedText({ ...options, styles: [{ property: "font-weight", value: "bold", from: "700", to: "700" }] })).toContain("- font-weight: bold, as it is now (which is 700)");
   });
 
   it("asks with the options and the measured values, and sends back a change outside the tag before anything else is checked", async () => {
@@ -126,6 +128,22 @@ describe("a style change to a library's component", () => {
     const tried = { diff: '+ pad="sm"', showed: ["padding is 8px, not 16px"] };
     await suggestCodeChange(root, { request: "Roomier", ...spot, options: { ...options, tried } }, { apiKey: "test-key", model: "test-model" }, createApplyService(root));
     expect(sent(fetchMock, 0)[1]).toContain('+ pad="sm"\nMeasured afterwards:\n- padding is 8px, not 16px');
+  });
+
+  it("passes the reviewer's findings on instead of asking again: the page shows whether it came out right", async () => {
+    const objection = { verdict: "revise", issues: [{ severity: "error", message: "The border keeps its own color." }] };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(edit('tone="loud"', 'tone="loud" pad="md"'))).mockResolvedValueOnce(reply(objection));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await suggestCodeChange(root, { request: "Roomier", ...spot, options }, { apiKey: "test-key", model: "test-model" }, createApplyService(root));
+    expect(result).toMatchObject({ ok: true, attempts: 1, review: { verdict: "revise", issues: [{ severity: "warning", message: "The border keeps its own color." }] } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers the change when no review came back, and says so", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(reply(edit('tone="loud"', 'tone="loud" pad="md"'))).mockImplementation(async () => new Response("{}", { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await suggestCodeChange(root, { request: "Roomier", ...spot, options }, { apiKey: "test-key", model: "test-model" }, createApplyService(root));
+    expect(result).toMatchObject({ ok: true, attempts: 1, review: { verdict: "unavailable" } });
   });
 
   it("asks nothing when the component isn't there any more", async () => {

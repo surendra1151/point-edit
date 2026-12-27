@@ -2,6 +2,10 @@
 
 The CLI and four `@point-edit/*` packages share one version number. While it starts with 0, a new minor version (0.2.0) can change how things work; those changes are marked **Breaking**.
 
+## Unreleased
+
+- For a style change to a library's component, the AI reviewer's comments are shown as notes. It could turn down a right answer over how it thought the page would look, and then its correction too. The code checks still have to pass, and the page is still measured afterwards.
+
 ## 0.1.0-beta.3
 
 **Before you update:** new AI components are tried in Chromium first. Install it once with `npx playwright install chromium`. `@point-edit/server` now brings `playwright` and `esbuild` with it.
