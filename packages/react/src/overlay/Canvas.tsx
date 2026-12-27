@@ -1607,7 +1607,8 @@ export default function Canvas({
   const [landed, setLanded] = useState(arrived);
   const pageThere = tagged && !entered && !groups && nodes.length > 0;
   useEffect(() => {
-    settled();
+    // Only on arriving: strict mode runs this twice, and the second time it may have set off again.
+    if (landed) settled();
     // The app loaded anew by itself while a page was being written: go on to it.
     const now = landed ? undefined : made(lastWrite());
     if (now) go(now.path, now.address, now.name);

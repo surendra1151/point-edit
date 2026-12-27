@@ -146,6 +146,19 @@ test("a new page is reviewed, opened, ready to edit, and taken back as one", asy
   await expect(real(page).getByRole("heading", { name: "About us" })).toBeVisible(saved);
 });
 
+test("an app that loads itself anew when its routes change still goes on to the new page, with Dev Mode open", async ({ page }) => {
+  await open(page);
+  // As it is when the reload comes right after the write.
+  await page.evaluate(() => {
+    const session = (window as unknown as { __POINT_EDIT__: { undoSession: string } }).__POINT_EDIT__.undoSession;
+    sessionStorage.setItem("pe:made", JSON.stringify([{ path: "/items/7", from: "/", address: "/items/7", name: "Seven" }]));
+    sessionStorage.setItem("pe:undo", JSON.stringify({ session, entries: [{ applyId: "x", what: "Add the page Seven (src/pages/Seven.tsx)", endpoint: "/__point-edit/code" }], undone: [] }));
+  });
+  await page.reload();
+  await expect(page).toHaveURL(/\/items\/7$/, saved);
+  await expect(page.locator("[data-screen]")).toBeVisible(saved);
+});
+
 test("an address that's taken is told before anything is asked of the server", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "New page" }).click();
