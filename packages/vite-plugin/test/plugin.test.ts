@@ -136,6 +136,24 @@ describe("Babel notes for components", () => {
     delete store.__POINT_EDIT_NOTES__;
   });
 
+  it("lets a part that shows on a condition be looked at without it", async () => {
+    const out = await noted(`export const A = ({ on, x }) => (\n  <div>\n    {on && <p>{x.y}</p>}\n    {on || <b />}\n    {on && x}\n  </div>\n);`);
+    expect(out).toContain('{__peShow("src/Form.tsx:3:12", on, () => <p data-pe-id="src/Form.tsx:3:12:A">{x.y}</p>)}');
+    expect(out).toContain("{on ||");
+    expect(out).toContain("{on && x}");
+    expect(out.match(/function __peShow/g)).toHaveLength(1);
+    expect(await noted("export async function A() { return <i>{ok && <p>{await go()}</p>}</i>; }")).not.toContain("__peShow");
+    const show = new Function(`${out.slice(out.indexOf("function __peShow"))}; return __peShow;`)();
+    const world = globalThis as Record<string, unknown>;
+    const breaks = () => {
+      throw new Error("not there yet");
+    };
+    expect([show("a", 0, () => 1), show("a", "x", () => 1)]).toEqual([0, 1]);
+    world.__POINT_EDIT_SHOWN__ = { a: true, b: false };
+    expect([show("a", false, () => 1), show("b", true, () => 1), show("a", false, breaks), show("c", null, () => 1)]).toEqual([1, false, false, null]);
+    delete world.__POINT_EDIT_SHOWN__;
+  });
+
   it("leaves plain tags, fragments, other files and compiled text alone", async () => {
     for (const code of [
       `const A = () => <><p>Hi</p></>;`,
@@ -440,6 +458,7 @@ describe("teams", () => {
     expect(await refused("/__point-edit/words", { action: "write", changes: [] })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "settings", target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
+    for (const action of ["data", "form", "redraw"]) expect(await refused("/__point-edit/edit", { action, target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "actions", target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "open", file: "src/Card.tsx" })).toContain("can't see the code");
     expect(await refused("/__point-edit/source", { file: "src/Card.tsx", line: 1, column: 1 })).toContain("can't see the code");

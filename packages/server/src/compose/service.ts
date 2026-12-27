@@ -48,7 +48,9 @@ import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, elementTex
 import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, repeats, replaceJsx } from "./place.js";
-import { showPart } from "./actions.js";
+import { showPart, type Ways } from "./actions.js";
+import { connectData } from "./fill.js";
+import { changeForm } from "./forms.js";
 import { extractComponent, textAsSetting } from "./extract.js";
 import { newlyMisplaced } from "./nested.js";
 import { commonProps, ownPart } from "./ownPart.js";
@@ -1274,6 +1276,22 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return checkedPlan(done.files, own.file, own.code, [], `Change “${from.slice(0, 40)}” only here: it becomes ${component}'s setting ${done.name}`);
   }
 
+  /** A change to the file a part is in, looked at first: the first way of writing it that passes the checks. */
+  async function inPlace(target: ComposeEnd, write: (at: Spot) => Ways, summary: string): Promise<ComposeResponse> {
+    const at = spotIn("file" in target ? { ...target, outside: true } : target, "replace");
+    if ("error" in at) return { ok: false, error: at.error };
+    if (at.draft) return { ok: false, error: "That works once the draft is on the page. Place it first." };
+    const ways = write(at);
+    if ("error" in ways) return { ok: false, error: ways.error };
+    let refused: ComposeResponse | undefined;
+    for (const { code, note } of ways) {
+      const plan = await checkedPlan([{ file: at.file, after: code }], at.file, at.code, [], summary, note);
+      if (plan.ok) return plan;
+      refused ??= plan;
+    }
+    return refused!;
+  }
+
   async function show(target: ComposeEnd, owner: ComposeEnd | undefined, event: string, what: Extract<Action, { kind: "show" }>): Promise<ComposeResponse> {
     const [source, at, use] = [useOf(target), useOf(what.at), owner && useOf(owner)];
     if ("error" in source) return { ok: false, error: source.error };
@@ -1504,6 +1522,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           return await everywhere(request.target, String(request.name), request.value);
         case "text-here":
           return await textHere(request.target, request.owner, String(request.from), String(request.to));
+        case "data":
+          return await inPlace(request.target, (at) => connectData(root, at, request.change), "Connect data");
+        case "form":
+          return await inPlace(request.target, (at) => changeForm(root, at, request.change), "Set up the form");
         case "show":
           return await show(request.target, request.owner, String(request.event), request.show);
         case "extract":

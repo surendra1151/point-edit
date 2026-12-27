@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Action, ComposeEnd, InReach, PartActions, PartEdit, PartSettings, SettingValue, ShownWhen } from "@point-edit/core";
 import { ask } from "../editing";
+import { looked, showOnly } from "./preview";
 import { box, heading, Row, said, small } from "./SettingsPanel";
 
 /**
@@ -24,9 +25,9 @@ type Props = {
   onShow: (event: string, show: Show, name: string, target: ComposeEnd, owner?: ComposeEnd) => void;
 };
 
-const button = "rounded-md bg-amber-400 px-2.5 py-1 text-xs font-semibold text-neutral-950 hover:bg-amber-300 disabled:opacity-40";
-const quiet = "rounded-md px-2 py-1 text-xs text-white/70 hover:bg-white/10";
-const add = "flex items-center gap-1 rounded-md border border-white/15 px-2 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-40";
+export const button = "rounded-md bg-amber-400 px-2.5 py-1 text-xs font-semibold text-neutral-950 hover:bg-amber-300 disabled:opacity-40";
+export const quiet = "rounded-md px-2 py-1 text-xs text-white/70 hover:bg-white/10";
+export const add = "flex items-center gap-1 rounded-md border border-white/15 px-2 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-40";
 const EVENTS: Record<string, string> = { onClick: "When clicked", onChange: "When changed", onSubmit: "When submitted" };
 /** `onChange`, `onCheckedChange`: something is typed, ticked or picked. */
 const CHANGES = /^on(?:\w+)?Change$/;
@@ -34,7 +35,7 @@ const eventSaid = (event: string) => EVENTS[event] ?? `When ${said(event.slice(2
 /** Ones an action can change, or a text can show. */
 const simple = (v: InReach) => /^(?:boolean|number|text|choice)$/.test(v.kind);
 
-function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
     <div className="grid grid-cols-[96px_1fr] items-center gap-2">
@@ -46,7 +47,7 @@ function Field({ label, children }: { label: string; children: (id: string) => R
   );
 }
 
-function Pick({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string; off?: boolean }[] }) {
+export function Pick({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string; off?: boolean }[] }) {
   return (
     <Field label={label}>
       {(id) => (
@@ -64,7 +65,7 @@ function Pick({ label, value, onChange, options }: { label: string; value: strin
 }
 
 /** A value to type or pick, for something of this kind. Undefined while it isn't one yet. */
-function useValue(of: Pick<InReach, "kind" | "choices"> | undefined) {
+export function useValue(of: Pick<InReach, "kind" | "choices"> | undefined) {
   const [text, setText] = useState("");
   const kind = of?.kind;
   const value: SettingValue | undefined =
@@ -344,6 +345,37 @@ export default function ActionsPanel({ target, owner, inside, version, locked, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [place, version]);
 
+  // What's looked at stays while its component is worked on, also after a change moved it.
+  const [seen, setSeen] = useState<string | null>(looked.current?.when ?? null);
+  const main = found?.place === place ? (found.inner ?? found.use) : null;
+  const inFile = main && `${main.parts[0]?.at.file} ${main.component}`;
+  const canSee = (main?.parts ?? []).filter((p) => p.when && p.preview && !p.outside);
+  const see = (when: string | null) => {
+    const part = when === null ? undefined : canSee.find((p) => p.when === when);
+    looked.current = part && inFile ? { in: inFile, when: part.when! } : null;
+    setSeen(part?.when ?? null);
+    void showOnly(part ? { part, others: canSee.filter((p) => p !== part && p.preview!.hides.length > 0) } : null);
+  };
+  useEffect(() => {
+    const was = looked.current;
+    if (!was || !main) return;
+    // It's the selected part itself: it's on the page as it should be.
+    if (was.in === inFile && main.shown?.code.slice(0, 80) === was.when) return;
+    see(was.in === inFile ? was.when : null);
+    // Only when what's there was read anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found]);
+  // The panel is made anew for each selected part. With none for a moment, nobody's looking any more.
+  useEffect(() => {
+    clearTimeout(looked.leaving);
+    return () => {
+      looked.leaving = setTimeout(() => {
+        looked.current = null;
+        void showOnly(null);
+      }, 400);
+    };
+  }, []);
+
   if (error)
     return (
       <section aria-label="Actions" className={section}>
@@ -366,6 +398,7 @@ export default function ActionsPanel({ target, owner, inside, version, locked, o
   const usable = here.values.filter((v) => simple(v));
   const hidden = here.parts.filter((p) => p.when && !p.outside);
   const canShow = use.values;
+  const itself = seen !== null && use.shown?.code.slice(0, 80) === seen;
   return (
     <>
       <section aria-label="Actions" className={section}>
@@ -427,6 +460,12 @@ export default function ActionsPanel({ target, owner, inside, version, locked, o
                 Always show
               </button>
             )}
+          </div>
+        )}
+        {(canSee.length > 0 || itself) && (
+          <div className="mt-2">
+            <Pick label="Preview" value={seen ?? ""} onChange={(when) => see(when || null)} options={[{ value: "", label: "The page as it is" }, ...(itself ? [{ value: seen!, label: "This part" }] : []), ...canSee.map((p) => ({ value: p.when!, label: p.name }))]} />
+            {seen !== null && <p className="mt-1 text-[11px] text-white/50">Only shown here for now. Your code stays as it is.</p>}
           </div>
         )}
       </section>

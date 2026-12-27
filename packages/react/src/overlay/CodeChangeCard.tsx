@@ -4,7 +4,7 @@ import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequ
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { agentAvailable, shareTasks } from "../patch/agent";
 import { DiffView } from "./ChangesPanel";
-import { forgetWrite, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import { forgetWrite, isRemembered, rememberWrite, type UndoneDetail, UNDONE_EVENT } from "./undoStack";
 
 /**
  * A request styling can't do (a dropdown, a modal, a new field). First a
@@ -39,6 +39,8 @@ export type CodeJob = {
   elsewhere?: () => void;
   /** Checked after writing: what the change broke in the layout, if anything. */
   afterWrite?: () => Promise<string[]>;
+  /** Called before the page changes: finds what was selected and open again once it's redrawn, when there's something to wait for. */
+  keep?: () => (wait: boolean) => Promise<void>;
   /** Before the write, and when it didn't happen after all: a preview comes off the page and goes back on. */
   preview?: { off: () => void; on: () => void };
   /** Measured after writing: where the page doesn't show what was asked. */
@@ -206,9 +208,11 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     setWrittenFile(file);
     setState({ stage: "writing", plan });
     job?.preview?.off();
+    const back = job?.keep?.();
     const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId }, job?.endpoint);
     const what = { what: plan.summary, endpoint: job?.endpoint ?? runtimeConfig().codeEndpoint ?? "" };
     if (!result.ok || result.action !== "write") {
+      void back?.(false);
       // Still in the code: Cmd/Ctrl+Z can take it back.
       if (!result.ok && result.applyId) rememberWrite({ applyId: result.applyId, ...what });
       else job?.preview?.on();
@@ -216,8 +220,13 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
       return;
     }
     window.dispatchEvent(new Event("pe:written"));
+    // Checking the page takes a while: what was open is back before that, and it can be undone.
+    rememberWrite({ applyId: result.applyId, ...what });
+    await back?.(true);
     const broke = await pageBrokeAfterWrite(file);
+    if (!isRemembered(result.applyId)) return setState({ stage: "undone" });
     if (broke) {
+      forgetWrite(result.applyId);
       const undone = await post<CodeWriteResponse>({ action: "undo", applyId: result.applyId }, job?.endpoint);
       if (!undone.ok && undone.again) rememberWrite({ applyId: result.applyId, ...what });
       if (undone.ok) job?.preview?.on();
@@ -239,7 +248,6 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
       layout: moved.length ? moved : undefined,
       ...(off.length && { off, diff: plan.files.map((f) => f.diff).join("\n") }),
     });
-    rememberWrite({ applyId: result.applyId, ...what });
     onWritten(plan.summary, result.applyId, !off.length);
   };
   /** For a coding agent instead of Write: the same reviewed diff, exactly. */
@@ -285,7 +293,9 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
   onUndoneRef.current = onUndone;
 
   const undo = async (applyId: string) => {
+    const back = job?.keep?.();
     const result = await post<CodeWriteResponse>({ action: "undo", applyId }, job?.endpoint);
+    void back?.(result.ok);
     if (result.ok || !result.again) forgetWrite(applyId);
     setState(result.ok ? { stage: "undone" } : { stage: "error", error: result.error, retry: false });
     if (!result.ok) return;

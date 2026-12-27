@@ -291,7 +291,10 @@ export function addImport(code: string, file: string, name: string, line: string
   }
   const last = imports[imports.length - 1];
   if (last?.end != null) return { code: `${code.slice(0, last.end)}\n${line}${code.slice(last.end)}` };
-  return { code: `${line}\n${code}` };
+  // The first import: after `"use client"`, which only counts at the top, and apart from the code.
+  const top = ast.program.directives.at(-1)?.end ?? 0;
+  const rest = code.slice(top).replace(/^(?:[ \t]*\r?\n)+/, "");
+  return { code: `${top ? `${code.slice(0, top)}\n\n` : ""}${line}\n\n${rest}` };
 }
 
 /** Text to put in at an offset, in place of the next `drop` characters. */
@@ -425,7 +428,9 @@ export function removeImportIfUnused(code: string, file: string, name: string): 
     if (!spec) continue;
     if (s.specifiers.length === 1) {
       const end = code[s.end!] === "\n" ? s.end! + 1 : s.end!;
-      return code.slice(0, s.start!) + code.slice(end);
+      const before = code.slice(0, s.start!);
+      // The blank line that set it apart goes with it.
+      return before + (/^$|\n\r?\n$/.test(before) ? code.slice(end).replace(/^(?:\r?\n)+/, "") : code.slice(end));
     }
     const others = s.specifiers.filter((sp) => sp !== spec);
     const def = others.find((sp) => sp.type === "ImportDefaultSpecifier");

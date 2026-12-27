@@ -69,7 +69,7 @@ export function needed(route: string, body: Body): Ability | null {
     case DEV_EDIT_ENDPOINT: {
       if (action === "open") return "code:read";
       if (action === "save") return "code";
-      if (action === "settings" || action === "actions") return "canvas";
+      if (action === "settings" || action === "actions" || action === "data" || action === "form" || action === "redraw") return "canvas";
       if (action !== "part") return null;
       const edit = body.edit;
       if (edit?.do === "text") return "text";

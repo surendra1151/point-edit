@@ -26,6 +26,7 @@ import {
   type OpenRequest,
   ACCESS_PARAM,
   NOTES_KEY,
+  SHOWN_KEY,
   type AgentRequest,
   type AiResponse,
   type ApplyRequest,
@@ -361,6 +362,17 @@ const NOTE_CODE = `function ${NOTE}(e, id, tag) {
   return e;
 }`;
 
+const SHOW = "__peShow";
+/** Added where parts show on a condition: the condition decides, unless the canvas asks to see one as it would be. */
+const SHOW_CODE = `function ${SHOW}(id, test, make) {
+  var asked = globalThis.${SHOWN_KEY};
+  if (asked && id in asked) {
+    if (!asked[id]) return false;
+    try { return make(); } catch (e) {}
+  }
+  return test && make();
+}`;
+
 /** `Button`, `Menu.Item`; null for HTML tags, fragments and namespaced names. */
 function componentTag(name: BabelTypes.JSXOpeningElement["name"], t: typeof BabelTypes): string | null {
   const parts: string[] = [];
@@ -411,6 +423,28 @@ export function pointEditBabelPlugin(root: string, { components = false }: Babel
       Program: {
         exit(p) {
           if (p.getData(NOTE)) p.node.body.push(template.statement.ast(NOTE_CODE));
+          if (p.getData(SHOW)) p.node.body.push(template.statement.ast(SHOW_CODE));
+        },
+      },
+      LogicalExpression: {
+        // On the way in the part is still as written; it's wrapped on the way out.
+        enter(p, state) {
+          const { filename } = state;
+          const { right } = p.node;
+          if (!components || !filename || filename.includes("node_modules") || p.node.operator !== "&&" || !t.isJSXElement(right)) return;
+          if (inMacro(p, t) || !enclosingComponentName(p, t)) return;
+          let waits = false;
+          p.get("right").traverse({ AwaitExpression: () => void (waits = true), YieldExpression: () => void (waits = true) });
+          const id = !waits && idOf(p, right.openingElement, filename, t);
+          if (id) p.setData(SHOW, id.replace(/:[^:]*$/, ""));
+        },
+        exit(p) {
+          const id = p.getData(SHOW);
+          if (!id) return;
+          p.setData(SHOW, null);
+          p.replaceWith(t.callExpression(t.identifier(SHOW), [t.stringLiteral(id), p.node.left, t.arrowFunctionExpression([], p.node.right)]));
+          p.scope.getProgramParent().path.setData(SHOW, true);
+          p.skip();
         },
       },
       JSXElement: {
@@ -768,7 +802,15 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       });
 
       // Editing that code by hand: checked, compiled, undoable. Works with AI off too.
-      const editor = createEditor({ root, apply, compose, compile });
+      const editor = createEditor({
+        root,
+        apply,
+        compose,
+        compile,
+        redraw: async (file) => {
+          for (const mod of server.moduleGraph.getModulesByFile(file) ?? []) await server.reloadModule(mod);
+        },
+      });
       guarded(DEV_EDIT_ENDPOINT, async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "Use POST." });
         if (!isSameOrigin(req)) return sendJson(res, 403, { ok: false, error: "Cross-origin requests are refused." });

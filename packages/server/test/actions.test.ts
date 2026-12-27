@@ -93,11 +93,11 @@ describe("state", () => {
     const p = app("<b>x</b>");
     await p.edit(p.at("<b>"), { do: "state", name: "open", add: true, value: false });
     expect(await p.edit(p.at("<b>"), { do: "state", name: "note", add: true, value: "" })).toHaveProperty("applyId");
-    expect(p.read()).toMatch(/^import \{ useState \} from "react";\nexport/);
+    expect(p.read()).toMatch(/^import \{ useState \} from "react";\n\nexport/);
     expect(p.read()).toContain('{\n  const [note, setNote] = useState("");\n  return');
     const q = app({ "src/A.tsx": "export const A = () => (\n  <main>\n    <b>x</b>\n  </main>\n);\n" });
     await q.edit(q.at("<b>"), { do: "state", name: "note", add: true, value: "" });
-    expect(q.read()).toBe('import { useState } from "react";\nexport const A = () => {\n  const [note, setNote] = useState("");\n  return (\n  <main>\n    <b>x</b>\n  </main>\n);\n};\n');
+    expect(q.read()).toBe('import { useState } from "react";\n\nexport const A = () => {\n  const [note, setNote] = useState("");\n  return (\n  <main>\n    <b>x</b>\n  </main>\n);\n};\n');
   });
   it("refuses names that are taken or that code can't use", async () => {
     const p = app("<b>{items}</b>");

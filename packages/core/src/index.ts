@@ -11,3 +11,4 @@ export * from "./review.js";
 export * from "./open.js";
 export * from "./words.js";
 export * from "./nesting.js";
+export * from "./match.js";
