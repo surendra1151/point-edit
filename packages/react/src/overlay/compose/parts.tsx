@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { onEscape } from "../../inspect/events";
-import { ArrowDown, ArrowUp, Copy, CopyPlus, Loader2, Move, Trash2, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, CopyPlus, Group, Loader2, Move, Trash2, Ungroup, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
 import { freeHolder } from "./free";
@@ -21,8 +21,11 @@ type DragOptions = {
   selected: Element | null;
   hit: (x: number, y: number) => Element | null;
   resolve: DropResolver;
-  onSelect: (el: Element) => void;
-  onMove?: (el: Element, drop: PartDrop) => void;
+  /** `add`: together with what's selected already. */
+  onSelect: (el: Element, add: boolean) => void;
+  /** Selected as well: dragging one of them moves them all. */
+  more?: Element[];
+  onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
   /** A drag while Move is off moves the view. */
   onPan: (dx: number, dy: number) => void;
   /** The selected part was dragged while Move is off. */
@@ -32,7 +35,7 @@ type DragOptions = {
 const THRESHOLD = 5;
 
 /** Pointer handlers for a layer over the component: a click selects; a drag moves the view or, with Move on, the part (or the selected one around it). */
-export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove, onPan, onStill }: DragOptions) {
+export function usePartDrag({ id, root, selected, more = [], hit, resolve, onSelect, onMove, onPan, onStill }: DragOptions) {
   const start = useRef<{ x: number; y: number; part: Element | null; el: Element | null } | null>(null);
   /** Where the pointer was last, while a drag moves the view. */
   const last = useRef<{ x: number; y: number } | null>(null);
@@ -42,7 +45,12 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
   const [drag, setDrag] = useState<{ el: Element; x: number; y: number; flip: boolean } | null>(null);
   const [movingIn, setMovingIn] = useState<string | null>(null);
   const moving = Boolean(onMove) && movingIn === id;
-  const options = (el: Element, flip: boolean) => ({ moving: el, from: start.current ?? undefined, flip });
+  /** The other parts that go along with one: all that's selected, when it's one of those. */
+  const others = (el: Element) => {
+    const all = selected ? [selected, ...more].map(freeHolder) : [];
+    return all.includes(el) ? all.filter((e) => e !== el) : [];
+  };
+  const options = (el: Element, flip: boolean) => ({ moving: el, along: [el, ...others(el)], from: start.current ?? undefined, flip });
   const end = () => {
     start.current = null;
     last.current = null;
@@ -53,6 +61,8 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
   useEffect(() => (dragging ? onEscape(end) : undefined), [dragging]);
   return {
     drag,
+    /** How many parts the drag moves. */
+    count: drag ? others(drag.el).length + 1 : 0,
     panning,
     /** The view moved under the pointer: where the part was grabbed moves along. */
     shift: (dx: number, dy: number) => {
@@ -67,7 +77,7 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
         const part = hit(e.clientX, e.clientY);
         const top = root();
         // Like a design tool: dragging inside the selected part moves the whole of it.
-        const el = selected && selected !== top && selected.contains(part) ? selected : part && taggedAt(part);
+        const el = [selected, ...more].find((e) => e && e !== top && part && e.contains(part)) ?? (part && taggedAt(part));
         start.current = { x: e.clientX, y: e.clientY, part, el: !el || el === top ? null : freeHolder(el) };
         e.currentTarget.setPointerCapture(e.pointerId);
       },
@@ -104,10 +114,10 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
           return;
         }
         if (!moved) {
-          if (s.part) onSelect(s.part);
+          if (s.part) onSelect(s.part, e.shiftKey || e.metaKey || e.ctrlKey);
           return;
         }
-        if (drop) onMove?.(moved.el, drop);
+        if (drop) onMove?.(moved.el, drop, others(moved.el));
       },
       onPointerCancel: end,
       // The browser dragging text or an image would cancel ours.
@@ -117,14 +127,14 @@ export function usePartDrag({ id, root, selected, hit, resolve, onSelect, onMove
 }
 
 /** Says what's being moved, under the pointer. */
-export function MoveChip({ drag }: { drag: { el: Element; x: number; y: number } }) {
+export function MoveChip({ drag, count = 1 }: { drag: { el: Element; x: number; y: number }; count?: number }) {
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed z-10 max-w-[220px] truncate rounded-md bg-sky-500 px-2 py-1 text-xs font-semibold text-white shadow-xl"
       style={{ left: drag.x + 12, top: drag.y + 12 }}
     >
-      Move {nameOf(drag.el)}
+      Move {count > 1 ? `${count} parts` : nameOf(drag.el)}
     </div>
   );
 }
@@ -139,6 +149,14 @@ export type PartTools = {
   /** Null for a whole draft, and for the page's root. */
   onDuplicate: (() => void) | null;
   onDelete: (() => void) | null;
+  /** Puts what's selected in a container of its own; null when nothing inside is selected. */
+  onGroup: (() => void) | null;
+  /** Takes the selected container away and keeps what's in it. */
+  onUngroup: (() => void) | null;
+  /** Selected besides the main one. */
+  more: Element[];
+  /** What's selected is locked, so nothing here changes it. */
+  locked: boolean;
   /** The whole component or draft is selected, and this is its name; null for a part of it. */
   whole: string | null;
   onText: (el: Element, from: string, to: string) => void;
@@ -157,6 +175,7 @@ export const MOVE_IS_OFF = "That moved the view. To move the part itself, turn o
 export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: boolean; toggle: () => void } }) {
   return (
     <div role="toolbar" aria-label="Layout" className="flex shrink-0 items-center gap-0.5">
+      {tools.more.length > 0 && <span className="rounded bg-sky-500/30 px-1.5 py-0.5 text-white">{tools.more.length + 1} selected</span>}
       {move && (
         <button
           type="button"
@@ -190,10 +209,26 @@ export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: bo
           >
             <ArrowDown size={13} />
           </button>
-          <button type="button" onClick={tools.onSend} title="Copy or move it to another component" className={tool}>
-            <CopyPlus size={13} /> Copy or move…
+          <button type="button" onClick={tools.onSend} aria-label="Copy or move…" title="Copy or move it to another component" className={tool}>
+            <CopyPlus size={13} /> <span className="hidden @4xl:inline">Copy or move…</span>
           </button>
         </>
+      )}
+      {tools.onGroup && (
+        <button
+          type="button"
+          aria-label="Group"
+          title={`Put ${tools.more.length ? "them" : "it"} in a container (${MOD}G)`}
+          onClick={tools.onGroup}
+          className={tool}
+        >
+          <Group size={13} />
+        </button>
+      )}
+      {tools.onUngroup && (
+        <button type="button" aria-label="Ungroup" title={`Take the container away, keep what's in it (${MOD}Shift+G)`} onClick={tools.onUngroup} className={tool}>
+          <Ungroup size={13} />
+        </button>
       )}
       {tools.onDuplicate && (
         <button type="button" aria-label="Duplicate" title={`Duplicate (${MOD}D)`} onClick={tools.onDuplicate} className={tool}>
@@ -215,10 +250,11 @@ export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: bo
         type="button"
         onClick={tools.onTidy}
         disabled={tools.tidying}
+        aria-label="Tidy layout"
         title="The AI suggests a better layout: spacing, alignment and order only"
         className={tool}
       >
-        {tools.tidying ? <Loader2 size={13} className="animate-spin" /> : <WandSparkles size={13} />} Tidy layout
+        {tools.tidying ? <Loader2 size={13} className="animate-spin" /> : <WandSparkles size={13} />} <span className="hidden @4xl:inline">Tidy layout</span>
       </button>
     </div>
   );

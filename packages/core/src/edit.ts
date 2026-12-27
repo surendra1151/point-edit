@@ -1,10 +1,21 @@
-import type { ComposeEnd, Draft } from "./compose.js";
+import type { ComposeEnd, Draft, PlacePosition } from "./compose.js";
 import type { CodeCheck } from "./source.js";
 
 /** Dev only: the code panel's editor reads, checks, saves and undoes whole files here. */
 export const DEV_EDIT_ENDPOINT = "/__point-edit/edit";
 
 export type LineRange = { start: number; end: number };
+
+/** How grouped parts follow each other, measured on the page so the group looks like they did. "plain" adds no layout. */
+export type GroupLayout = {
+  flow: "row" | "column" | "plain";
+  /** In pixels. */
+  gap?: number;
+  align?: "start" | "center" | "end" | "baseline";
+  wrap?: boolean;
+  /** Last one first, as in a reversed row. */
+  reverse?: boolean;
+};
 
 /** A change made right on the preview, written at once (and undoable). */
 export type PartEdit =
@@ -19,14 +30,23 @@ export type PartEdit =
   /** `from` is the text as it shows, so the right piece of it is changed. */
   | { do: "text"; from: string; to: string }
   /** Size classes to add, and the ones they replace. */
-  | { do: "size"; add: string[]; remove: string[] };
+  | { do: "size"; add: string[]; remove: string[] }
+  /** Puts the parts in a container of their own. */
+  | { do: "group"; layout: GroupLayout }
+  /** Takes the container away and leaves what's in it. */
+  | { do: "ungroup" }
+  /** The layer's name; empty takes it away. */
+  | { do: "name"; name: string }
+  /** Several parts at once, in their order. One goes through compose's `move`. */
+  | { do: "move"; to: ComposeEnd; position: PlacePosition; spacing?: string };
 
 export type EditRequest =
   /**
    * `tag` is what the page shows at `target`, to notice a file that moved on.
    * `owner` is the component it's in: text passed to it is changed there.
+   * `also` are more parts to delete, duplicate, group or move in the same change.
    */
-  | { action: "part"; target: ComposeEnd; tag?: string; owner?: ComposeEnd; edit: PartEdit }
+  | { action: "part"; target: ComposeEnd; also?: ComposeEnd[]; tag?: string; owner?: ComposeEnd; edit: PartEdit }
   /** The whole file, and where the element at line/column and its component are in it. */
   | { action: "open"; file: string; line?: number; column?: number }
   /** `revision` is the one the edit started from; `force` saves with failed checks (never with a syntax error). */

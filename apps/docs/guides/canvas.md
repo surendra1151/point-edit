@@ -43,6 +43,20 @@ Click a card to open the component at its real size. Click any part inside to se
 
 You can also [edit parts directly](/guides/edit-parts) here.
 
+## Layers
+
+Click **Layers** in the toolbar to see what's open as a tree, nested as in your code. With nothing open, it shows the page.
+
+| To | Do this |
+| --- | --- |
+| Select a part | Click its row. <kbd>Shift</kbd> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> adds [more parts](/guides/edit-parts#several-parts-at-once). |
+| Reorder or nest | Drag the row: to the edge of another to go beside it, to the middle to go inside. |
+| Name it | Double-click, or press <kbd>F2</kbd>. The name is written to your code as `data-layer`. |
+| Lock it | Click the lock. Clicks on the picture pass through it, and canvas edits leave it alone. |
+| Find one | Type a name, a tag or some of its text. |
+
+Locks are kept in your browser only. They don't stop changes in your editor or by the AI.
+
 ## The live page
 
 Point at anything to see its outline, and click to select it. Your app doesn't react to those clicks while Dev Mode is open.

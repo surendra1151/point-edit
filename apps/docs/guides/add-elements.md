@@ -12,6 +12,12 @@ Drag new parts into a component, and Point-and-Edit writes the code. No AI is ne
 
 **Components**, further down the panel, lists your own components and drafts. Drag them in the same way.
 
+## Layout blocks
+
+**Row**, **Column**, **Grid** and **Section** hold other parts. Drop one in, then drop things into it. While it's empty, the canvas shows it with a dashed outline.
+
+They're plain `div` and `section` elements with Tailwind classes, or inline styles in a project without Tailwind. To put a container around parts you already have, [group them](/guides/edit-parts#several-parts-at-once).
+
 ## Where it lands
 
 A blue line shows the spot. The element joins the layout there, and it's saved to your file as soon as you let go.

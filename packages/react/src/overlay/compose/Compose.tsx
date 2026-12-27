@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FilePlus2, Link2, Loader2, Maximize2, Plus, Share2, Sparkles, Trash2, X } from "lucide-react";
 import type {
   ComposeEnd,
@@ -20,6 +20,7 @@ import { dropAt, type DropOptions } from "./free";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
+import { emptyIn, unlocked } from "./layers";
 import { useEdgePan, useZoom, ZoomControls } from "../zoom";
 
 /**
@@ -395,13 +396,13 @@ type DraftFocusProps = {
   background: string;
   area: { left: number; top: number; width: number; height: number };
   selected: Element | null;
-  onSelectElement: (el: Element) => void;
+  onSelectElement: (el: Element, add?: boolean) => void;
   onClose: () => void;
   dragging?: ({ x: number; y: number } & DropOptions) | null;
   registerDrop?: (resolve: DropResolver | null) => void;
   landing?: Insertion | null;
   tools?: PartTools;
-  onMove?: (el: Element, drop: PartDrop) => void;
+  onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
 };
 
 /**
@@ -478,12 +479,14 @@ export function DraftFocus(props: DraftFocusProps) {
 
   const hit = (x: number, y: number) => {
     const root = draftRoot();
-    return root && partAt(root, x, y);
+    const at = root && unlocked(partAt(root, x, y));
+    return at && root.contains(at) ? at : null;
   };
   const parts = usePartDrag({
     id: draft.id,
     root: draftRoot,
     selected: isMine ? selected : null,
+    more: isMine ? tools?.more : undefined,
     hit,
     resolve,
     onSelect: onSelectElement,
@@ -533,11 +536,11 @@ export function DraftFocus(props: DraftFocusProps) {
         className="absolute flex flex-col overflow-hidden rounded-xl border-2 border-dashed border-amber-300/70 bg-neutral-900 shadow-2xl"
         style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
       >
-        <header className="flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
+        <header className="@container flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
           <span className="rounded bg-amber-400/20 px-1 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
             Draft
           </span>
-          <span className="truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
+          <span className="min-w-12 truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
           <span className="truncate text-white/55">{draft.file}</span>
           <span className="flex-1" />
           {tools && !trying && <PartToolbar tools={tools} move={parts.move} />}
@@ -554,7 +557,7 @@ export function DraftFocus(props: DraftFocusProps) {
             type="button"
             onClick={onClose}
             aria-label="Close full size"
-            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
+            className="shrink-0 rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
           >
             <X size={14} />
           </button>
@@ -591,8 +594,10 @@ export function DraftFocus(props: DraftFocusProps) {
               }}
             >
               {!trying && isMine && outline(selected, "2px solid #fbbf24")}
+              {!trying && isMine && tools?.more.map((e, i) => <Fragment key={i}>{outline(e, "2px solid #fbbf24")}</Fragment>)}
+              {!trying && tools && emptyIn(draftRoot() ?? document.createElement("i")).map((e, i) => <Fragment key={i}>{outline(e, "1px dashed #38bdf8")}</Fragment>)}
               {!trying && !words && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
-              {tools && !trying && isMine && selected?.isConnected && !parts.drag && !words && (
+              {tools && !tools.locked && !tools.more.length && !trying && isMine && selected?.isConnected && !parts.drag && !words && (
                 <ResizeHandles
                   el={selected}
                   box={inLayer(selected.getBoundingClientRect())}
@@ -619,7 +624,7 @@ export function DraftFocus(props: DraftFocusProps) {
           <ZoomControls zoom={zoom} />
         </div>
       </section>
-      {parts.drag && <MoveChip drag={parts.drag} />}
+      {parts.drag && <MoveChip drag={parts.drag} count={parts.count} />}
     </div>
   );
 }

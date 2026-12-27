@@ -9,7 +9,7 @@ import {
   type PlacePosition,
 } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
-import { instancesOf, sourceOf } from "../../inspect/componentInfo";
+import { instancesOf, isListed, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
 import { ensureCss } from "../../patch/css";
 
@@ -81,7 +81,14 @@ export const PALETTE: { kind: ElementKind; label: string }[] = [
   { kind: "divider", label: "Divider" },
   { kind: "box", label: "Box" },
 ];
-export const kindLabel = (kind: ElementKind) => PALETTE.find((p) => p.kind === kind)?.label ?? kind;
+/** Empty, for other things to go in. */
+export const LAYOUT_PALETTE: { kind: ElementKind; label: string }[] = [
+  { kind: "row", label: "Row" },
+  { kind: "column", label: "Column" },
+  { kind: "grid", label: "Grid" },
+  { kind: "section", label: "Section" },
+];
+export const kindLabel = (kind: ElementKind) => [...PALETTE, ...LAYOUT_PALETTE].find((p) => p.kind === kind)?.label ?? kind;
 
 // Must match the server's templates (packages/server/src/compose/elements.ts), so the stand-in is measured as written.
 const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: string }> = {
@@ -103,6 +110,10 @@ const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: str
   divider: { tag: "hr", className: "border-slate-200" },
   list: { tag: "ul", className: "list-disc space-y-1 pl-5 text-sm text-slate-600" },
   box: { tag: "div", className: "min-h-16 rounded-lg border border-dashed border-slate-300 p-4", text: "New box" },
+  row: { tag: "div", className: "flex min-h-16 flex-wrap items-center gap-4" },
+  column: { tag: "div", className: "flex min-h-16 flex-col gap-4" },
+  grid: { tag: "div", className: "grid min-h-16 gap-4 sm:grid-cols-2" },
+  section: { tag: "section", className: "flex min-h-32 flex-col gap-4 px-4 py-8" },
 };
 
 /** Without Tailwind these classes mean nothing, so a new element starts with the page's own styles for its tag. */
@@ -119,6 +130,10 @@ const SIMILAR: Record<ElementKind, string[]> = {
   divider: ["hr"],
   list: ["ul", "ol"],
   box: [],
+  row: [],
+  column: [],
+  grid: [],
+  section: [],
 };
 
 export const tagged = (el: Element) => el.hasAttribute(POINT_EDIT.attr) && !el.closest(`[${POINT_EDIT.overlayAttr}]`);
@@ -259,8 +274,8 @@ const side = (r: Rect, { across, back }: Flow, end: boolean) => edge(r, across, 
 
 const isBeside = (position: PlacePosition) => position === "before" || position === "after";
 /** The element whose children a place is among. */
-const holderOf = ({ anchor, position }: Pick<Insertion, "anchor" | "position">) => (isBeside(position) ? anchor.parentElement : anchor);
-const tagsUp = (el: Element | null) => {
+export const holderOf = ({ anchor, position }: Pick<Insertion, "anchor" | "position">) => (isBeside(position) ? anchor.parentElement : anchor);
+export const tagsUp = (el: Element | null) => {
   const out: string[] = [];
   for (let at = el; at; at = at.parentElement) out.push(tagName(at));
   return out;
@@ -317,7 +332,8 @@ function besideList(at: Insertion, x: number, y: number, rectOf: (el: Element) =
   const first = same[0];
   const last = same[same.length - 1];
   if (at.position === "before" ? at.anchor === first : at.anchor === last) return { ...at, outside: true };
-  if (!usagesOf(at.anchor)) return at;
+  // Uses written one after the other have a place between them; only a list doesn't.
+  if (!usagesOf(at.anchor) || !isListed(at.anchor)) return at;
   const [a, b] = [rectOf(first), rectOf(last)];
   if (!a || !b) return at;
   const flow = flowOf(parent, rectOf);

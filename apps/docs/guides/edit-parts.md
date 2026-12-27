@@ -12,7 +12,8 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 | **Resize** | Drag an edge or corner. Sizes follow the Tailwind scale. |
 | **Duplicate** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>D</kbd>. The copy goes right after it. |
 | **Delete** | <kbd>Delete</kbd> or <kbd>Backspace</kbd>. It asks first. |
-| **Rearrange** | Turn on **Move**, then drag the part to its new place. |
+| **Rearrange** | Turn on **Move**, then drag the part to its new place, or drag it in [Layers](/guides/canvas#layers). |
+| **Group** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>G</kbd>. Add <kbd>Shift</kbd> to ungroup. |
 
 On the live page, a text edit is kept as a change like any other, and you apply it later.
 
@@ -33,6 +34,14 @@ It works with JSON, JavaScript and TypeScript language files, whichever translat
 
 - **Copy or move…** sends a part to another component, with the imports it needs.
 - **Tidy layout** asks the AI for better spacing and order. You review that one before it's written.
+
+## Several parts at once
+
+Hold <kbd>Shift</kbd> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> and click more parts, on the picture or in [Layers](/guides/canvas#layers). Click one again to leave it out. You can then move, duplicate, delete or group them, and one **Undo** takes it all back.
+
+- **Group** puts a container around them that keeps the row or column they were in.
+- **Ungroup** takes a plain container away and leaves what's in it. It's refused when something would be lost, such as a click handler or an `id`.
+- The parts have to be written in the same file.
 
 ## Delete a whole component
 

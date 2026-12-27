@@ -38,8 +38,16 @@ export type ComposeEnd =
     };
 
 /** Elements you can drop into a component from the canvas palette. */
-export const ELEMENT_KINDS = ["heading", "text", "button", "link", "input", "image", "badge", "divider", "list", "box"] as const;
+export const ELEMENT_KINDS = [
+  ...["heading", "text", "button", "link", "input", "image", "badge", "divider", "list", "box"] as const,
+  // Layout blocks: empty, for other things to go in.
+  ...["row", "column", "grid", "section"] as const,
+] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
+export type LayoutKind = Extract<ElementKind, "row" | "column" | "grid" | "section">;
+export const isLayoutKind = (kind: string): kind is LayoutKind => /^(?:row|column|grid|section)$/.test(kind);
+/** Holds the name a person gave a layer. */
+export const LAYER_ATTR = "data-layer";
 
 /**
  * A new element. `className` is copied from a similar element on the page when

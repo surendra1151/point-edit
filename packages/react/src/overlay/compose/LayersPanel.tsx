@@ -1,0 +1,308 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, Component, Lock, LockOpen, Pencil, Search, Square, X } from "lucide-react";
+import type { PlacePosition } from "@point-edit/core";
+import { onEscape } from "../../inspect/events";
+import type { PartDrop } from "./parts";
+import { canHold, layerName, layersOf, lockedAt, matching, pathTo, placeAt, setLocked, type Layer } from "./layers";
+import { drawnBy } from "../../inspect/notes";
+
+/**
+ * The layers panel: what's open as a tree. Click to select (Shift or Cmd/Ctrl
+ * for several), drag to reorder or put something inside something else,
+ * double-click to name, and lock what shouldn't be touched by accident.
+ */
+
+type Props = {
+  root: Element | null;
+  /** Counts the page's changes, so the tree follows them. */
+  version: number;
+  /** Everything selected, the main one first. */
+  parts: Element[];
+  onSelect: (el: Element, add: boolean) => void;
+  /** Absent when the code can't be changed here. */
+  onMove?: (parts: Element[], drop: PartDrop) => void;
+  onRename?: (el: Element, name: string) => void;
+  onLocked: () => void;
+  onClose: () => void;
+};
+
+type Place = { key: string; position: PlacePosition; why?: string };
+const ROW = 26;
+
+export function Layers({ root, version, parts, onSelect, onMove, onRename, onLocked, onClose }: Props) {
+  const [query, setQuery] = useState("");
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [naming, setNaming] = useState<string | null>(null);
+  const [drag, setDrag] = useState<{ layer: Layer; x: number; y: number; moved: boolean; place: Place | null } | null>(null);
+  const list = useRef<HTMLUListElement | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tree = useMemo(() => (root ? layersOf(root) : null), [root, version, parts]);
+  const shown = useMemo(() => tree && matching(tree, query), [tree, query]);
+  const [selected = null] = parts;
+  const path = useMemo(() => (tree ? pathTo(tree, selected) : []), [tree, selected]);
+  const selectedKey = path.at(-1);
+
+  const isOpen = (l: Layer, depth: number) => {
+    if (query.trim()) return true;
+    return toggled.get(l.key) ?? (depth < 2 || (path.includes(l.key) && l.key !== selectedKey));
+  };
+  const rows: { layer: Layer; depth: number; open: boolean }[] = [];
+  const add = (layer: Layer, depth: number) => {
+    const open = isOpen(layer, depth);
+    rows.push({ layer, depth, open });
+    if (open) for (const child of layer.children) add(child, depth + 1);
+  };
+  if (shown) add(shown, 0);
+  const toggle = (l: Layer, open: boolean) => setToggled((t) => new Map(t).set(l.key, open));
+  const chosen = (l: Layer) => l.copies.some((c) => parts.includes(c));
+
+  // What's selected on the picture is brought into view here.
+  useEffect(() => {
+    if (selectedKey) list.current?.querySelector(`[data-layer-key="${selectedKey}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selectedKey]);
+  const dragging = drag?.moved ?? false;
+  useEffect(() => (dragging ? onEscape(() => setDrag(null)) : undefined), [dragging]);
+
+  /** What moves with a row: the whole selection when it's part of that. */
+  const movingWith = (l: Layer) => (chosen(l) ? parts.filter((p) => p !== root) : [l.el]);
+  const placeUnder = (moving: Layer, y: number): Place | null => {
+    const box = list.current?.getBoundingClientRect();
+    if (!box) return null;
+    const at = (y - box.top) / ROW;
+    const row = rows[Math.floor(at)];
+    if (!row || at < 0) return null;
+    const { layer, open } = row;
+    const part = at - Math.floor(at);
+    const holds = canHold(layer.el);
+    let position: PlacePosition;
+    if (layer.key === "0") position = "inside-start";
+    else if (part < (holds ? 0.25 : 0.5)) position = "before";
+    else if (holds && part <= 0.75) position = "inside-end";
+    // Under an open one is its first place inside.
+    else position = open && layer.children.length ? "inside-start" : "after";
+    const parts = movingWith(moving);
+    if (parts.includes(layer.el) && parts.length === 1) return null;
+    const { refused, why } = placeAt(layer, position, parts);
+    return { key: layer.key, position, why: refused ? why : undefined };
+  };
+
+  const onKey = (e: React.KeyboardEvent, i: number) => {
+    const { layer, open } = rows[i];
+    const focus = (n: number) => {
+      const row = list.current?.querySelectorAll<HTMLElement>("[data-layer-key]")[n];
+      row?.focus();
+    };
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "ArrowDown") focus(i + 1);
+    else if (e.key === "ArrowUp") focus(i - 1);
+    else if (e.key === "ArrowRight") layer.children.length && !open ? toggle(layer, true) : focus(i + 1);
+    else if (e.key === "ArrowLeft") {
+      if (open && layer.children.length) toggle(layer, false);
+      else focus(rows.slice(0, i).map((r) => r.depth < rows[i].depth).lastIndexOf(true));
+    } else if (e.key === "Enter" || e.key === " ") onSelect(layer.el, e.shiftKey);
+    else if (e.key === "F2" && canName(layer)) setNaming(layer.key);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const canName = (l: Layer) => Boolean(onRename) && !l.component && !drawnBy(l.el) && !lockedAt(l.el);
+
+  return (
+    <section
+      aria-label="Layers"
+      className="absolute left-4 top-24 flex max-h-[calc(100vh-240px)] w-[236px] flex-col rounded-xl border border-white/15 bg-neutral-950/95 p-2.5 text-xs text-white shadow-2xl backdrop-blur"
+    >
+      <div className="flex items-center gap-2">
+        <h2 className="flex-1 text-sm font-semibold">Layers</h2>
+        <button type="button" onClick={onClose} aria-label="Close layers" className="rounded p-1 text-white/50 hover:bg-white/10">
+          <X size={13} />
+        </button>
+      </div>
+      <label className="mt-1.5 flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
+        <Search size={12} className="shrink-0 text-white/55" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !query) return;
+            e.stopPropagation();
+            setQuery("");
+          }}
+          placeholder="Find a layer…"
+          aria-label="Find a layer"
+          className="w-full min-w-0 bg-transparent text-white outline-none placeholder:text-white/55"
+        />
+      </label>
+      {rows.length === 0 && <p className="mt-2 text-white/55">{root ? "No layer matches that." : "Open a card or the whole page to see its layers."}</p>}
+      <div className="mt-1.5 min-h-0 flex-1 overflow-auto">
+        <ul
+          ref={list}
+          role="tree"
+          aria-label="Layers of what's open"
+          aria-multiselectable="true"
+          className="relative"
+          onPointerMove={(e) => {
+            if (!drag) return;
+            const moved = drag.moved || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) >= 5;
+            if (!moved) return;
+            // The list hears the rest of the drag, wherever the pointer goes. Not before: a click must reach its row.
+            if (!drag.moved) e.currentTarget.setPointerCapture(e.pointerId);
+            setDrag({ ...drag, moved, place: placeUnder(drag.layer, e.clientY) });
+          }}
+          onPointerLeave={(e) => {
+            if (!drag || drag.moved) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDrag({ ...drag, moved: true });
+          }}
+          onPointerUp={(e) => {
+            const d = drag;
+            setDrag(null);
+            if (!d?.moved) return;
+            const place = placeUnder(d.layer, e.clientY);
+            const target = place && rows.find((r) => r.layer.key === place.key);
+            if (!place || !target || !root) return;
+            const moving = movingWith(d.layer);
+            onMove?.(moving, { ...placeAt(target.layer, place.position, moving), scope: root });
+          }}
+          onPointerCancel={() => setDrag(null)}
+        >
+          {rows.map(({ layer, depth, open }, i) => {
+            const on = chosen(layer);
+            const lock = lockedAt(layer.el);
+            const place = drag?.moved && drag.place?.key === layer.key ? drag.place : null;
+            const Icon = layer.component ? Component : Square;
+            return (
+              <li
+                key={layer.key}
+                role="treeitem"
+                aria-label={layer.text ? `${layer.label} “${layer.text}”` : layer.label}
+                aria-selected={on}
+                aria-level={depth + 1}
+                aria-expanded={layer.children.length ? open : undefined}
+                data-layer-key={layer.key}
+                data-place={place?.position}
+                tabIndex={selectedKey ? (layer.key === selectedKey ? 0 : -1) : i ? -1 : 0}
+                onKeyDown={(e) => e.target === e.currentTarget && onKey(e, i)}
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || naming || (e.target as Element).closest("button, input")) return;
+                  if (!onMove || layer.key === "0" || lock) return;
+                  setDrag({ layer, x: e.clientX, y: e.clientY, moved: false, place: null });
+                }}
+                onClick={(e) => {
+                  if ((e.target as Element).closest("button, input")) return;
+                  onSelect(layer.el, e.shiftKey || e.metaKey || e.ctrlKey);
+                }}
+                onDoubleClick={() => canName(layer) && setNaming(layer.key)}
+                style={{ height: ROW, paddingLeft: 2 + depth * 12 }}
+                className={`group relative flex cursor-default select-none items-center gap-1 rounded pr-1 outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${on ? "bg-sky-500/30" : "hover:bg-white/10"} ${lock ? "opacity-60" : ""}`}
+              >
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={open ? "Fold" : "Unfold"}
+                  onClick={() => toggle(layer, !open)}
+                  className={`rounded p-0.5 text-white/55 hover:text-white ${layer.children.length ? "" : "invisible"}`}
+                >
+                  <ChevronRight size={11} className={open ? "rotate-90" : ""} />
+                </button>
+                <Icon size={11} className={`shrink-0 ${layer.component ? "text-purple-300" : "text-sky-300"}`} />
+                {naming === layer.key ? (
+                  <NameField
+                    name={layerName(layer.el) ?? ""}
+                    onDone={(name) => {
+                      setNaming(null);
+                      if (name !== null && name !== (layerName(layer.el) ?? "")) onRename?.(layer.el, name);
+                    }}
+                  />
+                ) : (
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className={layer.component || layerName(layer.el) ? "font-semibold" : ""}>{layer.label}</span>
+                    {layer.copies.length > 1 && <span className="text-white/55"> ×{layer.copies.length}</span>}
+                    {layer.text && layer.text !== layer.label && <span className="text-white/50"> {layer.text}</span>}
+                  </span>
+                )}
+                {canName(layer) && naming !== layer.key && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Rename ${layer.label}`}
+                    onClick={() => setNaming(layer.key)}
+                    className="rounded p-0.5 text-white/55 opacity-0 hover:text-white focus:opacity-100 group-hover:opacity-100"
+                  >
+                    <Pencil size={11} />
+                  </button>
+                )}
+                {layer.key !== "0" && (!lock || lock === layer.el) && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-pressed={Boolean(lock)}
+                    aria-label={`${lock ? "Unlock" : "Lock"} ${layer.label}`}
+                    title={lock ? "Unlock it" : "Lock it: it can't be picked, moved or changed on the canvas"}
+                    onClick={() => {
+                      setLocked(layer.el, !lock);
+                      onLocked();
+                    }}
+                    className={`rounded p-0.5 hover:text-white ${lock ? "text-amber-300" : "text-white/55 opacity-0 focus:opacity-100 group-hover:opacity-100"}`}
+                  >
+                    {lock ? <Lock size={11} /> : <LockOpen size={11} />}
+                  </button>
+                )}
+                {place && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute right-0 rounded-sm ${place.why ? "border-red-500 bg-red-500" : "border-sky-400 bg-sky-400"}`}
+                    style={
+                      place.position === "inside-end"
+                        ? { left: 0, top: 0, bottom: 0, borderWidth: 1.5, background: "transparent" }
+                        : { left: 14 + (depth + (place.position === "inside-start" ? 1 : 0)) * 12, height: 2, [place.position === "before" ? "top" : "bottom"]: -1 }
+                    }
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <p role={drag?.place?.why ? "alert" : undefined} className={`mt-1.5 text-[10px] ${drag?.place?.why ? "text-red-300" : "text-white/55"}`}>
+        {drag?.place?.why
+          ? `${drag.place.why}.`
+          : parts.length > 1
+            ? `${parts.length} selected. They move, copy, group and delete together.`
+            : onMove
+              ? "Drag to reorder or nest. Shift-click for several, double-click to name."
+              : "Click a layer to select it."}
+      </p>
+    </section>
+  );
+}
+
+function NameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState(name);
+  const done = useRef(false);
+  const finish = (to: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(to);
+  };
+  // Escape gives up the name, not the view behind it.
+  const cancel = useRef(() => finish(null));
+  useEffect(() => onEscape(() => cancel.current()), []);
+  return (
+    <input
+      autoFocus
+      value={value}
+      maxLength={40}
+      aria-label="Layer name"
+      placeholder="Its name"
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => finish(value.trim())}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") finish(value.trim());
+        e.stopPropagation();
+      }}
+      className="min-w-0 flex-1 rounded border border-sky-400/60 bg-neutral-900 px-1 text-white outline-none"
+    />
+  );
+}

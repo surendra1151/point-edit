@@ -1,14 +1,15 @@
 import { useRef, useState } from "react";
-import type { ComposeEnd, ComposeResponse, Draft, PartEdit, WordsFound } from "@point-edit/core";
+import type { ComposeEnd, ComposeResponse, Draft, PartEdit, PlacePosition, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { lastWrite, redoLastWrite, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
-import { draftIdOf, draftRoots, instancesOf, queryTagged } from "../../inspect/componentInfo";
+import { draftIdOf, draftRoots, instancesOf, queryTagged, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
 import { findWords } from "../../patch/words";
 import { ask, pageBroke } from "../editing";
-import { nameOf, taggedAt } from "./elements";
+import { nameOf, taggedAt, usagesOf } from "./elements";
 import { freeHolder } from "./free";
+import { groupLayout } from "./layers";
 import { sizedOf, type Resize } from "./resize";
 import type { Deletion } from "./DeleteDialog";
 
@@ -206,23 +207,46 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
     });
   };
 
-  const run = (el: Element, edit: PartEdit, what: string, note: (copies: number) => string) =>
+  type Extra = {
+    /** More parts, for the same change. */
+    more?: Element[];
+    /** What to select once the page shows it. */
+    then?: () => Element | null | undefined;
+    /** What's wrong with the layout now, measured on the page. */
+    after?: () => Promise<string[]>;
+  };
+  /** `edit` can wait for its turn to say what it is: a place may have moved by then. */
+  const run = (
+    el: Element,
+    given: PartEdit | (() => PartEdit | null),
+    what: string,
+    note: (copies: number) => string,
+    { more = [], then, after }: Extra = {},
+  ) =>
     enqueue(async () => {
-      if (!el.isConnected) return say("That part was just redrawn. Select it again.");
+      if (![el, ...more].every((e) => e.isConnected)) return say("That part was just redrawn. Select it again.");
       const end = endOf(el);
-      if (!end) return say("That part has no source tag, so its code can't be changed.");
-      const own = edit.do === "text" || edit.do === "size";
+      const also = more.map((e) => {
+        const at = endOf(e);
+        return at && ("file" in at ? { ...at, tag: tagOf(e) } : at);
+      });
+      const edit = typeof given === "function" ? given() : given;
+      if (!edit) return say("That spot was just redrawn. Drop it again.");
+      if (!end || also.some((e) => !e)) return say("That part has no source tag, so its code can't be changed.");
+      const own = edit.do === "text" || edit.do === "size" || edit.do === "name";
       const root = componentRoot(el);
       const owner = edit.do === "text" ? endOf(root) : null;
       // The same code can show up several times on the page.
       const shared = "file" in end && (own || !end.usage?.length);
       const copies = shared ? instancesOf(el.getAttribute(POINT_EDIT.attr) ?? "").length : 1;
-      const parent = taggedAt(el.parentElement);
+      let parent = taggedAt(el.parentElement);
+      while (parent && more.some((e) => e.contains(parent))) parent = taggedAt(parent.parentElement);
       const hadPage = queryTagged().length > 0;
       const updated = nextUpdate(el);
       const r = await ask({
         action: "part",
         target: end,
+        also: also.length ? (also as ComposeEnd[]) : undefined,
         tag: tagOf(el),
         owner: owner && "usage" in owner && owner.usage?.length ? owner : undefined,
         edit,
@@ -250,6 +274,14 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
       show(r.updated);
       if (!r.updated && !draftIdOf(r.file)) watch(r.applyId, hadPage);
       await updated(true);
+      const next = then?.();
+      if (next && lastWrite()?.applyId === r.applyId) onSelect(next);
+      const moved = await after?.();
+      if (moved?.length && lastWrite()?.applyId === r.applyId) {
+        const warned = `${message} Look at the layout: ${moved.slice(0, 2).join("; ")}.`;
+        say(warned);
+        setUndoable(warned);
+      }
     });
 
   const everywhere = (copies: number, verb: string) =>
@@ -340,6 +372,54 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, say, onConfir
         });
       });
     },
+    removeAll: (parts: Element[]) => {
+      const [first, ...more] = parts.map(freeHolder);
+      enqueue(async () => {
+        if (!parts.every((p) => p.isConnected)) return say("One of those was just redrawn. Select them again.");
+        const ends = [first, ...more].map(endOf);
+        if (ends.some((e) => !e)) return say("One of those has no source tag, so its code can't be changed.");
+        const [target, ...also] = ends as ComposeEnd[];
+        const r = await ask({ action: "part", target, also, edit: { do: "delete", look: true } });
+        if (!r.ok) return say(r.error);
+        const copies = Math.max(...[first, ...more].map((e) => (usagesOf(e) ? 1 : instancesOf(e.getAttribute(POINT_EDIT.attr) ?? "").length)));
+        const files = [first, ...more].some((e) => usagesOf(e)) ? " The files of components stay in your project." : "";
+        onConfirm({
+          name: `${parts.length} parts`,
+          text: `This deletes ${parts.map((p) => `the ${label(p)}`).slice(0, 4).join(", ")}${parts.length > 4 ? ` and ${parts.length - 4} more` : ""} from your code.${copies > 1 ? " Some of it is shared code, so it goes everywhere that shows it." : ""}${files}`,
+          onDelete: () => run(first, { do: "delete" }, `delete ${parts.length} parts`, () => `Deleted ${parts.length} parts.${files}`, { more }),
+        });
+      });
+    },
+    duplicateAll: (parts: Element[]) => {
+      const [first, ...more] = parts.map(freeHolder);
+      run(first, { do: "duplicate" }, `duplicate ${parts.length} parts`, (n) => `Duplicated ${parts.length} parts.${everywhere(n, "they're there twice")}`, { more });
+    },
+    moveAll: (parts: Element[], place: () => { to: ComposeEnd; position: PlacePosition; spacing?: string } | null, after?: () => Promise<string[]>) => {
+      const [first, ...more] = parts.map(freeHolder);
+      const edit = () => {
+        const at = place();
+        return at && { do: "move" as const, ...at };
+      };
+      run(first, edit, `move ${parts.length} parts`, (n) => `Moved ${parts.length} parts.${everywhere(n, "they moved")}`, { more, after });
+    },
+    group: (parts: Element[], after?: () => Promise<string[]>) => {
+      const [first, ...more] = parts.map(freeHolder);
+      const find = refind(first);
+      const n = parts.length;
+      const what = n > 1 ? `${n} parts` : `the ${label(parts[0])}`;
+      run(first, { do: "group", layout: groupLayout([first, ...more]) }, `group ${what}`, (c) => `Grouped ${what}.${everywhere(c, "it changed")}`, {
+        more,
+        then: () => taggedAt(find()?.parentElement ?? null),
+        after,
+      });
+    },
+    ungroup: (part: Element, after?: () => Promise<string[]>) => {
+      const inside = Array.from(part.children).find((c) => sourceOf(c));
+      const find = inside && refind(inside);
+      run(part, { do: "ungroup" }, `ungroup the ${label(part)}`, (c) => `Ungrouped it: what was in it stays.${everywhere(c, "it changed")}`, { then: () => find?.(), after });
+    },
+    rename: (el: Element, name: string) =>
+      run(el, { do: "name", name }, name ? `name a layer ${name}` : "take a layer's name away", (c) => `${name ? `Named it “${name}”.` : "It has no name of its own now."}${everywhere(c, "it's named")}`),
     duplicate: (part: Element) => {
       const name = label(part);
       run(

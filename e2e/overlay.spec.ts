@@ -32,6 +32,7 @@ const told = (page: Page, text: string | RegExp) =>
 
 /** A palette drag: press on `from`, move to x,y (optionally checking mid-drag), release. */
 async function dragTo(page: Page, from: Locator, x: number, y: number, during?: () => Promise<void>) {
+  await from.scrollIntoViewIfNeeded();
   const b = (await from.boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();

@@ -61,7 +61,7 @@ function remove(code: string, file: string, path: NodePath): Done {
 }
 
 /** Returned by a callback, as in `items.map((i) => <li />)`. */
-function inList(path: NodePath): boolean {
+export function inList(path: NodePath): boolean {
   const fn = path.getFunctionParent();
   const call = fn?.parentPath;
   if (!call?.isCallExpression() || fn!.listKey !== "arguments" || isParent(path.parentPath)) return false;
@@ -74,7 +74,7 @@ function inList(path: NodePath): boolean {
 }
 
 /** A copy of something placed freely would cover it exactly: a little further along instead. */
-function beside(classes: string): string | undefined {
+export function beside(classes: string): string | undefined {
   const own = classes.split(/\s+/);
   if (!own.includes("absolute")) return undefined;
   // Placed in a way of its own (inset-0, left-1/2): the copy stays on top of it rather than go astray.
@@ -143,7 +143,7 @@ function retype(code: string, element: t.JSXElement, from: string, to: string): 
 }
 
 /** The HTML tag a JSX name renders: itself, motion.div's `div`, or what a styled.div in this file is made from. */
-function htmlTag(name: t.JSXOpeningElement["name"], scope: NodePath["scope"]): string | undefined {
+export function htmlTag(name: t.JSXOpeningElement["name"], scope: NodePath["scope"]): string | undefined {
   if (name.type === "JSXMemberExpression") return name.property.name;
   if (name.type !== "JSXIdentifier") return undefined;
   if (/^[a-z]/.test(name.name)) return name.name;

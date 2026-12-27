@@ -2,6 +2,7 @@ import { cleanPosition, type ElementKind } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
 import { LEAF, contains, flowsAcross, insertionAt, tagged, usagesOf, type Carry, type Gaps, type Insertion, type Rect } from "./elements";
+import { allowed } from "./layers";
 
 /**
  * Placing like in a page builder. A drop joins the layout at the nearest gap
@@ -16,6 +17,8 @@ export type DropSize = { w: number; h: number; fixed?: boolean };
 export type DropOptions = {
   /** An element that's already there. */
   moving?: Element;
+  /** Everything that moves, when that's several parts. They join the layout. */
+  along?: Element[];
   /** Where the pointer grabbed it, so it doesn't jump under the pointer. */
   from?: { x: number; y: number };
   /** The size of something new. */
@@ -50,6 +53,10 @@ export const ELEMENT_SIZE: Record<ElementKind, DropSize> = {
   list: { w: 110, h: 46 },
   divider: { w: 192, h: 2, fixed: true },
   box: { w: 160, h: 66, fixed: true },
+  row: { w: 320, h: 64, fixed: true },
+  column: { w: 320, h: 64, fixed: true },
+  grid: { w: 320, h: 64, fixed: true },
+  section: { w: 480, h: 128, fixed: true },
 };
 
 export const layoutSize = (el: Element) => {
@@ -189,13 +196,20 @@ const gapsOf = (box: Rect, within: Rect, scale: number): Gaps => {
   };
 };
 
-/** Where a drop at x,y goes: into the layout, or at a free position, with its distance from the container's borders. */
-export function dropAt(
+/** Where a drop at x,y goes, and why not when it's locked there, or the parts can't all go there. */
+export function dropAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null, options: DropOptions = {}): Insertion | null {
+  const several = options.along && options.along.length > 1 ? options.along : undefined;
+  const at = spotAt(root, x, y, rectOf, several ? options : { ...options, along: undefined });
+  return at && allowed(at, several);
+}
+
+/** Into the layout, or at a free position, with its distance from the container's borders. */
+function spotAt(
   root: Element,
   x: number,
   y: number,
   rectOf: (el: Element) => Rect | null,
-  { moving, from, size, flip, carry }: DropOptions = {},
+  { moving, along, from, size, flip, carry }: DropOptions = {},
 ): Insertion | null {
   const rootRect = rectOf(root);
   if (!rootRect) return null;
@@ -214,7 +228,7 @@ export function dropAt(
   // Free positions are written as Tailwind classes. Without it, a drop goes to the nearest place in the layout.
   if (!what || runtimeConfig().tailwind === false) return joined();
   const wasFree = moving !== undefined && isFree(moving) && !(flow && onFlow(flow, x, y, rectOf, moving));
-  if (wasFree === Boolean(flip)) return joined();
+  if (along || wasFree === Boolean(flip)) return joined();
 
   let w = what.w * scale;
   const h = what.h * scale;

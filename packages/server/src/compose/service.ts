@@ -15,6 +15,7 @@ import {
   type Draft,
   type DraftStatus,
   type ElementSpec,
+  isLayoutKind,
   type FreePosition,
   type PlacePosition,
 } from "@point-edit/core";
@@ -1263,7 +1264,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     free?: FreePosition,
   ): Promise<ComposeResponse> {
     if (!isElementSpec(spec)) return { ok: false, error: "Unknown element." };
-    if (!request?.trim()) {
+    // A layout block has a layout of its own: another div's classes would be the wrong ones.
+    if (!request?.trim() && !isLayoutKind(spec.kind)) {
       const patterns = await guide();
       const sample = patterns.examples.get(ELEMENT_TEMPLATES[spec.kind].tag);
       if (typeof spec.className === "string") spec = { ...spec, className: patterns.normalize(spec.className) };
@@ -1295,7 +1297,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         const result = "error" in placed ? null : await done(placed.code);
         if (result?.ok) return "action" in result && (result.action === "plan" || result.action === "draft-updated") ? { ...result, used: own!.name } : result;
       }
-      const placed = put(elementJsx(spec));
+      const placed = put(elementJsx(spec, usesTailwind(root)));
       return "error" in placed ? { ok: false, error: placed.error } : done(placed.code);
     };
 
