@@ -99,6 +99,6 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md), how to publish 
 
 ## Status
 
-Beta channel: 0.1.0-beta.2. Tested in Chromium on macOS and Linux, and in Firefox and WebKit (Safari's engine) on macOS. Not tested on Windows. Planned: animation edits, and picking objects inside 3D scenes.
+Beta channel: 0.1.0-beta.3. Tested in Chromium on macOS and Linux, and in Firefox and WebKit (Safari's engine) on macOS. Not tested on Windows. Planned: animation edits, and picking objects inside 3D scenes.
 
 License: [MIT](LICENSE).

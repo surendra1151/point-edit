@@ -2,7 +2,17 @@
 
 The CLI and four `@point-edit/*` packages share one version number. While it starts with 0, a new minor version (0.2.0) can change how things work; those changes are marked **Breaking**.
 
-## Unreleased
+## 0.1.0-beta.3
+
+**Before you update:** new AI components are tried in Chromium first. Install it once with `npx playwright install chromium`. `@point-edit/server` now brings `playwright` and `esbuild` with it.
+
+### New components
+
+- The AI writes them from your project: your own components and how you use them, your component library's options, your theme, and the place on the page they go to. Any component library works.
+- They're checked before you see them: types, React rules, unsafe code, accessibility and design values. Then they're drawn in Chromium at four widths, and their buttons, fields, tabs and dialogs are used. What fails goes back to the AI. A draft that still fails is marked **Needs review**.
+- Checks find buttons that do nothing, a Delete that removes nothing, a component that doesn't begin as you asked, and an example from your request typed in as fixed text.
+
+### Component libraries, text and code changes
 
 - Changes to existing code know the project as well as new components do: the component library's parts, the theme, and what the component is connected to (who renders it, what it's made of and the hooks it uses).
 - What a library's part accepts is listed without plain CSS values, so choices such as `variant` and `size` show.
@@ -16,6 +26,22 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - A style change to a library's component can be written to your code. Keep it, then choose **Write with AI**: the AI uses only that component's own options, such as `p="md"`, read from the library's types and your theme. You review it first. Afterwards the page is measured, and if it doesn't come to what you kept, it says so and can try another way.
 - Text kept in language files can be typed over on the page and the canvas. You review it first: it's written to the file of the language you see, the other languages stay unless you change them or have the AI translate them, and other places with the same text are listed.
 - Projects with more than 300 component files are read whole.
+
+### AI setup
+
+- Up to two backup models, and settings for reasoning and context size. Claude models work through Anthropic's own API.
+- The key is now called `POINT_EDIT_API_KEY`. `GROQ_API_KEY` still works.
+- `mcpDesign: true` lets a coding agent read your design values and components.
+- `point-edit verify <url>` compares a page with screenshots you approved.
+
+### Fixed
+
+- Canvas previews match the page in more projects: dark themes set on `<html>`, styles that depend on a wrapper, inherited text settings, percentage sizes and your library's theme.
+- An open dialog no longer blocks typing in Dev Mode.
+- Dev Mode opens in apps that redraw all the time, such as 3D scenes.
+- The dev server starts when the project has another version of the MCP library, and with a Vite config that loads as CommonJS.
+- Double-clicking very small text on the canvas edits it.
+- `point-edit init` keeps each file's quotes, semicolons and indentation.
 
 ## 0.1.0-beta.2
 
