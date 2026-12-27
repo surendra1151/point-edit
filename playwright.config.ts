@@ -24,7 +24,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|kit|words)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|kit|words)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -69,10 +69,18 @@ export default defineConfig({
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
+      // Settings, lists and new components write source, and add components to the app.
+      name: "settings",
+      testMatch: /settings\.spec\.ts/,
+      dependencies: ["layers"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
       // Adds a page of its own to the app, which the other tests would see.
       name: "kit",
       testMatch: /kit\.spec\.ts/,
-      dependencies: ["layers"],
+      dependencies: ["settings"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

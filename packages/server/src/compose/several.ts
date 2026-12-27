@@ -39,10 +39,10 @@ function find(code: string, file: string, mark: number): { line: number; column:
 
 const isBlank = (n: t.Node) => n.type === "JSXText" && !n.value.trim();
 const isJsxParent = (n: t.Node | null | undefined): n is t.JSXElement | t.JSXFragment => n?.type === "JSXElement" || n?.type === "JSXFragment";
-const indentAt = (code: string, offset: number) => /^[ \t]*/.exec(code.slice(code.lastIndexOf("\n", offset - 1) + 1))![0];
+export const indentAt = (code: string, offset: number) => /^[ \t]*/.exec(code.slice(code.lastIndexOf("\n", offset - 1) + 1))![0];
 
 /** Shifts the lines after the first one, but never a line inside a template string, where spaces are content. */
-function shift(code: string, file: string, start: number, end: number, change: (line: string) => string): string {
+export function shift(code: string, file: string, start: number, end: number, change: (line: string) => string): string {
   const strings: [number, number][] = [];
   walk(parseCode(code, file), (n) => {
     if (n.type === "TemplateElement") strings.push([n.start!, n.end!]);

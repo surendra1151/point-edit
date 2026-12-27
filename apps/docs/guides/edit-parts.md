@@ -13,6 +13,7 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 | **Duplicate** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>D</kbd>. The copy goes right after it. |
 | **Delete** | <kbd>Delete</kbd> or <kbd>Backspace</kbd>. It asks first. |
 | **Rearrange** | Turn on **Move**, then drag the part to its new place, or drag it in [Layers](/guides/canvas#layers). |
+| **Change a setting** | Use [Settings](#settings) in the inspector. |
 | **Group** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>G</kbd>. Add <kbd>Shift</kbd> to ungroup. |
 
 On the live page, a text edit is kept as a change like any other, and you apply it later.
@@ -27,6 +28,36 @@ When your app keeps its text in language files, as in `t("cart.title")`, double-
 - **Values** the app fills in, like the 3 in "3 items", have to stay in the text.
 
 It works with JSON, JavaScript and TypeScript language files, whichever translation library reads them. If the page loads its language files over the network, reload it to see the change. **Undo** works as for other edits.
+
+## Settings
+
+Select a component on the canvas. The **Inspect** tab lists its settings, read from its own types: menus for choices, checkboxes, text and numbers. This works for your own components and for a library's. Plain elements list their own, such as a link's address or a field's placeholder.
+
+- **Only this one** changes the place you selected. **All N places** changes every use in your project, and opens a review when that's several files.
+- The arrow next to a setting takes it away, so the default counts again.
+- A value worked out in code, such as `total * 2`, is shown but can't be changed here.
+
+### Text in a shared component
+
+Text written inside a component changes in every place that uses it. The message then offers **Only this one**: it undoes that, gives the component a setting for the text, and uses yours in this place only. You review it first.
+
+Resizing still applies to every place, because the size is in the component's own code.
+
+## Lists
+
+Select an item of a list. When the list is written in your code, the inspector shows which item it is and the values it's made from.
+
+- **Change** a value there, or double-click its text.
+- **Add, delete or move** the item with the buttons beside its name, or drag it past the others. The data in your code changes, not the code that shows it.
+- **Repeat as a list**, in the toolbar, makes the selected part a list of three. Select several alike parts first to make them the items of one list.
+
+A list that comes from a server, or that code sorts or filters, can't be changed in every way. You're told why.
+
+## Make component
+
+Select a part and press **Make component** in the toolbar. Give it a name, and its code moves to a file of its own with the imports it needs. What it uses from around it, such as a value or a click handler, is passed in as settings.
+
+Select several alike parts to get one component used several times. What differs between them becomes its settings. You always review the change before it's written.
 
 ## Move parts
 
@@ -49,7 +80,7 @@ Use the card's **⋯** menu. You can take it off the page and keep its file, or 
 
 ## When an edit is refused
 
-If a change would break the code, nothing is written and you see why. Items made from a list, and text that comes from data (other than [language files](#change-translated-text)), have to be changed in the code.
+If a change would break the code, nothing is written and you see why. A list or text that comes from a server has to be changed where it's kept.
 
 If several copies on the page share the code, they all change, and the message says how many.
 

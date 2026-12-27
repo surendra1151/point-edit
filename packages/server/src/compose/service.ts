@@ -18,6 +18,7 @@ import {
   isLayoutKind,
   type FreePosition,
   type PlacePosition,
+  type SettingValue,
 } from "@point-edit/core";
 import { resolveProjectFile, type createApplyService } from "../apply.js";
 import { failed, parseCode, runChecks } from "../code/checks.js";
@@ -26,6 +27,7 @@ import { reviewChange } from "../code/review.js";
 import { importsIn, reuseCheck, reuseFindings, reuseRequest, reuseRule } from "../code/reuse.js";
 import { suggestCodeChange } from "../codeChange.js";
 import { relevant } from "../code/retrieve.js";
+import { projectGraph } from "../graph/graph.js";
 import { projectComponents } from "./catalog.js";
 import { draftDataText, usedText, wayFindings } from "./data.js";
 import { projectParts, themeText } from "./knowledge.js";
@@ -46,9 +48,11 @@ import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, elementTex
 import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, repeats, replaceJsx } from "./place.js";
+import { extractComponent, textAsSetting } from "./extract.js";
 import { newlyMisplaced } from "./nested.js";
 import { commonProps, ownPart } from "./ownPart.js";
 import { showsTag } from "./part.js";
+import { settingEverywhere } from "./settings.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, draftIdFrom, previewUrl } from "./store.js";
 import { rendersOf } from "./users.js";
@@ -857,7 +861,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   }
 
   async function checkedPlan(
-    entries: { file: string; after: string; create?: boolean }[],
+    entries: { file: string; after: string; create?: boolean; /** New, and not checked yet. */ check?: boolean }[],
     mainFile: string,
     before: string,
     draftIds: string[],
@@ -867,17 +871,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const after = entries.find((e) => e.file === mainFile)!.after;
     const misplaced = newlyMisplaced(before, after, mainFile);
     if (misplaced) return { ok: false, error: misplaced };
-    const extraFiles = new Map(entries.filter((e) => e.create).map((e) => [path.resolve(root, e.file), e.after]));
     const check = (file: string, from: string, after: string) => {
       const absolute = path.resolve(root, file);
+      // Each is checked with the others as they will be.
+      const extraFiles = new Map(entries.filter((e) => e.file !== file).map((e) => [path.resolve(root, e.file), e.after]));
       const { packages } = gatherCodeContext(root, absolute, summary);
       return runChecks({ root, file, absolute, before: from, after, packages, extraFiles });
     };
     const checks: CodeCheck[] = await check(mainFile, before, after);
     // A move changes the file it leaves as well.
     for (const e of entries) {
-      if (e.create || e.file === mainFile) continue;
-      const more = await check(e.file, fs.readFileSync(path.resolve(root, e.file), "utf8"), e.after);
+      if ((e.create && !e.check) || e.file === mainFile) continue;
+      const more = await check(e.file, e.create ? "" : fs.readFileSync(path.resolve(root, e.file), "utf8"), e.after);
       for (const bad of failed(more)) {
         const i = checks.findIndex((c) => c.id === bad.id);
         const problems = bad.problems.map((p) => `${fileName(e.file)}: ${p}`);
@@ -1239,6 +1244,64 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     );
   }
 
+  /** Where something is used, also when a list makes it: that use is what changes, for every item. */
+  const useOf = (end: ComposeEnd) => spotIn("file" in end ? { ...end, outside: true } : end, "replace");
+
+  async function everywhere(target: ComposeEnd, name: string, value: SettingValue | null): Promise<ComposeResponse> {
+    const at = useOf(target);
+    if ("error" in at) return { ok: false, error: at.error };
+    if (at.draft) return { ok: false, error: "In a draft a setting is changed where it is. Place the draft first." };
+    const done = settingEverywhere(root, at, name, value);
+    if ("error" in done) return { ok: false, error: done.error };
+    const [main] = done.files;
+    const left = done.skipped ? `${done.skipped} more ${done.skipped > 1 ? "places work" : "place works"} it out in code and ${done.skipped > 1 ? "stay" : "stays"} as it is.` : undefined;
+    return checkedPlan(done.files, main.file, main.before, [], `Set ${name} of ${done.of} to ${value === null ? "its default" : JSON.stringify(value)} in ${done.places} ${done.places > 1 ? "places" : "place"}`, left);
+  }
+
+  async function textHere(target: ComposeEnd, owner: ComposeEnd, from: string, to: string): Promise<ComposeResponse> {
+    const own = spotIn("file" in target ? { ...target, usage: undefined } : target, "replace");
+    if ("error" in own) return { ok: false, error: own.error };
+    const use = spotIn(owner, "replace");
+    if ("error" in use)
+      return { ok: false, error: /list/i.test(use.error) ? "A list makes it once per item, from the same code. To make items differ, the text has to come from the list's data." : use.error };
+    if (own.draft || use.draft) return { ok: false, error: "That works once the draft is on the page." };
+    const text = to.replace(/\s+/g, " ").trim().slice(0, 2000);
+    if (!text) return { ok: false, error: "Text can't be empty." };
+    const done = textAsSetting(own, use, from, text);
+    if ("error" in done) return { ok: false, error: done.error };
+    const component = "component" in owner && owner.component ? owner.component : "it";
+    return checkedPlan(done.files, own.file, own.code, [], `Change “${from.slice(0, 40)}” only here: it becomes ${component}'s setting ${done.name}`);
+  }
+
+  async function extract(ends: ComposeEnd[], name: string): Promise<ComposeResponse> {
+    if (!NAME.test(name ?? "")) return { ok: false, error: "Name it in PascalCase, like PricingCard." };
+    const spots: Spot[] = [];
+    for (const end of ends) {
+      const at = useOf(end);
+      if ("error" in at) return { ok: false, error: at.error };
+      if (at.draft) return { ok: false, error: "That works once the draft is on the page. Place it first." };
+      if (spots.length && at.file !== spots[0].file) return { ok: false, error: "These parts are in different files. Pick parts from one file." };
+      spots.push(at);
+    }
+    const [{ file, code }] = spots;
+    const { folder } = folderFor();
+    const to = `${folder}/${name}${path.extname(file)}`;
+    const all = projectGraph(root).nodes.values();
+    const taken = fs.existsSync(path.resolve(root, to)) || [...drafts.values()].some((s) => s.draft.name === name) || [...all].some((d) => d.kind === "component" && d.name.toLowerCase() === name.toLowerCase());
+    if (taken) return { ok: false, error: `There's a ${name} already. Pick another name.` };
+    const done = extractComponent(root, spots, name, to);
+    if ("error" in done) return { ok: false, error: done.error };
+    const many = done.places > 1 ? ` and use it in ${done.places} places` : "";
+    return checkedPlan(
+      [{ file: to, after: done.created, create: true, check: true }, { file, after: done.code }],
+      file,
+      code,
+      [],
+      `Make ${name} (${to})${many}`,
+      done.props.length ? `It takes ${done.props.length > 1 ? "settings" : "a setting"}: ${done.props.join(", ")}.` : undefined,
+    );
+  }
+
   async function tidy(target: ComposeEnd, problems: string[] = []): Promise<ComposeResponse> {
     const request = `Improve the layout of this component: alignment, consistent spacing (one gap or space-y scale instead of mixed margins), grouping related elements, sensible widths and wrapping on small screens. Change only layout: className values, the order of elements, and wrapper elements. Keep all text, logic, props, handlers, ids and colors.${
       problems.length ? ` Fix these measured problems: ${problems.slice(0, 8).join("; ").slice(0, 800)}.` : ""
@@ -1418,6 +1481,12 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         case "undo":
         case "redo":
           return await backTo(request.action, String(request.applyId));
+        case "setting-everywhere":
+          return await everywhere(request.target, String(request.name), request.value);
+        case "text-here":
+          return await textHere(request.target, request.owner, String(request.from), String(request.to));
+        case "extract":
+          return await extract([request.target, ...(Array.isArray(request.also) ? request.also.slice(0, 100) : [])], request.name);
         case "tidy":
           return await tidy(request.target, request.problems);
         case "blank":

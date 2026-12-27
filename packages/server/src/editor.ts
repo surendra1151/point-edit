@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { CodeCheck, Draft, EditFailure, EditRequest, EditResponse, LineRange } from "@point-edit/core";
-import { resolveProjectFile, type createApplyService } from "./apply.js";
+import type { CodeCheck, Draft, EditFailure, EditRequest, EditResponse, LineRange, ListItem, PartEdit } from "@point-edit/core";
+import { isInProject, resolveProjectFile, type createApplyService } from "./apply.js";
 import { failed, runChecks } from "./code/checks.js";
 import { gatherCodeContext, NEEDS_TAILWIND, usesTailwind } from "./code/context.js";
 import { writeCodeChange } from "./codeChange.js";
@@ -11,7 +11,10 @@ import { draftIdFrom } from "./compose/store.js";
 import { newlyMisplaced } from "./compose/nested.js";
 import type { Spot } from "./compose/move.js";
 import { editPart } from "./compose/part.js";
+import { repeatParts } from "./compose/extract.js";
+import { deleteItem, duplicateItem, fieldsOf, findItem, retypeItem, setField, stepItem } from "./compose/lists.js";
 import { editParts, namePart, ungroup } from "./compose/several.js";
+import { changeSetting, readSettings } from "./compose/settings.js";
 import { whyKeep } from "./compose/users.js";
 import { previewUrl } from "./compose/store.js";
 import { locate } from "./sourceView.js";
@@ -155,13 +158,86 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     return { ok: true, action: "save", file, revision: revisionOf(code), checks, applyId: written.applyId };
   }
 
+  /** A data file (`plans.ts`): only one value or item of a list in it changed. */
+  async function saveData(file: string, before: string, code: string): Promise<EditResponse> {
+    const absolute = path.resolve(root, file);
+    if (!isInProject(root, absolute)) return error(`${file} can't be changed from here.`);
+    if (before === code) return { ok: true, action: "save", file, revision: revisionOf(toEditor(code)), checks: [] };
+    const { packages } = gatherCodeContext(root, absolute, "");
+    const checks = await runChecks({ root, file, absolute, before, after: code, packages, byHand: true });
+    const problems = failed(checks);
+    if (problems.length) return { ok: false, reason: "checks", error: problems[0].problems[0], checks, canForce: false };
+    const plan = apply.planDesign([{ file, before, after: code }]);
+    if ("error" in plan) return error(plan.error);
+    const written = await writeCodeChange(apply, plan.planId, compile);
+    if (!written.ok) {
+      if (written.applyId) remember(written.applyId, { file });
+      return { ok: false, reason: "error", error: written.error, applyId: written.applyId };
+    }
+    if (written.action !== "write") return error("The dev server gave an unexpected answer.");
+    remember(written.applyId, { file });
+    return { ok: true, action: "save", file, revision: revisionOf(toEditor(code)), checks, applyId: written.applyId };
+  }
+
+  type ItemEdit = Extract<PartEdit, { do: "delete" | "duplicate" | "text" | "field" | "step" }>;
+  /** A change to one item of a list, in the list's data. Null when no list makes it, or its data doesn't say that text. */
+  async function itemEdit(item: ListItem, edit: ItemEdit): Promise<EditResponse | null> {
+    const at = compose!.spotIn("file" in item.at ? { ...item.at, outside: true } : item.at, "replace");
+    if ("error" in at) return error(at.error);
+    const found = findItem(root, at, item);
+    if (!found) return edit.do === "step" || edit.do === "field" ? error("It isn't an item of a list.") : null;
+    if ("why" in found) return error(found.why);
+    if (edit.do === "delete" && edit.look) return { ok: true, action: "look", list: { name: found.name, count: found.items.length } };
+    const done =
+      edit.do === "delete"
+        ? deleteItem(found)
+        : edit.do === "duplicate"
+          ? duplicateItem(found)
+          : edit.do === "step"
+            ? stepItem(found, Number(edit.by) || 0)
+            : edit.do === "field"
+              ? setField(found, String(edit.name), edit.value)
+              : retypeItem(found, String(edit.from), String(edit.to).replace(/\s+/g, " ").trim().slice(0, 2000));
+    if (!done) return null;
+    if ("error" in done) return error(done.error);
+    // The list of a draft is in the draft's own code.
+    const inDraft = at.draft && found.file === at.file;
+    const result = inDraft
+      ? await save(previewUrl(at.draft!).slice(1), revisionOf(toEditor(found.code)), done.code, false)
+      : /\.[jt]sx$/.test(found.file)
+        ? await save(found.file, revisionOf(toEditor(found.code)), done.code, false)
+        : await saveData(found.file, found.code, done.code);
+    if (!result.ok && result.reason === "checks") return { ...result, error: failed(result.checks)[0]?.problems[0] ?? result.error };
+    if (result.ok && result.action === "save") result.list = found.name;
+    if (result.ok && result.action === "save" && found.elsewhere) result.note = `${found.name} is used in other places too, and those changed with it.`;
+    return result;
+  }
+
+  /** What can be set on a part, and the values of the list item it is. */
+  async function settings({ target, item }: Extract<EditRequest, { action: "settings" }>): Promise<EditResponse> {
+    if (!compose) return error("Settings need AI on in the Vite plugin options.");
+    // Made by a list: the one use there is shows every item.
+    const at = compose.spotIn("file" in target ? { ...target, outside: true } : target, "replace");
+    if ("error" in at) return error(at.error);
+    const now = readSettings(root, at);
+    if ("error" in now) return error(now.error);
+    const { of, settings: known, places } = now;
+    const answer: EditResponse = { ok: true, action: "settings", of, settings: known, places };
+    if (!item) return answer;
+    const made = compose.spotIn("file" in item.at ? { ...item.at, outside: true } : item.at, "replace");
+    const found = "error" in made ? { why: made.error } : findItem(root, made, item);
+    if (!found) return answer;
+    if ("why" in found) return { ...answer, why: found.why };
+    return { ...answer, item: { list: found.name, index: found.index, count: found.items.length, fields: fieldsOf(found) } };
+  }
+
   const draftOfFile = (file: string) => /^\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file)?.[1];
   const UNUSED = /never (?:used|read)|is defined but|unused/i;
   /**
    * A change made on the preview. It's written at once, so nothing that
    * fails a check gets through, except a name it leaves unused.
    */
-  async function part({ target, also, tag, owner, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
+  async function part({ target, also, tag, owner, item, edit }: Extract<EditRequest, { action: "part" }>): Promise<EditResponse> {
     if (!compose) return error("Editing on the preview needs AI on in the Vite plugin options.");
     if (edit.do === "size" && !usesTailwind(root)) return error(NEEDS_TAILWIND);
     if ("draftId" in target) {
@@ -175,10 +251,16 @@ export function createEditor({ root, apply, compose, compile }: Options) {
         return { ok: true, action: "draft-deleted", applyId, draftId: draft.id };
       }
     }
+    if (edit.do === "step" || edit.do === "field" || (item && !also?.length && (edit.do === "delete" || edit.do === "duplicate"))) {
+      if (!item) return error("It isn't an item of a list.");
+      const done = await itemEdit(item, edit);
+      if (done) return done;
+    }
     // Deleting or copying a component means its use in the parent; its text and size are its own.
     const own = "file" in target ? { ...target, usage: undefined } : target;
     const isOwn = edit.do === "text" || edit.do === "size" || edit.do === "name";
-    const at = compose.spotIn(isOwn ? own : target, "replace");
+    // A setting of something a list makes is set at its one use, for every item.
+    const at = compose.spotIn(isOwn ? own : edit.do === "setting" && "file" in target ? { ...target, outside: true } : target, "replace");
     if ("error" in at)
       return error(
         /list/i.test(at.error) && edit.do !== "text"
@@ -211,6 +293,8 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       to = { ...there, file: spots[0].file, code: spots[0].code };
     }
     const change = (spot: Spot, tag?: string) => {
+      if (edit.do === "repeat") return repeatParts([spot, ...more], edit.count);
+      if (edit.do === "setting") return changeSetting(root, spot, String(edit.name), edit.value);
       if (edit.do === "group" || edit.do === "move" || more.length) return editParts([spot, ...more], edit, { to, tailwind: usesTailwind(root) });
       if (edit.do === "ungroup") return ungroup(spot);
       if (edit.do === "name") return namePart(spot, edit.name);
@@ -248,6 +332,11 @@ export function createEditor({ root, apply, compose, compile }: Options) {
         if (result.ok && result.action === "save") result.note = `Left over in the code: ${problems[0]}`;
       }
       return result;
+    }
+    // Text a list's data holds, once the code itself doesn't say it.
+    if (edit.do === "text" && item) {
+      const done = await itemEdit(item, edit);
+      if (done) return done;
     }
     return error(problem);
   }
@@ -290,6 +379,7 @@ export function createEditor({ root, apply, compose, compile }: Options) {
       if (request?.action === "save" && typeof request.file === "string" && typeof request.code === "string")
         return await save(request.file, String(request.revision), request.code, request.force === true);
       if (request?.action === "part" && request.target && request.edit) return await part(request);
+      if (request?.action === "settings" && request.target) return await settings(request);
       if (request?.action === "undo" || request?.action === "redo") return await step(request.action, String(request.applyId));
       return error("Malformed request.");
     } catch (err) {
