@@ -50,6 +50,17 @@ describe("one undo list for every write", () => {
     expect(await redoLastWrite()).toBeNull();
   });
 
+  it("still puts back what was undone before a reload", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true }))));
+    rememberWrite({ applyId: "a", what: "one", endpoint: "/code" });
+    await undoLastWrite();
+    reloadWrites();
+    expect(await redoLastWrite()).toMatchObject({ ok: true, entry: { applyId: "a" } });
+    reloadWrites();
+    expect(await redoLastWrite()).toBeNull();
+    expect(lastWrite()?.applyId).toBe("a");
+  });
+
   it("keeps writes across reloads only while the same dev server owns them", () => {
     const previous = window.__POINT_EDIT__;
     try {
@@ -57,6 +68,7 @@ describe("one undo list for every write", () => {
       rememberWrite({ applyId: "a", what: "one", endpoint: "/edit" });
       reloadWrites();
       expect(lastWrite()?.applyId).toBe("a");
+      expect(sessionStorage.getItem("pe:undo")).toContain('"undone":[]');
       window.__POINT_EDIT__ = { undoSession: "second" };
       reloadWrites();
       expect(lastWrite()).toBeUndefined();

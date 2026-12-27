@@ -38,6 +38,20 @@ jobs:
       - run: npm run test:onboarding
       - run: npm run docs:pages
       - run: node scripts/onboarding.mjs --pages
+
+  # Beside `check`: one after the other they came close to its time limit.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
       - run: node scripts/e2e.mjs --retries=0
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { type Action,
+  type NewPage,
   atPosition,
   cleanPosition,
   DRAFT_STATUSES,
@@ -53,6 +54,7 @@ import { connectData } from "./fill.js";
 import { changeForm } from "./forms.js";
 import { extractComponent, textAsSetting } from "./extract.js";
 import { newlyMisplaced } from "./nested.js";
+import { newPage } from "./newPage.js";
 import { commonProps, ownPart } from "./ownPart.js";
 import { showsTag } from "./part.js";
 import { settingEverywhere } from "./settings.js";
@@ -864,12 +866,14 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   }
 
   async function checkedPlan(
-    entries: { file: string; after: string; create?: boolean; /** New, and not checked yet. */ check?: boolean }[],
+    entries: { file: string; after: string; create?: boolean; /** New, and not checked yet. */ check?: boolean; /** What a new file is a copy of. */ like?: string }[],
     mainFile: string,
     before: string,
     draftIds: string[],
     summary: string,
     note?: string,
+    /** Problems that go away by themselves once it's written. */
+    passing?: RegExp,
   ): Promise<ComposeResponse> {
     const after = entries.find((e) => e.file === mainFile)!.after;
     const misplaced = newlyMisplaced(before, after, mainFile);
@@ -881,11 +885,15 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       const { packages } = gatherCodeContext(root, absolute, summary);
       return runChecks({ root, file, absolute, before: from, after, packages, extraFiles });
     };
-    const checks: CodeCheck[] = await check(mainFile, before, after);
+    const checks: CodeCheck[] = (await check(mainFile, before, after)).map((c) => {
+      if (!passing || c.status !== "fail") return c;
+      const problems = c.problems.filter((p) => !passing.test(p));
+      return problems.length ? { ...c, problems } : { ...c, status: "pass", problems };
+    });
     // A move changes the file it leaves as well.
     for (const e of entries) {
       if ((e.create && !e.check) || e.file === mainFile) continue;
-      const more = await check(e.file, e.create ? "" : fs.readFileSync(path.resolve(root, e.file), "utf8"), e.after);
+      const more = await check(e.file, e.create ? (e.like ?? "") : fs.readFileSync(path.resolve(root, e.file), "utf8"), e.after);
       for (const bad of failed(more)) {
         const i = checks.findIndex((c) => c.id === bad.id);
         const problems = bad.problems.map((p) => `${fileName(e.file)}: ${p}`);
@@ -1339,6 +1347,21 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     );
   }
 
+  async function addPage(page: NewPage): Promise<ComposeResponse> {
+    const ways = newPage(root, page, (await guide()).examples);
+    if ("error" in ways) return { ok: false, error: ways.error };
+    let refused: ComposeResponse | undefined;
+    for (const { files, main, before, note, loads } of ways) {
+      const made = files[0];
+      // A route that loads its page does it with one `import()`, of the file made here.
+      // A router that writes down the addresses it knows learns this one once the file is there.
+      const plan = await checkedPlan(files, main, before, [], `Add the page ${page.name.trim()} (${made.file})`, note, main === made.file ? /Argument of type '["'`]\/[^']*' is not assignable/ : loads ? /^dynamic import or require\(\)/ : undefined);
+      if (plan.ok) return plan;
+      refused ??= plan;
+    }
+    return refused!;
+  }
+
   async function tidy(target: ComposeEnd, problems: string[] = []): Promise<ComposeResponse> {
     const request = `Improve the layout of this component: alignment, consistent spacing (one gap or space-y scale instead of mixed margins), grouping related elements, sensible widths and wrapping on small screens. Change only layout: className values, the order of elements, and wrapper elements. Keep all text, logic, props, handlers, ids and colors.${
       problems.length ? ` Fix these measured problems: ${problems.slice(0, 8).join("; ").slice(0, 800)}.` : ""
@@ -1522,6 +1545,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           return await everywhere(request.target, String(request.name), request.value);
         case "text-here":
           return await textHere(request.target, request.owner, String(request.from), String(request.to));
+        case "page":
+          return request.page ? await addPage(request.page) : { ok: false, error: "Malformed request." };
         case "data":
           return await inPlace(request.target, (at) => connectData(root, at, request.change), "Connect data");
         case "form":

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, ChevronRight, EyeOff, MoreHorizontal, Layers as LayersIcon, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, LAYER_ATTR, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type PlacePosition, type WordsFound } from "@point-edit/core";
+import { AppWindow, ChevronRight, EyeOff, Files, MoreHorizontal, Layers as LayersIcon, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
+import { atPosition, LAYER_ATTR, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -32,8 +32,9 @@ import {
 } from "./compose/elements";
 import { Layers } from "./compose/LayersPanel";
 import { canUngroup, lockedAt } from "./compose/layers";
+import { arrived, go, isAt, made, madeBy, making as aboutToMake, notMade, settled } from "./compose/pageMoves";
 import type { PartTools } from "./compose/parts";
-import { rememberWrite } from "./undoStack";
+import { lastWrite, REDONE_EVENT, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import { refind, useEdits } from "./compose/useEdits";
 import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
@@ -72,6 +73,7 @@ const SettingsPanel = later(() => import("./compose/SettingsPanel"));
 const ConnectPanel = later(() => import("./compose/ConnectPanel"));
 const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
+const PagesDialog = later(async () => ({ default: (await import("./compose/PagesDialog")).PagesDialog }));
 const DesignView = later(
   () => import("./design/DesignView"),
   <p role="status" className="absolute inset-0 grid place-items-center bg-[#18181b] text-xs text-white/60">
@@ -106,6 +108,8 @@ type Props = {
   settingsSlot: HTMLElement | null;
   /** Words typed over that a language file holds. */
   onWords: (found: WordsFound, typed: string) => void;
+  /** Changes in the page that aren't in the code. */
+  unsaved: number;
   /** Reads an answer aloud, when voice is on. */
   onSay: (text: string) => void;
 };
@@ -343,6 +347,7 @@ export default function Canvas({
   settingsSlot,
   onSay,
   onWords,
+  unsaved,
 }: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
@@ -580,6 +585,22 @@ export default function Canvas({
       },
       ids,
     );
+  };
+  const [pagesOpen, setPagesOpen] = useState(false);
+  const addPage = (page: NewPage, path: string) => {
+    setPagesOpen(false);
+    const { name, address } = page;
+    const open = () => {
+      const now = made(lastWrite());
+      if (now) go(now.path, now.address, now.name);
+    };
+    review("", () => compose({ action: "page", page }), {
+      preview: { off: () => aboutToMake({ path, address, name, from: location.pathname + location.search + location.hash }), on: notMade },
+      afterWrite: async () => {
+        open();
+        return [];
+      },
+    });
   };
   /** The code to change is a draft's: `end` is in one, or is a page component used in one. */
   const changesDraft = (end: End, position: PlacePosition) =>
@@ -1582,6 +1603,44 @@ export default function Canvas({
   const focusCard = focus ? cardOf(focus.key, focus.el) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
   zoomsPreview.current = Boolean((focusCard && focusEl) || openDraft);
+  // On a page Dev Mode opened itself: shown full size, or why it isn't there.
+  const [landed, setLanded] = useState(arrived);
+  const pageThere = tagged && !entered && !groups && nodes.length > 0;
+  useEffect(() => {
+    // Only on arriving: strict mode runs this twice, and the second time it may have set off again.
+    if (landed) settled();
+    // The app loaded anew by itself while a page was being written: go on to it.
+    const now = landed ? undefined : made(lastWrite());
+    if (now) go(now.path, now.address, now.name);
+    // Undone or put back while on it: back to where it was made, or to it.
+    const moved = (e: Event) => {
+      const page = madeBy((e as CustomEvent<UndoneDetail>).detail.applyId);
+      if (!page) return;
+      const there = isAt(page.path);
+      if (e.type === UNDONE_EVENT && there) go(page.from, "", `Took back the page ${page.name}`);
+      else if (e.type === REDONE_EVENT && !there) go(page.path, page.address, page.name);
+    };
+    window.addEventListener(UNDONE_EVENT, moved);
+    window.addEventListener(REDONE_EVENT, moved);
+    return () => {
+      window.removeEventListener(UNDONE_EVENT, moved);
+      window.removeEventListener(REDONE_EVENT, moved);
+    };
+    // Once, when the canvas opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!landed || !pageThere) return;
+    const timer = window.setTimeout(() => {
+      setLanded(null);
+      const at = decodeURI(location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname).replace(/(.)\/$/, "$1");
+      const there = !landed.address || at.toLowerCase().endsWith(decodeURI(landed.address).toLowerCase());
+      setNote(!landed.address ? `${landed.label}.` : there ? `This is ${landed.address}.` : `The app went on to ${at} instead of ${landed.address}. Pages behind a login need you signed in.`);
+      if (landed.address && pageCard) pick(pageCard.node);
+    }, 600);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landed, pageThere]);
   const toggle = useCallback((key: string, open: boolean) => setToggled((prev) => new Map(prev).set(key, open)), []);
 
   // What the whole page is drawn by: the biggest of the outer components.
@@ -1602,7 +1661,7 @@ export default function Canvas({
         ? toolsFor(layerRoot)
         : undefined;
   useEffect(() => {
-    if (deletion || sharing || making) return;
+    if (deletion || sharing || making || pagesOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1960,6 +2019,11 @@ export default function Canvas({
             </div>
           )}
         </nav>
+        {composeOn && can("canvas") && mode !== "design" && (
+          <button type="button" onClick={() => setPagesOpen(true)} title="The app's pages: open one, or add one" className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15">
+            <Files size={13} /> Pages
+          </button>
+        )}
         <label className="flex min-w-16 max-w-44 flex-1 basis-16 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
           <Search size={13} className="text-white/55" />
           <input
@@ -2073,6 +2137,7 @@ export default function Canvas({
           />,
           chatSlot,
         )}
+      {pagesOpen && <PagesDialog unsaved={unsaved} canAdd={can("canvas")} onOpen={go} onMake={addPage} onClose={() => setPagesOpen(false)} />}
       {making && (
         <MakeComponent
           parts={making.length}

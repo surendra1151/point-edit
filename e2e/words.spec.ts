@@ -14,7 +14,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ browser }) => {
   for (const part of ["words", "words.html"]) fs.cpSync(path.join(FROM, part), path.join(APP, part), { recursive: true });
   const page = await browser.newPage();
-  await page.goto("http://localhost:5181/words.html", { waitUntil: "networkidle" });
+  await page.goto("/words.html", { waitUntil: "networkidle" });
   await page.close();
 });
 test.afterAll(() => {
