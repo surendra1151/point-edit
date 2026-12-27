@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { served } from "./served";
 
 // These write real files at once; they're put back afterwards.
 const src = path.resolve(process.env.PE_TEST_APP!, "src");
@@ -57,6 +58,7 @@ const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Layout" });
 const undo = (page: Page) => page.locator("body").press("ControlOrMeta+z");
 /** Opens a component at full size. */
 async function open(page: Page, name: string) {
+  await served(page, [PANEL, NOTICE, "components/Stats.tsx", "components/Activity.tsx"]);
   await page.goto("/?pointedit");
   await page.getByRole("treeitem", { name, exact: true }).first().getByRole("button", { name: `Select ${name}` }).click();
   const full = page.getByRole("region", { name: `${name}, full size` });

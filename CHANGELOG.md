@@ -35,8 +35,17 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Repeat as a list** makes a part a list of three, or several alike parts the items of one list.
 - **Make component** moves a part to a component in its own file. Several alike parts become one component, and what differs between them becomes its settings.
 
+### Actions and state
+
+- **Actions** in the inspector make a button, link, field or form do something without AI: go to a page or link, open or close a part (also in a dialog, or for one item of a list), change a value, keep what's typed, or run a function the app has. What it did before stays, and the new step comes after it.
+- **Shows only when:** a part can depend on a value: on or off, equal to something, filled or empty.
+- **Values** lists the state of the component a part is in. Add one, choose what it starts as, show it as text or in a setting, and delete it once nothing uses it.
+- It's ordinary React in your component, type-checked before it's saved. A change over several files is reviewed first. What can't be written safely isn't, and it says why.
+
 ### Other changes
 
+- After an edit or undo that makes React rebuild a component, what was selected and open on the canvas stays so.
+- Cmd/Ctrl+Z works right after ticking a box or picking from a menu in the inspector.
 - A component open at full size stays open when an edit or undo redraws the part you had selected.
 - For a style change to a library's component, the AI reviewer's comments are shown as notes. It could turn down a right answer over how it thought the page would look, and then its correction too. The code checks still have to pass, and the page is still measured afterwards.
 

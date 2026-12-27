@@ -14,6 +14,7 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 | **Delete** | <kbd>Delete</kbd> or <kbd>Backspace</kbd>. It asks first. |
 | **Rearrange** | Turn on **Move**, then drag the part to its new place, or drag it in [Layers](/guides/canvas#layers). |
 | **Change a setting** | Use [Settings](#settings) in the inspector. |
+| **Make it do something** | Use [Actions](#actions) in the inspector. |
 | **Group** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>G</kbd>. Add <kbd>Shift</kbd> to ungroup. |
 
 On the live page, a text edit is kept as a change like any other, and you apply it later.
@@ -52,6 +53,36 @@ Select an item of a list. When the list is written in your code, the inspector s
 - **Repeat as a list**, in the toolbar, makes the selected part a list of three. Select several alike parts first to make them the items of one list.
 
 A list that comes from a server, or that code sorts or filters, can't be changed in every way. You're told why.
+
+## Actions
+
+Select a button, a link, a field or a form on the canvas and press **Add an action** in the inspector. Pick what happens when it's clicked, changed or submitted:
+
+| Action | What you pick |
+| --- | --- |
+| **Go to a page or link** | One of your app's pages, a web address, or `#part` for a place on the page. It uses the router your app uses. |
+| **Open or close a part** | A part of the same component, or one around it. It can open in a dialog over the page. In a list, only the item you click opens. |
+| **Change a value** | Set it, switch it on or off, or add to it. |
+| **Keep what's entered** | For a field: the value that holds what's typed, ticked or picked. |
+| **Run something the app has** | A function of the component, or one your hooks and stores share, such as `addToCart`. It can be given one thing, such as the `id` of the list item. |
+
+On the canvas a click still selects, so try actions on the live page. What the part did before stays, and new steps come after it.
+
+Actions are ordinary React code, written without AI and checked before they're saved. When one can't be added safely, nothing is written and the message says why. Do it in the code editor then, or ask the AI. Changes that go over several files open a review first.
+
+### Show a part only sometimes
+
+Under **Shows**, press **Show only when…** and pick a value: on or off, equal to something, filled or empty. **Always show** takes the condition away.
+
+### Values
+
+**Values** are what a component keeps in mind (React state), such as whether a menu is open. Add one, choose what it starts as, and use it as a part's text or in one of its settings. You can delete a value once nothing uses it.
+
+::: tip
+A part that starts hidden isn't on the canvas. Let its value start as on, edit the part, then turn it off again.
+:::
+
+This doesn't connect to a server or a database, and it doesn't build formulas or actions with several conditions. Ask the AI for those.
 
 ## Make component
 
