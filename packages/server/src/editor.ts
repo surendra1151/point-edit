@@ -12,6 +12,8 @@ import { newlyMisplaced } from "./compose/nested.js";
 import type { Spot } from "./compose/move.js";
 import { editPart } from "./compose/part.js";
 import { repeatParts } from "./compose/extract.js";
+import { readData } from "./compose/fill.js";
+import { readForm } from "./compose/forms.js";
 import { addAction, bindValue, changeState, readActions, removeAction, setWhen, type Ways } from "./compose/actions.js";
 import { deleteItem, duplicateItem, fieldsOf, findItem, retypeItem, setField, stepItem } from "./compose/lists.js";
 import { editParts, namePart, ungroup } from "./compose/several.js";
@@ -47,11 +49,13 @@ type Options = {
   compose?: ReturnType<typeof createComposeService> | null;
   /** Compiles a written file through the dev server; throwing undoes the write. */
   compile?: (file: string) => Promise<void>;
+  /** Has open pages run a file's code again. */
+  redraw?: (file: string) => Promise<void>;
 };
 
 const error = (message: string): EditFailure => ({ ok: false, reason: "error", error: message });
 
-export function createEditor({ root, apply, compose, compile }: Options) {
+export function createEditor({ root, apply, compose, compile, redraw }: Options) {
   /** What an undo puts back: a project file through the apply service, or a draft's earlier code. */
   type Saved = { file: string; draft?: { id: string; before: string; after: string }; restore?: () => Draft | { error: string } };
   const saved = new Map<string, Saved>();
@@ -240,6 +244,19 @@ export function createEditor({ root, apply, compose, compile }: Options) {
     const use = owner && compose.spotIn("file" in owner ? { ...owner, outside: true } : owner, "replace");
     const now = readActions(root, at, use && !("error" in use) ? use : undefined);
     return "error" in now ? error(now.error) : { ok: true, action: "actions", ...now };
+  }
+
+  /** What of the app could fill a part, or what a form could be sent to. */
+  function connects({ action, target }: Extract<EditRequest, { action: "data" | "form" }>): EditResponse {
+    if (!compose) return error("This needs AI on in the Vite plugin options.");
+    const at = compose.spotIn("file" in target ? { ...target, outside: true } : target, "replace");
+    if ("error" in at) return error(at.error);
+    if (action === "data") {
+      const now = readData(root, at);
+      return "error" in now ? error(now.error) : { ok: true, action, ...now };
+    }
+    const now = readForm(root, at);
+    return "error" in now ? error(now.error) : { ok: true, action, ...now };
   }
 
   /** Saves the first way of writing a change that passes the checks. */
@@ -432,7 +449,14 @@ export function createEditor({ root, apply, compose, compile }: Options) {
         return await save(request.file, String(request.revision), request.code, request.force === true);
       if (request?.action === "part" && request.target && request.edit) return await part(request);
       if (request?.action === "settings" && request.target) return await settings(request);
+      if (request?.action === "redraw") {
+        const file = path.resolve(root, String(request.file));
+        if (!redraw || !isInProject(root, file) || !/\.[jt]sx$/.test(file)) return error("That can't be shown here.");
+        await redraw(file);
+        return { ok: true, action: "redraw" };
+      }
       if (request?.action === "actions" && request.target) return actions(request);
+      if ((request?.action === "data" || request?.action === "form") && request.target) return connects(request);
       if (request?.action === "undo" || request?.action === "redo") return await step(request.action, String(request.applyId));
       return error("Malformed request.");
     } catch (err) {

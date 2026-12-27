@@ -20,33 +20,45 @@ import { indentAt, shift } from "./several.js";
  * the type check can say which one fits.
  */
 
-type Fail = { error: string };
-type Written = { code: string; note?: string };
+export type Fail = { error: string };
+export type Written = { code: string; note?: string };
 /** Ways to write one change. */
 export type Ways = Written[] | Fail;
-type Here = { root: string; file: string; code: string; ast: t.File; path: NodePath; slot: NodePath; inJsx: boolean; element: t.JSXElement; tag: t.JSXOpeningElement; name: string; component: Component; states: State[] };
+export type Here = { root: string; file: string; code: string; ast: t.File; path: NodePath; slot: NodePath; inJsx: boolean; element: t.JSXElement; tag: t.JSXOpeningElement; name: string; component: Component; states: State[] };
 
 const isJsx = (n: t.Node | null | undefined): n is t.JSXElement | t.JSXFragment => n?.type === "JSXElement" || n?.type === "JSXFragment";
-const isTs = (file: string) => file.endsWith(".tsx");
-const upper = (s: string) => s[0].toUpperCase() + s.slice(1);
-const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+export const isTs = (file: string) => file.endsWith(".tsx");
+export const upper = (s: string) => s[0].toUpperCase() + s.slice(1);
+export const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const isFn = (n: t.Node | null | undefined): n is t.ArrowFunctionExpression | t.FunctionExpression => n?.type === "ArrowFunctionExpression" || n?.type === "FunctionExpression";
-const attr = (tag: t.JSXOpeningElement, name: string) => attributesOf(tag).filter((a) => attributeName(a) === name).at(-1);
-const valueOf = (a: t.JSXAttribute | undefined) => (a?.value?.type === "JSXExpressionContainer" ? bare(a.value.expression) : a?.value);
-const textAt = (tag: t.JSXOpeningElement, name: string) => {
+export const attr = (tag: t.JSXOpeningElement, name: string) => attributesOf(tag).filter((a) => attributeName(a) === name).at(-1);
+export const valueOf = (a: t.JSXAttribute | undefined) => (a?.value?.type === "JSXExpressionContainer" ? bare(a.value.expression) : a?.value);
+export const textAt = (tag: t.JSXOpeningElement, name: string) => {
   const v = literalOf(valueOf(attr(tag, name)));
   return typeof v === "string" ? v : undefined;
 };
-const NAME = /^[a-z][A-Za-z0-9]{0,40}$/;
-const RESERVED = /^(?:key|ref|children|class|default|new|in|do|if|for|case|this|null|true|false|return|delete|switch|enum|function|const|let|var|import|export|typeof|void|with|while|try|catch|throw|super|static|yield|await|props|event|window|document|undefined)$/;
-const free = (name: string, code: string) => {
-  const taken = (n: string) => new RegExp(`(?<![\\w$])${n}(?![\\w$])`).test(code);
+export const NAME = /^[a-z][A-Za-z0-9]{0,40}$/;
+export const RESERVED = /^(?:key|ref|children|class|default|new|in|do|if|for|case|this|null|true|false|return|delete|switch|enum|function|const|let|var|import|export|typeof|void|with|while|try|catch|throw|super|static|yield|await|props|event|window|document|undefined)$/;
+/** The names code uses. Words in texts and class names aren't names. */
+const namesIn = (code: string) => {
+  const names = new Set<string>();
+  walk(parseCode(code, "names.tsx"), (n) => void ((n.type === "Identifier" || n.type === "JSXIdentifier") && names.add(n.name)));
+  return names;
+};
+export const free = (name: string, code: string) => {
+  let names: Set<string> | undefined;
+  try {
+    names = namesIn(code);
+  } catch {
+    // Half a file, or not quite code: any mention counts.
+  }
+  const taken = (n: string) => (names ? names.has(n) : new RegExp(`(?<![\\w$])${n}(?![\\w$])`).test(code));
   let out = name;
   for (let i = 2; taken(out) || taken(`set${upper(out)}`); i++) out = `${name}${i}`;
   return out;
 };
 
-function find(root: string, spot: Spot, ast?: t.File): Here | Fail {
+export function find(root: string, spot: Spot, ast?: t.File): Here | Fail {
   let hit: ReturnType<typeof locate>;
   try {
     ast ??= parseCode(spot.code, spot.file);
@@ -64,7 +76,7 @@ function find(root: string, spot: Spot, ast?: t.File): Here | Fail {
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
-const FIELD = /^(?:input|select|textarea)$/;
+export const FIELD = /^(?:input|select|textarea)$/;
 function htmlEvents({ name, tag }: Here): string[] {
   if (name === "form") return ["onSubmit"];
   if (FIELD.test(name)) return /^(?:submit|button|reset|image)$/.test(textAt(tag, "type") ?? "") ? ["onClick"] : ["onChange"];
@@ -201,9 +213,9 @@ function writeWhen(when: ShownWhen, kinds: Map<string, Reach>, code: string): st
   if (kind === "text") return `${filled ? "!!" : "!"}${name}`;
   return `${name} ${filled ? "!=" : "=="} null`;
 }
-const quotes = (code: string) => (/from '/.test(code) ? "'" : "");
+export const quotes = (code: string) => (/from '/.test(code) ? "'" : "");
 
-const wantsEvent = (p: Param | undefined) => Boolean(p && /Event\b/.test(p.text));
+export const wantsEvent = (p: Param | undefined) => Boolean(p && /Event\b/.test(p.text));
 /** What has to be given to call it: nothing, or one thing. */
 function needsOf(params: Param[]): { needs?: string; why?: string } {
   const needed = params.filter((p) => !p.optional);
@@ -223,9 +235,31 @@ function runsOf(here: Here, reach: Reach[]): Run[] {
   return [...own, ...shared];
 }
 
+/** Whether a part can be drawn while its condition doesn't hold: what's in it might need what the condition checks. */
+function canPreview(part: t.JSXElement, test: t.Node, states: State[]): boolean {
+  let holds = test;
+  while (holds.type === "UnaryExpression" && holds.operator === "!") holds = holds.argument;
+  if (holds.type === "Identifier" && states.some((s) => s.name === (holds as t.Identifier).name && s.kind === "boolean")) return true;
+  let plain = true;
+  walk(part, (n) => void (n.type === "JSXOpeningElement" && !/^[a-z]/.test(tagName(n.name)) && (plain = false)));
+  return plain;
+}
+/** Where the items are that lists show beside a part. */
+function besideOf(file: string, condition: NodePath): { file: string; line: number; column: number }[] {
+  const box = condition.parentPath?.isJSXExpressionContainer() ? condition.parentPath.parent : undefined;
+  if (box?.type !== "JSXElement" && box?.type !== "JSXFragment") return [];
+  return box.children.flatMap((c) => {
+    const call = c.type === "JSXExpressionContainer" ? bare(c.expression) : undefined;
+    const fn = call?.type === "CallExpression" || call?.type === "OptionalCallExpression" ? call.arguments[0] : undefined;
+    if (!isFn(fn)) return [];
+    const shown = bare(fn.body.type === "BlockStatement" ? fn.body.body.find((s): s is t.ReturnStatement => s.type === "ReturnStatement")?.argument : fn.body);
+    return shown?.type === "JSXElement" ? [{ file, line: shown.loc!.start.line, column: shown.loc!.start.column + 1 }] : [];
+  });
+}
+
 const MOST_PARTS = 80;
 /** What a component is made of, in order. `from` is the part that would open one of them. */
-function partsOf({ code, file, component }: Here, from: t.JSXElement): (ReachablePart & { itself?: boolean })[] {
+function partsOf({ code, file, component, states }: Here, from: t.JSXElement): (ReachablePart & { itself?: boolean })[] {
   const out: (ReachablePart & { itself?: boolean })[] = [];
   component.path.traverse({
     JSXElement(p) {
@@ -246,6 +280,7 @@ function partsOf({ code, file, component }: Here, from: t.JSXElement): (Reachabl
         at: { file, line, column: column + 1 },
         ...(node === from ? { itself: true } : node.start! <= from.start! && node.end! >= from.end! && { holds: true as const }),
         ...((tag === "dialog" || attributesOf(node.openingElement).some((a) => OPENS.test(attributeName(a)))) && { opens: true as const }),
+        ...(found && found !== "other" && canPreview(node, found.test, states) && { preview: { hides: besideOf(file, found.path) } }),
         ...(found && { when: found === "other" ? "a choice in code" : squash(code.slice(found.test.start!, found.test.end!)).slice(0, 80) }),
       });
     },
@@ -308,22 +343,24 @@ export function readActions(root: string, spot: Spot, owner?: Spot): PartActions
 // ── Writing ──────────────────────────────────────────────────────────────────
 
 /** Why the component can't have state or handlers. */
-function cantKeep({ root, ast, component }: Pick<Here, "root" | "ast" | "component">): string | undefined {
+export function cantKeep({ root, ast, component }: Pick<Here, "root" | "ast" | "component">): string | undefined {
   if (component.path.node.async) return `${component.name} runs on the server, where nothing can be clicked. Make this part a component of its own first.`;
   if (!usesNextApp(root) || isClient(ast)) return undefined;
   const server = ast.program.body.some((s) => s.type === "ExportNamedDeclaration" && /\b(?:metadata|generateMetadata|generateStaticParams)\b/.test(s.declaration?.type === "VariableDeclaration" ? s.declaration.declarations.map((d) => (d.id.type === "Identifier" ? d.id.name : "")).join(" ") : s.declaration?.type === "FunctionDeclaration" ? (s.declaration.id?.name ?? "") : ""));
   return server ? "This file has settings only the server can read, so it can't react to clicks. Make this part a component of its own first." : undefined;
 }
-const isClient = (ast: t.File) => ast.program.directives.some((d) => d.value.value === "use client");
+export const isClient = (ast: t.File) => ast.program.directives.some((d) => d.value.value === "use client");
 
 /** One change being put together. Everything is placed in the code as it was. */
-class Change {
+export class Change {
   edits: Insertion[] = [];
   lines: string[] = [];
   imports: { name: string; line: string }[] = [];
   attributes: { tag: t.JSXOpeningElement; text: string }[] = [];
   wrap?: { element: t.Node; whole: t.Node; build: (part: string, indent: string) => string };
   note?: string;
+  /** Nothing in it needs the browser. */
+  server?: true;
   constructor(readonly here: Here) {}
 
   state(name: string, start: string, type = ""): State {
@@ -365,7 +402,7 @@ class Change {
       if ("error" in added) return added;
       next = added.code;
     }
-    if (usesNextApp(root) && !isClient(ast)) next = `"use client";\n\n${next}`;
+    if (!this.server && usesNextApp(root) && !isClient(ast)) next = `"use client";\n\n${next}`;
     return { code: next, ...(this.note && { note: this.note }) };
   }
 }
@@ -382,7 +419,7 @@ function cantHide({ inJsx, path, name }: Here): string | undefined {
 }
 
 /** Puts a step after what the part does already on an event. */
-function addStep(change: Change, event: string, step: (event: string) => string, { event: needsEvent = false, reach }: { event?: boolean; reach: Reach[] }): Fail | undefined {
+export function addStep(change: Change, event: string, step: (event: string) => string, { event: needsEvent = false, reach }: { event?: boolean; reach: Reach[] }): Fail | undefined {
   const { here } = change;
   const { code, tag, name } = here;
   const html = /^[a-z]/.test(name);
@@ -468,11 +505,28 @@ function around(change: Change, event: string): Fail | undefined {
   return undefined;
 }
 
-const SAFE = /^(?:\/(?!\/)|#[\w-]+$|https?:\/\/|mailto:|tel:)/i;
+export const SAFE = /^(?:\/(?!\/)|#[\w-]+$|https?:\/\/|mailto:|tel:)/i;
 const taken = (action: Action, states: State[]): State | Fail => {
   const state = "state" in action ? states.find((s) => s.name === action.state) : undefined;
   return state ?? { error: "That value isn't there any more. Pick another one." };
 };
+
+/** How code in the component goes to a page: each brings in what it needs and hands back the statement. */
+export function goWays({ root, code, component }: Here, to: string, typed: boolean): ((change: Change) => string)[] {
+  return waysToGo(root, projectPages(root).link, usesNextApp(root), typed).map((way) => (c) => {
+    let held = "";
+    if (way.hook) {
+      const { hook } = way;
+      const had = bodyOf(component.path.node).flatMap((s) => (s.type === "VariableDeclaration" ? s.declarations : [])).find((d) => d.id.type === "Identifier" && d.init?.type === "CallExpression" && d.init.callee.type === "Identifier" && d.init.callee.name === hook.name);
+      held = had?.id.type === "Identifier" ? had.id.name : free(hook.as, code);
+      if (!had) {
+        c.lines.push(`const ${held} = ${hook.name}();`);
+        c.imports.push({ name: hook.name, line: `import { ${hook.name} } from "${hook.from}";` });
+      }
+    } else if (projectPages(root).paths.length > 1) c.note = "It loads the page anew: how this app's router goes to a page from code wasn't clear.";
+    return way.go(held, to);
+  });
+}
 
 /** Adds a step to what a part does. Opening and closing other parts is `showPart`. */
 export function addAction(root: string, spot: Spot, event: string, action: Exclude<Action, { kind: "show" }>): Ways {
@@ -519,18 +573,9 @@ export function addAction(root: string, spot: Spot, event: string, action: Exclu
     if (action.newTab && outside) return simple(`window.open(${at}, "_blank", "noopener")`);
     if (!to.startsWith("/")) return simple(`window.location.assign(${at})`);
     return ways(
-      ...waysToGo(root, projectPages(root).link, usesNextApp(root), hasTypes).map((way) => (c: Change) => {
-        let held = "";
-        if (way.hook) {
-          const { hook } = way;
-          const had = bodyOf(component.path.node).flatMap((s) => (s.type === "VariableDeclaration" ? s.declarations : [])).find((d) => d.id.type === "Identifier" && d.init?.type === "CallExpression" && d.init.callee.type === "Identifier" && d.init.callee.name === hook.name);
-          held = had?.id.type === "Identifier" ? had.id.name : free(hook.as, code);
-          if (!had) {
-            c.lines.push(`const ${held} = ${hook.name}();`);
-            c.imports.push({ name: hook.name, line: `import { ${hook.name} } from "${hook.from}";` });
-          }
-        } else if (projectPages(root).paths.length > 1) c.note = "It loads the page anew: how this app's router goes to a page from code wasn't clear.";
-        return addStep(c, event, () => way.go(held, at), { reach });
+      ...goWays(here, at, hasTypes).map((go) => (c: Change) => {
+        const text = go(c);
+        return addStep(c, event, () => text, { reach });
       }),
     );
   }

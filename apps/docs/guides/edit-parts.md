@@ -15,6 +15,8 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 | **Rearrange** | Turn on **Move**, then drag the part to its new place, or drag it in [Layers](/guides/canvas#layers). |
 | **Change a setting** | Use [Settings](#settings) in the inspector. |
 | **Make it do something** | Use [Actions](#actions) in the inspector. |
+| **Show your app's data** | Use [Connect data](#connect-data) in the inspector. |
+| **Send a form** | Use [Forms](#forms) in the inspector. |
 | **Group** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>G</kbd>. Add <kbd>Shift</kbd> to ungroup. |
 
 On the live page, a text edit is kept as a change like any other, and you apply it later.
@@ -79,10 +81,50 @@ Under **Shows**, press **Show only when…** and pick a value: on or off, equal 
 **Values** are what a component keeps in mind (React state), such as whether a menu is open. Add one, choose what it starts as, and use it as a part's text or in one of its settings. You can delete a value once nothing uses it.
 
 ::: tip
-A part that starts hidden isn't on the canvas. Let its value start as on, edit the part, then turn it off again.
+A part that's hidden now isn't on the canvas. Pick it in **Preview**, under **Shows**, to see and edit it. Only the canvas and the page in this tab show it; your code stays as it is.
 :::
 
-This doesn't connect to a server or a database, and it doesn't build formulas or actions with several conditions. Ask the AI for those.
+Formulas and actions with several conditions aren't built here. Ask the AI for those.
+
+## Connect data
+
+Select a list, or a part with a text or picture in it, and press **Connect data** in the inspector. It fills the part from what your app has already:
+
+| Source | Example |
+| --- | --- |
+| A hook | `useProducts()` |
+| A store | `useCart((state) => state.lines)` |
+| A request function | `getProducts()` |
+| A list a file exports | `export const PLANS = [...]` |
+
+1. Pick the **Data**. Sources that can't be used here say why.
+2. Check **What shows where**. Fields are matched by name; change any of them, or keep the text as it is.
+3. For a list, choose how many to show and what to sort by.
+4. Keep the views you want: loading, couldn't be loaded, and nothing here yet.
+5. Press **Look at the change**, then **Write**.
+
+Sample items in the list make way for the real ones. Data is loaded the way your app does it elsewhere, or with plain React when it doesn't yet.
+
+The views are parts like any other. Pick one in **Preview** to see it on the canvas and edit it.
+
+Sources are found by their TypeScript types, so a function without types may not be listed. Loading more pages isn't built here.
+
+## Forms
+
+Select a form, or a box with the fields in it, and press **Make it a form** (**Set up the form** when it is one already).
+
+- **Fields** get a name, and rules: has to be filled in, is an email address, shortest and longest, smallest and largest, and your own words for when it's wrong.
+- **Send it to** a function your app has, such as `saveContact`. Fields are matched to what it asks for.
+- The button is off while it's sending, so a double click sends once. A message says how it went, and screen readers read it out.
+- When it works, the form is cleared, goes to a page or stays as it is. When it fails, what was typed stays.
+
+You review the change before it's written. Try the form on the live page.
+
+Forms use plain React and the browser's own rules, also in an app with a form library. Fields that a form library or your code sets up are left alone. File uploads and forms in several steps aren't built here.
+
+::: warning
+This doesn't make a server, a database or a web address. The rules help the person filling it in; your server still has to check what it gets. Don't put secret keys in code the page loads.
+:::
 
 ## Make component
 

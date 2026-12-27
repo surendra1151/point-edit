@@ -80,6 +80,91 @@ export type ReachablePart = {
   opens?: true;
   /** The code of the condition it shows on. */
   when?: string;
+  /** It can be shown for a moment without that. `hides` are what a list shows beside it. */
+  preview?: { hides: { file: string; line: number; column: number }[] };
+};
+
+/** Something in a part that data can fill: a text, a picture's address, where a link goes. */
+export type DataSlot = { id: string; /** What it is: `title`, `src`. */ name: string; sample: string; /** Data has to fill it: it shows data now. */ needed?: true };
+/** One value that a source gives: `name`, or `author.name`. */
+export type DataField = { path: string; kind: InReach["kind"] };
+/** Something of the app that gives data. */
+export type DataSource = {
+  id: string;
+  name: string;
+  /** `here` is a value the component has already. */
+  kind: "here" | "hook" | "request" | "value";
+  file?: string;
+  /** What has to be given to get it. */
+  needs?: { name: string; kind: InReach["kind"]; choices?: SettingValue[] };
+  /** The lists in it, by path, with what each item has. `fits` is a first guess at what fills which slot. */
+  lists: { path: string; fields: DataField[]; fits: Record<string, string> }[];
+  /** Single values in it. */
+  values: DataField[];
+  fits: Record<string, string>;
+  /** Whether it says that it's loading, that it failed, or that it can be empty. */
+  views: DataView[];
+  /** Why it can't be used here. */
+  why?: string;
+};
+export type DataView = "loading" | "error" | "empty";
+export type PartData = {
+  component: string;
+  /** What would be repeated: `li`, and how many there are now. None when the part can't be. */
+  item?: { name: string; count: number; /** It shows a list in code already. */ live?: true; slots: DataSlot[] };
+  /** What data could fill in the part without repeating it. */
+  slots: DataSlot[];
+  sources: DataSource[];
+  /** Values that could be given to a source. */
+  values: InReach[];
+  why?: string;
+};
+export type Given = { value: SettingValue } | { name: string };
+export type DataChange = {
+  source: string;
+  give?: Given;
+  /** The list to show an item of the part for. Left out: the part shows one thing. */
+  list?: string;
+  /** What fills each slot, by path. Others keep what they show. */
+  fields: Record<string, string>;
+  first?: number;
+  sort?: { by: string; down?: boolean };
+  views: DataView[];
+};
+
+export type FieldRules = { required?: boolean; email?: boolean; minLength?: number; maxLength?: number; min?: number; max?: number; /** Said when it isn't filled in right, in place of the browser's own words. */ message?: string };
+export type FormField = {
+  /** Its place among the form's fields. */
+  index: number;
+  label: string;
+  name: string;
+  /** `text`, `number`, `checkbox`, `select`… */
+  type: string;
+  rules: FieldRules;
+  /** Why it can't be changed here. */
+  why?: string;
+};
+export type FormRun = {
+  id: string;
+  name: string;
+  file?: string;
+  /** The values it's sent, by name. None when its type doesn't say. */
+  asks?: { name: string; kind: InReach["kind"]; optional?: boolean }[];
+  why?: string;
+};
+export type PartForm = {
+  /** A box of fields that would become a form. */
+  made: boolean;
+  fields: FormField[];
+  runs: FormRun[];
+  pages: string[];
+  /** What it does when it's sent already. */
+  sends?: string;
+  why?: string;
+};
+export type FormChange = {
+  fields: { index: number; name: string; rules: FieldRules }[];
+  submit?: { run: string; done: string; failed: string; after?: { clear: true } | { go: string } };
 };
 
 export type PartActions = {
@@ -151,6 +236,12 @@ export type EditRequest =
   | { action: "part"; target: ComposeEnd; also?: ComposeEnd[]; tag?: string; owner?: ComposeEnd; item?: ListItem; edit: PartEdit }
   /** What can be set on the part. */
   | { action: "settings"; target: ComposeEnd; item?: ListItem }
+  /** Runs a file's code again in the page as it is, for a view that's only looked at. Nothing is written. */
+  | { action: "redraw"; file: string }
+  /** What of the app could fill the part, and how. */
+  | { action: "data"; target: ComposeEnd }
+  /** The fields of a form, or of a box that could be one, and what it could be sent to. */
+  | { action: "form"; target: ComposeEnd }
   /** What the part does, and what it could. */
   | { action: "actions"; target: ComposeEnd; /** The use of the component it's in, for the parts around that. */ owner?: ComposeEnd }
   /** The whole file, and where the element at line/column and its component are in it. */
@@ -217,5 +308,8 @@ export type EditResponse =
   | { ok: true; action: "look"; keep?: string; list?: { name: string; count: number } }
   | ({ ok: true; action: "settings" } & PartSettings)
   | ({ ok: true; action: "actions" } & PartActions)
+  | { ok: true; action: "redraw" }
+  | ({ ok: true; action: "data" } & PartData)
+  | ({ ok: true; action: "form" } & PartForm)
   | { ok: true; action: "undo" | "redo"; file: string; revision: string; updated?: Draft; /** Undoing it can't be taken back. */ final?: true }
   | EditFailure;

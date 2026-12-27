@@ -42,8 +42,16 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Values** lists the state of the component a part is in. Add one, choose what it starts as, show it as text or in a setting, and delete it once nothing uses it.
 - It's ordinary React in your component, type-checked before it's saved. A change over several files is reviewed first. What can't be written safely isn't, and it says why.
 
+### Data and forms
+
+- **Connect data** fills a list, or the texts and pictures of a part, from what your app has already: a hook, a store, a request function or an exported list. Fields are matched by name and you can change them, sort by one, and show only the first few. Sample items make way for the real ones, and you review the change first.
+- Views for **loading**, **couldn't be loaded** and **nothing here yet** come with it, and are parts to edit like any other. **Preview** shows each one on the canvas without changing your code.
+- **Make it a form** gives fields a name and rules (filled in, an email address, shortest and longest, smallest and largest, your own message) and sends them to a function your app has. The button waits while it's sending, what's typed stays when it fails, and a message says how it went.
+- Data is loaded the way your app does it elsewhere, or with plain React. Nothing is installed, and no server, database or web address is made. When types don't fit, nothing is written and the message says why.
+
 ### Other changes
 
+- What's selected and open on the canvas also stays so after a change you reviewed.
 - After an edit or undo that makes React rebuild a component, what was selected and open on the canvas stays so.
 - Cmd/Ctrl+Z works right after ticking a box or picking from a menu in the inspector.
 - A component open at full size stays open when an edit or undo redraws the part you had selected.

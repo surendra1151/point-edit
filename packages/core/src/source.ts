@@ -105,6 +105,8 @@ export type CodeWriteResponse =
   | { ok: false; error: string; undone?: boolean; again?: boolean; applyId?: string };
 
 /** Global that holds the notes the Vite plugin leaves for components (dev server only), read by the overlay. */
+/** Parts that show on a condition, by `file:line:column`: true or false shows or hides one for now, whatever its condition says. */
+export const SHOWN_KEY = "__POINT_EDIT_SHOWN__";
 export const NOTES_KEY = "__POINT_EDIT_NOTES__";
 /** Where a component's tag is written. `id` is like a data-pe-id; `tag` is its name there, such as `Menu.Item`. */
 export type ComponentNote = { id: string; tag: string };

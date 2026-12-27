@@ -24,7 +24,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|kit|words)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|words)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -85,10 +85,18 @@ export default defineConfig({
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
+      // Actions and state too.
+      name: "connect",
+      testMatch: /connect\.spec\.ts/,
+      dependencies: ["actions"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
       // Adds a page of its own to the app, which the other tests would see.
       name: "kit",
       testMatch: /kit\.spec\.ts/,
-      dependencies: ["actions"],
+      dependencies: ["connect"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

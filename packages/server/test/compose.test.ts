@@ -78,7 +78,7 @@ describe("placeJsx", () => {
       const again = placeJsx(
         inside.code,
         "a.tsx",
-        { line: 4, column: 5 },
+        { line: 5, column: 5 },
         "inside-start",
         "<PricingCard />",
         "PricingCard",

@@ -69,6 +69,7 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
 
 // Loads when the Design system tab is opened.
 const SettingsPanel = later(() => import("./compose/SettingsPanel"));
+const ConnectPanel = later(() => import("./compose/ConnectPanel"));
 const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
 const DesignView = later(
@@ -158,6 +159,16 @@ function componentNamesOf(nodes: MapNode[], out = new Set<string>()): Set<string
     componentNamesOf(n.children, out);
   }
   return out;
+}
+
+/** Which child of which child leads from `top` to an element; null when it isn't in there. */
+function wayTo(el: Element, top: Element): number[] | null {
+  const way: number[] = [];
+  for (let at: Element | null = el; at !== top; at = at.parentElement) {
+    if (!at?.parentElement) return null;
+    way.unshift([...at.parentElement.children].indexOf(at));
+  }
+  return way;
 }
 
 /** Bumps when the page's classes, styles or structure change, so visible cards redraw (throttled). */
@@ -549,6 +560,7 @@ export default function Canvas({
     const ids: string[] = [];
     onReview(
       {
+        keep: () => edits.keep(),
         ...extra,
         file,
         run: async () => {
@@ -968,13 +980,17 @@ export default function Canvas({
       const { selected: was, focus: open } = place.current;
       const [same, alike] = was ? [refind(was), refind(was, false)] : [];
       const screen = open && refind(open.el, false);
+      const within = open && was && was !== open.el ? wayTo(was, open.el) : null;
       return () => {
         const { selected: now, focus: still } = place.current;
         const el = open && still === open && !open.el.isConnected ? screen!() : null;
         if (el) setFocus({ key: open!.key, el });
         // Only what the page made anew: something else may be selected by now.
         if (was && now === was && !was.isConnected) {
-          const again = same!() ?? alike!();
+          // A box that became a form is another tag, in the same place.
+          const top = el ?? (open?.el.isConnected ? open.el : null);
+          const there = within && top ? within.reduce<Element | undefined>((at, i) => at?.children[i], top) : undefined;
+          const again = same!() ?? alike!() ?? (there?.hasAttribute(POINT_EDIT.attr) ? there : null);
           if (again) onSelectElement(again);
         }
       };
@@ -1656,6 +1672,19 @@ export default function Canvas({
     />
   );
 
+  /** Asks for the change and shows it: nothing is saved before it was looked at. */
+  const connect = (el: Element, body: ComposeRequest, file: string) => review(file, () => compose(body), measured(componentRoot(el), null));
+  const connectPart = settable && settableEnd && "file" in settableEnd && (
+    <ConnectPanel
+      target={strip(settableEnd)}
+      version={edits.version}
+      locked={lockedAt(settable) ? IS_LOCKED : undefined}
+      fields={settable.matches("form") || (!settable.closest("form") && Boolean(settable.querySelector("input, select, textarea")))}
+      onData={(change) => connect(settable, { action: "data", target: strip(settableEnd), change }, settableEnd.file)}
+      onForm={(change) => connect(settable, { action: "form", target: strip(settableEnd), change }, settableEnd.file)}
+    />
+  );
+
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
   const grid = 24 * view.k;
 
@@ -2055,6 +2084,7 @@ export default function Canvas({
       {settingsPart && settingsSlot && createPortal(
           <>
             {settingsPart}
+            {connectPart}
             {actionsPart}
           </>,
           settingsSlot,

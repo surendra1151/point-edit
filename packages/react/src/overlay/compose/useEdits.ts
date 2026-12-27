@@ -395,6 +395,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
 
   return {
     undoable,
+    /** For a change written elsewhere: keeps the user's place through the redraw. */
+    keep: () => begin(document.body),
     /** "Only this one", for the message that says the text changed everywhere. */
     offer,
     version,
