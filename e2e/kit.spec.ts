@@ -15,7 +15,7 @@ test.beforeAll(async ({ browser }) => {
   for (const part of ["kit", "kit.html"]) fs.cpSync(path.join(KIT, part), path.join(APP, part), { recursive: true });
   // Vite prepares the library on the first visit, and reloads the page once.
   const page = await browser.newPage();
-  await page.goto("http://localhost:5181/kit.html", { waitUntil: "networkidle" });
+  await page.goto("/kit.html", { waitUntil: "networkidle" });
   await page.close();
 });
 test.afterAll(() => {
@@ -27,7 +27,7 @@ test.afterEach(async ({ request }) => {
   await expect(async () => {
     fs.writeFileSync(FILE, original);
     await new Promise((r) => setTimeout(r, 300));
-    const served = await (await request.get("http://localhost:5181/kit/Invite.tsx")).text();
+    const served = await (await request.get("/kit/Invite.tsx")).text();
     expect(served).toContain("Send invite");
   }).toPass({ timeout: 15_000 });
 });

@@ -1,5 +1,6 @@
 import type { EditFailure, EditRequest, EditResponse } from "@point-edit/core";
 import { runtimeConfig } from "../config";
+import { isGoing } from "./compose/pageMoves";
 import { queryTagged, type SourceLocation } from "../inspect/componentInfo";
 
 /** What the code editor is open on. */
@@ -33,10 +34,10 @@ export function keepUnsaved(edit: Unsaved | null) {
 const OPEN = "pe:open";
 const reloaded = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
 
-/** Dev Mode opens again by itself after a reload (the dev server makes some) when it was open, and wherever it has unsaved edits. */
+/** Dev Mode opens again by itself after a reload (the dev server makes some) when it was open, on a page it went to itself, and wherever it has unsaved edits. */
 export const reopensForEdit = () => {
   try {
-    if (reloaded() && sessionStorage.getItem(OPEN) === "1") return true;
+    if ((reloaded() || isGoing()) && sessionStorage.getItem(OPEN) === "1") return true;
     return unsavedEdit() !== null && sessionStorage.getItem(PAUSED) === null;
   } catch {
     return false;

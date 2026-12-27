@@ -581,7 +581,7 @@ const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\
  * open in this tab, the page says what it's waiting for until Dev Mode is back. Runs before the app.
  */
 const LOADING_NOTE = `(function(){try{
-if(!new URLSearchParams(location.search).has("pointedit")&&!(sessionStorage.getItem("pe:open")==="1"&&(performance.getEntriesByType("navigation")[0]||{}).type==="reload"))return;
+if(!new URLSearchParams(location.search).has("pointedit")&&!(sessionStorage.getItem("pe:open")==="1"&&((performance.getEntriesByType("navigation")[0]||{}).type==="reload"||sessionStorage.getItem("pe:going"))))return;
 var from=Date.now(),loaded=0,note=null;
 var timer=setInterval(function(){
   var now=Date.now(),page=document.documentElement;
@@ -702,7 +702,11 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       // Apply to code. Writes only files inside the project, only after the overlay shows the diff.
       // Send for review: what Point-and-Edit wrote, as a pull request.
       const review = createReviewService(root, () => team.name);
-      const apply = createApplyService(root, review.noteWrites);
+      const apply = createApplyService(root, (changes) => {
+        review.noteWrites(changes);
+        // A page loaded right after a write has the new code, also when Vite's watcher hasn't seen it yet.
+        for (const { absolute } of changes) for (const mod of server.moduleGraph.getModulesByFile(absolute.split(path.sep).join("/")) ?? []) server.moduleGraph.invalidateModule(mod);
+      });
 
       /** Compiles a written file through Vite's own pipeline; a failure undoes the write. */
       const compile = async (file: string) => {

@@ -44,6 +44,7 @@ export default defineConfig({
           page("Edit parts directly", "/guides/edit-parts"),
           page("Edit the code", "/guides/edit-code"),
           page("Add elements", "/guides/add-elements"),
+          page("Pages", "/guides/pages"),
           page("Create components", "/guides/create-components"),
           page("Design system", "/guides/design-system"),
           page("Review, write and undo", "/guides/review-and-undo"),

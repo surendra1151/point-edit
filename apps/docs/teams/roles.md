@@ -46,7 +46,7 @@ pointEdit({
 | `preview` | Previewing and keeping changes |
 | `text` | Writing text changes |
 | `style` | Writing style and size changes |
-| `canvas` | Moving, duplicating and deleting parts, and new components |
+| `canvas` | Moving, duplicating and deleting parts, and new components and pages |
 | `design` | Changing the design system |
 | `code:read` | Seeing the code |
 | `code` | The code editor and AI code changes |

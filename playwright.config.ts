@@ -4,6 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 const fixture = process.env.PE_TEST_APP;
 if (!fixture) throw new Error("Use npm run test:e2e to create an isolated playground.");
 // End-to-end tests run the real overlay on the playground app in Chromium, or in the browser
+// PE_TEST_PORT lets two groups run side by side.
+const port = Number(process.env.PE_TEST_PORT ?? 5181);
 // E2E_BROWSER names: firefox, or webkit (Safari's engine). Get one with `npx playwright install firefox`.
 const DEVICES = { chromium: "Desktop Chrome", firefox: "Desktop Firefox", webkit: "Desktop Safari" } as const;
 const device = devices[DEVICES[(process.env.E2E_BROWSER ?? "chromium") as keyof typeof DEVICES]];
@@ -17,14 +19,14 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: {
-    baseURL: "http://localhost:5181",
+    baseURL: `http://localhost:${port}`,
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
   },
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|words)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -101,18 +103,26 @@ export default defineConfig({
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
+      // Turns the app into one with several pages.
+      name: "pages",
+      testMatch: /pages\.spec\.ts/,
+      dependencies: ["kit"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
       // Adds its own page too.
       name: "words",
       testMatch: /words\.spec\.ts/,
-      dependencies: ["kit"],
+      dependencies: ["pages"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
   ],
   webServer: {
     cwd: fixture,
-    command: "node ../../node_modules/vite/bin/vite.js --port 5181 --strictPort",
-    url: "http://localhost:5181",
+    command: `node ../../node_modules/vite/bin/vite.js --port ${port} --strictPort`,
+    url: `http://localhost:${port}`,
     reuseExistingServer: false,
     timeout: 120_000,
     // No real AI calls in tests: the AI endpoint is mocked per test, and Claude Code is a stand-in.

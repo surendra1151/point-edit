@@ -21,6 +21,7 @@ Cards are live copies, drawn with your page's own styles. A component that appea
 | Find a card | Type in **Find a part…** |
 | Open a component full size | Click its card |
 | Open the whole page | The window button beside the zoom |
+| Go to another page, or add one | **[Pages](/guides/pages)** |
 | See more options | Open the card's **⋯** menu |
 
 ### Three tabs

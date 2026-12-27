@@ -1,0 +1,260 @@
+import { useEffect, useMemo, useState } from "react";
+import { ChevronLeft, FilePlus2, Search } from "lucide-react";
+import type { AppPage, AppPages, NewPage } from "@point-edit/core";
+import { ask } from "../editing";
+import { Dialog, dialogButton } from "./Dialog";
+import { addressNow, filled, pathFor, seenValues, shows } from "./pageMoves";
+
+const field = "mt-1 w-full rounded border border-white/20 bg-neutral-900 px-2 py-1.5 text-xs font-normal text-white placeholder:text-white/40";
+const label = "mt-3 block font-semibold";
+
+type Props = {
+  /** Changes made in the page that aren't in the code: another page doesn't have them. */
+  unsaved: number;
+  canAdd: boolean;
+  onOpen: (path: string, address: string, name: string) => void;
+  onMake: (page: NewPage, path: string) => void;
+  onClose: () => void;
+};
+
+/** The app's pages: open one, or add one. */
+export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props) {
+  const [app, setApp] = useState<AppPages | string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [asked, setAsked] = useState<AppPage | null>(null);
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    let on = true;
+    void ask({ action: "pages" }).then((r) => on && setApp(!r.ok ? r.error : r.action === "pages" ? r : "Unexpected answer from the dev server."));
+    return () => {
+      on = false;
+    };
+  }, []);
+  const back = adding || asked || leaving;
+  const open = (page: AppPage, values: Record<string, string> = {}) => {
+    if (typeof app !== "object" || !app) return;
+    if (page.params.length && !Object.keys(values).length) return setAsked(page);
+    const address = filled(page.address, values);
+    const go = () => onOpen(pathFor(address, app), address, page.name);
+    if (unsaved) setLeaving(() => go);
+    else go();
+  };
+  return (
+    <Dialog title={leaving ? "Leave this page?" : adding ? "New page" : asked ? asked.address : "Pages"} border={leaving ? "border-amber-400/50" : "border-white/20"} role={leaving ? "alertdialog" : "dialog"} onClose={onClose}>
+      {app === null ? (
+        <p id="pe-dialog-text" role="status" className="mt-2 text-white/60">
+          Reading the app's routes…
+        </p>
+      ) : typeof app === "string" ? (
+        <p id="pe-dialog-text" role="alert" className="mt-2 text-amber-200">
+          {app}
+        </p>
+      ) : leaving ? (
+        <p id="pe-dialog-text" className="mt-2 text-white/75">
+          {unsaved === 1 ? "A change you made isn't" : `${unsaved} changes you made aren't`} in the code yet. Opening another page drops {unsaved === 1 ? "it" : "them"}, and this action cannot be undone.
+        </p>
+      ) : adding ? (
+        <Add app={app} unsaved={unsaved} onMake={onMake} />
+      ) : asked ? (
+        <Which page={asked} app={app} onOpen={(values) => open(asked, values)} />
+      ) : (
+        <List app={app} onOpen={open} />
+      )}
+      <div className="mt-3 flex items-center gap-2">
+        {back && (
+          <button type="button" onClick={() => (leaving ? setLeaving(null) : (setAdding(false), setAsked(null)))} className={`${dialogButton} mr-auto inline-flex items-center gap-1 text-white/70 hover:bg-white/10`}>
+            <ChevronLeft size={12} /> Back
+          </button>
+        )}
+        {!back && typeof app === "object" && app && !app.why && canAdd && (
+          <button type="button" onClick={() => setAdding(true)} className={`${dialogButton} mr-auto inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15`}>
+            <FilePlus2 size={12} /> New page
+          </button>
+        )}
+        <button type="button" onClick={onClose} className={`${dialogButton} ${back ? "" : "ml-auto"} text-white/70 hover:bg-white/10`}>
+          {back ? "Cancel" : "Close"}
+        </button>
+        {leaving && (
+          <button type="button" onClick={leaving} className={`${dialogButton} bg-amber-400 text-black hover:bg-amber-300`}>
+            Open it
+          </button>
+        )}
+        {(adding || asked) && !leaving && (
+          <button type="submit" form="pe-pages" className={`${dialogButton} bg-amber-400 text-black hover:bg-amber-300`}>
+            {adding ? "See the change" : "Open"}
+          </button>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function List({ app, onOpen }: { app: AppPages; onOpen: (page: AppPage) => void }) {
+  const [query, setQuery] = useState("");
+  const at = addressNow(app);
+  const found = app.pages.filter((p) => `${p.address} ${p.name} ${p.inside.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
+  // `/products/new` is that page, also where `/products/:id` would fit.
+  const here = app.pages.find((p) => !p.params.length && shows(p.address, at)) ?? app.pages.find((p) => shows(p.address, at));
+  return (
+    <>
+      <p id="pe-dialog-text" className="mt-2 text-white/75">
+        {app.why ?? "Pick a page to open it here."}
+      </p>
+      {app.pages.length > 0 && (
+        <>
+          <label className="mt-3 flex items-center gap-1.5 rounded border border-white/20 bg-neutral-900 px-2 py-1.5">
+            <Search size={12} className="text-white/55" />
+            <input data-first="" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a page…" aria-label="Find a page" className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-white/40" />
+          </label>
+          <ul aria-label="Pages" className="mt-2 max-h-72 space-y-0.5 overflow-y-auto">
+            {found.map((p) => (
+              <li key={p.address}>
+                <button type="button" aria-current={p === here ? "page" : undefined} onClick={() => onOpen(p)} className={`flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-white/10 ${p === here ? "bg-white/10" : ""}`}>
+                  <span className="min-w-0 truncate font-mono">{p.address}</span>
+                  <span className="min-w-0 flex-1 truncate text-white/55">
+                    {p.name !== p.address && p.name}
+                    {p.inside.length > 0 && ` in ${p.inside.join(", ")}`}
+                  </span>
+                  {p === here && <span className="shrink-0 text-amber-200">Open now</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {!found.length && <p className="mt-2 text-white/55">No page like that.</p>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** A page for one of many: which one? */
+function Which({ page, app, onOpen }: { page: AppPage; app: AppPages; onOpen: (values: Record<string, string>) => void }) {
+  const seen = useMemo(() => seenValues(page.address, app), [page, app]);
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(page.params.map((p, i) => [p, seen[i]?.[0] ?? ""])));
+  return (
+    <form
+      id="pe-pages"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (page.params.every((p) => values[p]?.trim())) onOpen(values);
+      }}
+    >
+      <p id="pe-dialog-text" className="mt-2 text-white/75">
+        This page shows one of many. Which one?
+      </p>
+      {page.params.map((p, i) => (
+        <label key={p} className={label}>
+          {p}
+          <input data-first={i ? undefined : ""} required value={values[p]} list={`pe-seen-${p}`} onChange={(e) => setValues({ ...values, [p]: e.target.value })} className={`${field} font-mono`} />
+          <datalist id={`pe-seen-${p}`}>{seen[i]?.map((v) => <option key={v} value={v} />)}</datalist>
+        </label>
+      ))}
+    </form>
+  );
+}
+
+const addressFor = (name: string) =>
+  name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z\d]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake: Props["onMake"] }) {
+  const copies = app.pages.filter((p) => p.copy);
+  const [name, setName] = useState("");
+  const [typed, setTyped] = useState<string | null>(null);
+  const [start, setStart] = useState<NewPage["start"]>("sections");
+  const [copy, setCopy] = useState(copies[0]?.address ?? "");
+  const [place, setPlace] = useState(app.places[0]?.id ?? "");
+  const [menu, setMenu] = useState("");
+  const at = app.places.find((p) => p.id === place);
+  const under = !at || at.address === "/" ? "/" : `${at.address}/`;
+  const address = `/${(typed ?? `${under}${addressFor(name)}`).trim().replace(/^\/+/, "")}`;
+  const taken = app.pages.some((p) => p.address.toLowerCase() === address.replace(/(.)\/$/, "$1").toLowerCase());
+  const inside = (p: AppPages["places"][number]) => `${p.inside.length ? p.inside.join(", then ") : "Nothing around it"}${p.address === "/" ? "" : `, under ${p.address}`}${p.pages.length ? ` (like ${p.pages.slice(0, 2).join(" and ")})` : ""}`;
+  return (
+    <form
+      id="pe-pages"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim() || taken) return;
+        onMake({ name: name.trim(), address, start, place, ...(start === "copy" && { copy }), ...(menu && { menu }) }, pathFor(address, app));
+      }}
+    >
+      <p id="pe-dialog-text" className="mt-2 text-white/75">
+        It's written the way your other pages are. You see the change before anything is written.
+        {unsaved > 0 && ` The page opens after that, which drops ${unsaved === 1 ? "the change" : `the ${unsaved} changes`} you haven't put in the code.`}
+      </p>
+      <label className={label}>
+        Name
+        <input data-first="" required value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="About us" className={field} />
+      </label>
+      <label className={label}>
+        Address
+        <input required value={address} onChange={(e) => setTyped(e.target.value)} aria-invalid={taken} className={`${field} font-mono`} />
+      </label>
+      {taken && (
+        <p role="alert" className="mt-1 text-amber-200">
+          There is a page at {address} already.
+        </p>
+      )}
+      <label className={label}>
+        Start with
+        <select value={start} onChange={(e) => setStart(e.target.value as NewPage["start"])} className={field}>
+          <option value="sections">A heading, text and a button</option>
+          <option value="empty">An empty page</option>
+          {copies.length > 0 && <option value="copy">A copy of a page</option>}
+        </select>
+      </label>
+      {start === "copy" && (
+        <label className={label}>
+          Page to copy
+          <select
+            value={copy}
+            onChange={(e) => {
+              setCopy(e.target.value);
+              // Its copy goes where it is, unless you say otherwise.
+              const home = app.places.find((p) => p.pages.includes(e.target.value));
+              if (home) setPlace(home.id);
+            }}
+            className={field}
+          >
+            {copies.map((p) => (
+              <option key={p.address} value={p.address}>
+                {p.address} ({p.name})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {app.places.length > 1 && (
+        <label className={label}>
+          Shown inside
+          <select value={place} onChange={(e) => setPlace(e.target.value)} className={field}>
+            {app.places.map((p) => (
+              <option key={p.id} value={p.id}>
+                {inside(p)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {app.menus.length > 0 && (
+        <label className={label}>
+          Link to it from
+          <select value={menu} onChange={(e) => setMenu(e.target.value)} className={field}>
+            <option value="">No link yet</option>
+            {app.menus.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}: {m.links.slice(0, 4).join(", ")}
+                {m.links.length > 4 ? "…" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </form>
+  );
+}

@@ -49,6 +49,8 @@ export type ProjectGraph = {
   into: Map<NodeId, Edge[]>;
   /** What each file brings in from where: a file of the project, or `pkg:name`. */
   imports: Map<string, { to: string; name: string }[]>;
+  /** What an import written in a file leads to: `src/pages/Home.tsx#Home`. */
+  lead: (file: string, from: From) => NodeId | undefined;
 };
 
 const MAX_FILE = 512_000;
@@ -155,7 +157,7 @@ function link(root: string, files: Map<string, SourceFile>, aliases: Alias[]): P
     return packages.length === 1 ? `${packages[0].to}#${name}` : undefined;
   };
 
-  const graph: ProjectGraph = { files, nodes: new Map(), edges: [], out: new Map(), into: new Map(), imports: new Map() };
+  const graph: ProjectGraph = { files, nodes: new Map(), edges: [], out: new Map(), into: new Map(), imports: new Map(), lead: (file, from) => follow(file, from, undefined, new Set()) };
   const add = (index: Map<NodeId, Edge[]>, id: NodeId, edge: Edge) => {
     const list = index.get(id);
     if (list) list.push(edge);

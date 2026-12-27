@@ -1,5 +1,6 @@
 import type { ApplyPlan } from "./apply.js";
 import type { Action, DataChange, FormChange, SettingValue } from "./edit.js";
+import type { NewPage } from "./pages.js";
 import type { FreePosition } from "./position.js";
 import type { CodeCheck, CodeReview } from "./source.js";
 
@@ -215,6 +216,8 @@ export type ComposeRequest =
   | { action: "setting-everywhere"; target: ComposeEnd; name: string; value: SettingValue | null }
   /** Text that every copy of a component shares, changed in one of them: it becomes a setting, filled in at `owner`. */
   | { action: "text-here"; target: ComposeEnd; owner: ComposeEnd; from: string; to: string }
+  /** A new page: its file, its route and a link to it. */
+  | { action: "page"; page: NewPage }
   /** Fills a part with the app's data, once per item of a list or as one thing. */
   | { action: "data"; target: ComposeEnd; change: DataChange }
   /** Gives a form's fields names and rules, and sends it to a function of the app. */

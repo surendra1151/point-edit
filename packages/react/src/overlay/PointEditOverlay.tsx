@@ -1518,6 +1518,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           settingsSlot={settingsSlot}
           onWords={openWords}
           onSay={(text) => voiceRef.current && say(text)}
+          unsaved={changes.filter((c) => c.status === "kept" || c.status === "previewing").length}
         />
       ) : (
         <>

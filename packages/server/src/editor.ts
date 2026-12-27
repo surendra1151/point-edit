@@ -14,6 +14,7 @@ import { editPart } from "./compose/part.js";
 import { repeatParts } from "./compose/extract.js";
 import { readData } from "./compose/fill.js";
 import { readForm } from "./compose/forms.js";
+import { readPages } from "./compose/routes.js";
 import { addAction, bindValue, changeState, readActions, removeAction, setWhen, type Ways } from "./compose/actions.js";
 import { deleteItem, duplicateItem, fieldsOf, findItem, retypeItem, setField, stepItem } from "./compose/lists.js";
 import { editParts, namePart, ungroup } from "./compose/several.js";
@@ -455,6 +456,7 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
         await redraw(file);
         return { ok: true, action: "redraw" };
       }
+      if (request?.action === "pages") return { ok: true, action: "pages", ...readPages(root) };
       if (request?.action === "actions" && request.target) return actions(request);
       if ((request?.action === "data" || request?.action === "form") && request.target) return connects(request);
       if (request?.action === "undo" || request?.action === "redo") return await step(request.action, String(request.applyId));

@@ -18,16 +18,16 @@ export const REDONE_EVENT = "pe:redone";
 export type UndoneDetail = { applyId: string; response: Record<string, unknown> };
 
 const listeners = new Set<() => void>();
-let entries: UndoEntry[] = load();
+let entries: UndoEntry[] = load("entries");
 /** Undone, newest last. Any new write ends what can be put back. */
-let undone: UndoEntry[] = [];
+let undone: UndoEntry[] = load("undone");
 
-function load(): UndoEntry[] {
+function load(which: "entries" | "undone"): UndoEntry[] {
   try {
     const stored = JSON.parse(sessionStorage.getItem(KEY) ?? "[]");
     // A restarted Vite server no longer holds the snapshots behind these IDs.
     if (stored?.session !== runtimeConfig().undoSession) return [];
-    const v: Partial<UndoEntry>[] = Array.isArray(stored) ? stored : stored.entries;
+    const v: Partial<UndoEntry>[] = Array.isArray(stored) ? (which === "entries" ? stored : []) : stored[which];
     if (!Array.isArray(v)) return [];
     // Entries from before endpoints were kept came from canvas edits.
     const edit = runtimeConfig().editEndpoint ?? "";
@@ -39,13 +39,17 @@ function load(): UndoEntry[] {
   }
 }
 
-function changed(next: UndoEntry[]) {
-  entries = next.slice(-MAX);
+function keep() {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify({ session: runtimeConfig().undoSession, entries }));
+    sessionStorage.setItem(KEY, JSON.stringify({ session: runtimeConfig().undoSession, entries, undone }));
   } catch {
     // Blocked storage: the list lasts until the page reloads.
   }
+}
+
+function changed(next: UndoEntry[]) {
+  entries = next.slice(-MAX);
+  keep();
   listeners.forEach((fn) => fn());
 }
 
@@ -72,7 +76,8 @@ export function onWritesChange(fn: () => void): () => void {
 
 /** Re-reads the list, for tests and for another tab's changes. */
 export function reloadWrites() {
-  entries = load();
+  entries = load("entries");
+  undone = load("undone");
   listeners.forEach((fn) => fn());
 }
 
@@ -86,7 +91,10 @@ export async function undoLastWrite(): Promise<Stepped> {
   forgetWrite(entry.applyId);
   const back = () => changed([...entries, entry]);
   const r = await step("undo", entry, back);
-  if (r.ok && !r.response.final) undone.push(entry);
+  if (r.ok && !r.response.final) {
+    undone.push(entry);
+    keep();
+  }
   if (r.ok)
     window.dispatchEvent(
       new CustomEvent<UndoneDetail>(UNDONE_EVENT, { detail: { applyId: entry.applyId, response: r.response } }),
