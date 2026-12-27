@@ -171,12 +171,21 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
    * own approval files. `before` is what the change was worked out from.
    */
   function planDesign(entries: { file: string; before: string; after: string | null }[]): ApplyPlan | { error: string } {
+    return planTexts(entries, /\.(?:[cm]?[jt]sx?|css)$/);
+  }
+
+  /** A plan for language files: JSON, or code that holds the words. */
+  function planWords(entries: { file: string; before: string; after: string }[]): ApplyPlan | { error: string } {
+    return planTexts(entries, /\.(?:json|[cm]?[jt]s)$/);
+  }
+
+  function planTexts(entries: { file: string; before: string; after: string | null }[], kind: RegExp): ApplyPlan | { error: string } {
     const changes: FileChange[] = [];
     for (const { file, before, after } of entries) {
       const absolute = path.resolve(root, file);
       const parts = path.relative(root, absolute).split(path.sep);
       const approval = parts.length === 3 && parts[0] === ".point-edit" && parts[1] === "design" && file.endsWith(".json");
-      const code = /\.(?:[cm]?[jt]sx?|css)$/.test(file) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
+      const code = kind.test(file) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
       if (!isInProject(root, absolute) || (!approval && !code)) return { error: `${file} can't be changed from here.` };
       if (before !== after) changes.push({ absolute, file, before, after });
     }
@@ -271,5 +280,5 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
     }
   }
 
-  return { plan, planRewrite, planFiles, planDesign, write, record, undo, look, handle };
+  return { plan, planRewrite, planFiles, planDesign, planWords, write, record, undo, look, handle };
 }

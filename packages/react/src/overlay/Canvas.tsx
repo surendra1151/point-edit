@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, type ComposeSpot, type Draft, type ElementKind, type FreePosition, type PlacePosition } from "@point-edit/core";
+import { atPosition, type ComposeSpot, type Draft, type ElementKind, type FreePosition, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -90,6 +90,8 @@ type Props = {
   onChat: (state: "open" | "busy" | null) => void;
   /** Where in the command bar the conversation shows. */
   chatSlot: HTMLElement | null;
+  /** Words typed over that a language file holds. */
+  onWords: (found: WordsFound, typed: string) => void;
   /** Reads an answer aloud, when voice is on. */
   onSay: (text: string) => void;
 };
@@ -314,6 +316,7 @@ export default function Canvas({
   onChat,
   chatSlot,
   onSay,
+  onWords,
 }: Props) {
   const { nodes, tagged } = usePageTree();
   const version = usePageVersion();
@@ -824,6 +827,7 @@ export default function Canvas({
     onSelect: onSelectElement,
     say: setNote,
     onConfirm: setDeletion,
+    onWords,
     onDraftGone: (id) => {
       forget(id);
       setDraftOpen((open) => (open === id ? null : open));

@@ -252,7 +252,7 @@ describe("dev AI endpoint", () => {
 
   it("says when a request is too large, on every endpoint", async () => {
     startPlugin({ ai: { apiKey: "k" } });
-    expect(routes.size).toBe(13);
+    expect(routes.size).toBe(14);
     for (const route of [...routes.keys()].filter((r) => !r.endsWith("/session"))) {
       const { status, json } = await call(route, "a".repeat(2 * 1024 * 1024 + 1));
       expect([route, status]).toEqual([route, 413]);
@@ -437,6 +437,7 @@ describe("teams", () => {
     );
     expect(await refused("/__point-edit/apply", { action: "plan", edits: [{ ops: [{ op: "setText", text: "Hi" }] }] })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "text", from: "a", to: "b" } })).toEqual(ALLOWED);
+    expect(await refused("/__point-edit/words", { action: "write", changes: [] })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "open", file: "src/Card.tsx" })).toContain("can't see the code");
     expect(await refused("/__point-edit/source", { file: "src/Card.tsx", line: 1, column: 1 })).toContain("can't see the code");
@@ -448,6 +449,10 @@ describe("teams", () => {
     expect((await call("/__point-edit/ai", { context: { request: "x", tag: "div", classes: [] } })).status).toBe(200);
     // Undoing your own writes is always allowed.
     expect(await refused("/__point-edit/edit", { action: "undo", applyId: "x" })).toEqual(ALLOWED);
+
+    startPlugin({ team: "copy", teams: { copy: ["preview"] }, ai: { apiKey: "k" } });
+    expect(await refused("/__point-edit/words", { action: "write", changes: [] })).toContain("can't change text in the code");
+    expect(await refused("/__point-edit/words", { action: "undo", applyId: "x" })).toEqual(ALLOWED);
 
     startPlugin({ team: "design", ai: { apiKey: "k" } });
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toEqual(ALLOWED);

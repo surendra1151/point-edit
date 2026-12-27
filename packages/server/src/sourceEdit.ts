@@ -41,6 +41,18 @@ function indexElements(ast: t.File): Map<string, Found> {
   return found;
 }
 
+/** The whole of the element at a line and column, as written. */
+export function elementCode(code: string, filename: string, line: number, column: number): { code: string; own: string[] } | null {
+  try {
+    const found = indexElements(parse(code, { sourceType: "module", plugins: /\.tsx?$/.test(filename) ? ["jsx", "typescript"] : ["jsx"] })).get(`${line}:${column}`);
+    if (!found) return null;
+    const { element } = found;
+    return { code: code.slice(element.start!, element.end!), own: element.children.flatMap((c) => (c.type === "JSXText" && c.value.trim() ? [c.value.replace(/\s+/g, " ").trim()] : [])) };
+  } catch {
+    return null;
+  }
+}
+
 /** An element's opening tag as written, whitespace collapsed, so reformatting alone isn't a change. */
 export function lookOf(code: string, opening: t.JSXOpeningElement): string {
   return code

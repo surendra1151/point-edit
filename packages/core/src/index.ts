@@ -9,3 +9,4 @@ export * from "./edit.js";
 export * from "./design.js";
 export * from "./review.js";
 export * from "./open.js";
+export * from "./words.js";

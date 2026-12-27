@@ -13,6 +13,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - The AI reviewer sees those hooks and pages too. When it asks for changes but names only warnings, it's asked once to decide.
 - A link to a page that doesn't exist, or a package your project keeps behind a file of its own, goes back to the AI once. A blocked request now says what the project loads its data with.
 - Elements from a component library (Mantine, Chakra, MUI, Ant Design or any other) can be selected. A click on a library's button selects that button, with the line it's written on, and its text can be typed over. Style changes to them still go to the AI, your editor or an agent.
+- Text kept in language files can be typed over on the page and the canvas. You review it first: it's written to the file of the language you see, the other languages stay unless you change them or have the AI translate them, and other places with the same text are listed.
 - Projects with more than 300 component files are read whole.
 
 ## 0.1.0-beta.2

@@ -17,6 +17,7 @@ Point-and-Edit is in beta. This is what it can't do yet.
 
 - Class names put together while the app runs.
 - Parts repeated from a list, and text that comes from data.
+- Translated text whose key is put together while the app runs, or that has tags or plural rules inside it. Language files other than JSON, JavaScript and TypeScript.
 - Styles of a library's component, except through the AI, your editor or an agent.
 - Styles in a separate stylesheet. The AI or your editor can still change those files.
 

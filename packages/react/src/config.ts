@@ -45,6 +45,8 @@ export type RuntimeConfig = {
   designEndpoint?: string;
   /** Dev only: Send for review. */
   reviewEndpoint?: string;
+  /** Dev only: text kept in language files. */
+  wordsEndpoint?: string;
 };
 
 declare global {
@@ -105,5 +107,6 @@ export function runtimeConfig(): RuntimeConfig {
     composeEndpoint: allows(injected, "canvas") ? (overrides.composeEndpoint ?? injected.composeEndpoint) : undefined,
     designEndpoint: overrides.designEndpoint ?? injected.designEndpoint,
     reviewEndpoint: allows(injected, "review") ? (overrides.reviewEndpoint ?? injected.reviewEndpoint) : undefined,
+    wordsEndpoint: allows(injected, "text") ? (overrides.wordsEndpoint ?? injected.wordsEndpoint) : undefined,
   };
 }

@@ -30,3 +30,4 @@ export { createDesignService } from "./design/service.js";
 export { readAppTheme } from "./design/theme.js";
 
 export { providerHealth } from "./health.js";
+export { createWordsService } from "./words/service.js";
