@@ -87,5 +87,5 @@ export function app(files: Record<string, string>) {
     return { note: r.note ?? "", id: done.applyId, summary: r.summary };
   };
   const there = (file: string) => fs.existsSync(path.join(p.root, file));
-  return { ...p, list, add, facts, change, there };
+  return { ...p, editor: editor.handle, list, add, facts, change, there };
 }

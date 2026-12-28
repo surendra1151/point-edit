@@ -53,6 +53,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 - **Pages** in the canvas toolbar lists your app's pages, read from its routes. Search them and click one to open it. A page such as `/products/:id` asks which one.
 - **New page** makes a page with a name and an address: empty, with a heading, text and a button, or as a copy of another. Pick the layout or login it's shown inside, and a menu to link to it from.
+- **A page for each item**, such as `/products/:id`: pick the data, what goes in the address and what to show. It uses a hook or function that gets one item, or finds it in a list you export. Loading, error and "not found" messages come with it, and a list you have can link each item to its page.
 - The file, the route and the link are written like the ones your app has, and you review them first. The page then opens on the canvas, and one undo takes all of it back.
 - Works with routes written as elements, as a list, or as a file for each page. An app without a router is told so: none is installed.
 - **Change a page's address:** its route, the pages under it and the links to it change together. Links that may lead there are listed for you to look at.

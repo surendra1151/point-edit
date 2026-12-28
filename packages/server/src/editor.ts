@@ -15,6 +15,7 @@ import { repeatParts } from "./compose/extract.js";
 import { readData } from "./compose/fill.js";
 import { readForm } from "./compose/forms.js";
 import { pageFacts } from "./compose/changePage.js";
+import { itemLists, readItems } from "./compose/itemPage.js";
 import { readPages } from "./compose/routes.js";
 import { addAction, bindValue, changeState, readActions, removeAction, setWhen, type Ways } from "./compose/actions.js";
 import { deleteItem, duplicateItem, fieldsOf, findItem, retypeItem, setField, stepItem } from "./compose/lists.js";
@@ -458,6 +459,8 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
         return { ok: true, action: "redraw" };
       }
       if (request?.action === "pages") return { ok: true, action: "pages", ...readPages(root) };
+      if (request?.action === "items") return { ok: true, action: "items", sources: readItems(root) };
+      if (request?.action === "item-lists") return { ok: true, action: "item-lists", lists: itemLists(root, String(request.source), String(request.at)) };
       if (request?.action === "page-facts") {
         const facts = pageFacts(root, String(request.address), compose?.drafts() ?? []);
         return "error" in facts ? error(facts.error) : { ok: true, action: "page-facts", ...facts };

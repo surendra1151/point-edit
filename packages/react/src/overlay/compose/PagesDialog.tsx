@@ -3,6 +3,7 @@ import { ChevronLeft, FilePlus2, MoreHorizontal, Search } from "lucide-react";
 import type { AppPage, AppPages, NewPage } from "@point-edit/core";
 import { ask } from "../editing";
 import { Dialog, dialogButton } from "./Dialog";
+import { itemAddress, ItemFields, type ItemChoice } from "./ItemFields";
 import { field, label } from "./pageFields";
 import { filled, pageNow, pathFor, seenValues } from "./pageMoves";
 import { PageOptions, type PageAsk, type PageJob } from "./PageOptions";
@@ -13,7 +14,8 @@ type Props = {
   canAdd: boolean;
   canDelete: boolean;
   onOpen: (path: string, address: string, name: string) => void;
-  onMake: (page: NewPage, path: string) => void;
+  /** `address` is the one to open: with an item in it, when the page is for many. */
+  onMake: (page: NewPage, path: string, address: string) => void;
   onChange: (page: AppPage, ask: PageAsk, app: AppPages) => void;
   onClose: () => void;
 };
@@ -179,7 +181,8 @@ const addressFor = (name: string) =>
 
 function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake: Props["onMake"] }) {
   const copies = app.pages.filter((p) => p.copy);
-  const [name, setName] = useState("");
+  const [named, setName] = useState<string | null>(null);
+  const [choice, setChoice] = useState<ItemChoice | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const [start, setStart] = useState<NewPage["start"]>("sections");
   const [copy, setCopy] = useState(copies[0]?.address ?? "");
@@ -188,22 +191,38 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
   const [title, setTitle] = useState("");
   const at = app.places.find((p) => p.id === place);
   const under = !at || at.address === "/" ? "/" : `${at.address}/`;
-  const address = `/${(typed ?? `${under}${addressFor(name)}`).trim().replace(/^\/+/, "")}`;
-  const taken = app.pages.some((p) => p.address.toLowerCase() === address.replace(/(.)\/$/, "$1").toLowerCase());
+  const item = start === "item" ? choice : null;
+  const name = named ?? (item ? `${item.noun[0].toUpperCase()}${item.noun.slice(1)}` : "");
+  const address = `/${(typed ?? (item ? itemAddress(item.noun, item.item.key, app, under) : `${under}${addressFor(name)}`)).trim().replace(/^\/+/, "")}`;
+  const plain = (a: string) => a.replace(/(.)\/$/, "$1").toLowerCase().replace(/[:$][^/]+/g, ":");
+  const taken = app.pages.some((p) => plain(p.address) === plain(address));
   const inside = (p: AppPages["places"][number]) => `${p.inside.length ? p.inside.join(", then ") : "Nothing around it"}${p.address === "/" ? "" : `, under ${p.address}`}${p.pages.length ? ` (like ${p.pages.slice(0, 2).join(" and ")})` : ""}`;
   return (
     <form
       id="pe-pages"
+      // Its buttons stay in sight above the bar at the bottom.
+      className="-mx-1 max-h-[calc(100dvh-17rem)] overflow-y-auto px-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!name.trim() || taken) return;
-        onMake({ name: name.trim(), address, start, place, ...(start === "copy" && { copy }), ...(menu && { menu }), ...(title.trim() && { title: title.trim() }) }, pathFor(address, app));
+        if (!name.trim() || taken || (start === "item" && (!item || !item.value.trim() || !Object.keys(item.item.shows).length))) return;
+        const at = item ? address.replace(/[:$]\w+/, () => encodeURIComponent(item.value.trim())) : address;
+        onMake({ name: name.trim(), address, start, place, ...(start === "copy" && { copy }), ...(item ? { item: item.item } : menu && { menu }), ...(title.trim() && { title: title.trim() }) }, pathFor(at, app), at);
       }}
     >
       <p id="pe-dialog-text" className="mt-2 text-white/75">
         It's written the way your other pages are. You see the change before anything is written.
         {unsaved > 0 && ` The page opens after that, which drops ${unsaved === 1 ? "the change" : `the ${unsaved} changes`} you haven't put in the code.`}
       </p>
+      <label className={label}>
+        Start with
+        <select value={start} onChange={(e) => setStart(e.target.value as NewPage["start"])} className={field}>
+          <option value="sections">A heading, text and a button</option>
+          <option value="empty">An empty page</option>
+          <option value="item">A page for each item, such as a product</option>
+          {copies.length > 0 && <option value="copy">A copy of a page</option>}
+        </select>
+      </label>
+      {start === "item" && <ItemFields choice={choice} onChoose={setChoice} />}
       <label className={label}>
         Name
         <input data-first="" required value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="About us" className={field} />
@@ -223,14 +242,6 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
           <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder={app.title.like ? `Like “${app.title.like}”` : undefined} className={field} />
         </label>
       )}
-      <label className={label}>
-        Start with
-        <select value={start} onChange={(e) => setStart(e.target.value as NewPage["start"])} className={field}>
-          <option value="sections">A heading, text and a button</option>
-          <option value="empty">An empty page</option>
-          {copies.length > 0 && <option value="copy">A copy of a page</option>}
-        </select>
-      </label>
       {start === "copy" && (
         <label className={label}>
           Page to copy
@@ -264,7 +275,7 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
           </select>
         </label>
       )}
-      {app.menus.length > 0 && (
+      {app.menus.length > 0 && start !== "item" && (
         <label className={label}>
           Link to it from
           <select value={menu} onChange={(e) => setMenu(e.target.value)} className={field}>

@@ -600,8 +600,8 @@ export default function Canvas({
       },
     });
   };
-  const addPage = (page: NewPage, path: string) =>
-    changePages({ action: "page", page }, { path, address: page.address, name: page.name, what: [`Add the page ${page.name} (`, ")"], undone: `Took back the page ${page.name}` });
+  const addPage = (page: NewPage, path: string, address: string) =>
+    changePages({ action: "page", page }, { path, address, name: page.name, what: [`Add the page ${page.name} (`, ")"], undone: `Took back the page ${page.name}` });
   const changePage = ({ address, name }: AppPage, asked: PageAsk, app: AppPages) => {
     if (asked.do === "title") return changePages({ action: "page-title", address, title: asked.title });
     if (asked.do === "address") {
