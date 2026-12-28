@@ -6,6 +6,8 @@ type Props = {
   /** "alertdialog" for a warning. */
   role?: "dialog" | "alertdialog";
   border: string;
+  /** What it shows now, when that changes: the focus goes to the new controls. */
+  step?: string;
   onClose: () => void;
   children: ReactNode;
 };
@@ -15,16 +17,18 @@ const FOCUSABLE = "button:not(:disabled), a[href], input, select, textarea";
 export const dialogButton = "rounded-md px-2.5 py-1.5 font-semibold";
 
 /** A popup over everything. The element marked `data-first` has the focus, else the first control; Tab stays inside and Escape closes. */
-export function Dialog({ title, role = "dialog", border, onClose, children }: Props) {
+export function Dialog({ title, role = "dialog", border, step, onClose, children }: Props) {
   const box = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const root = box.current?.getRootNode() as Document | ShadowRoot | undefined;
     const before = root?.activeElement as HTMLElement | null | undefined;
+    return () => before?.focus?.();
+  }, []);
+  useEffect(() => {
     // Without one, the first control that works: with the focus left outside, Escape wouldn't reach the dialog.
     const first = box.current?.querySelector<HTMLElement>("[data-first]:not(:disabled)") ?? box.current?.querySelector<HTMLElement>(FOCUSABLE);
     first?.focus();
-    return () => before?.focus?.();
-  }, []);
+  }, [step]);
   return (
     <div
       {...{ [POINT_EDIT.overlayAttr]: "" }}

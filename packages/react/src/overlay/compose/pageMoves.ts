@@ -1,4 +1,4 @@
-import type { AppPages } from "@point-edit/core";
+import type { AppPage, AppPages } from "@point-edit/core";
 
 /**
  * Going from page to page with Dev Mode open. The page is loaded anew, as when
@@ -10,9 +10,14 @@ import type { AppPages } from "@point-edit/core";
 const GOING = "pe:going";
 const MADE = "pe:made";
 
-type Going = { address: string; label: string };
-/** A page made here. `applyId` once it's written; `from` is where it was made. */
-export type Made = { path: string; from: string; address: string; name: string; applyId?: string };
+type Going = { address: string; label: string; path?: string; left?: string };
+/**
+ * A change that opens another page once it's written: one made here, one at
+ * another address, one deleted. `from` is where it was asked for, `what` how
+ * the write is named (start and end), `says` what's told there and `undone`
+ * back at `from`. `applyId` once it's written.
+ */
+export type Made = { path: string; from: string; address: string; name: string; what: [string, string]; says?: string; undone: string; applyId?: string };
 
 const keep = (key: string, value: unknown) => {
   try {
@@ -53,6 +58,20 @@ export const shows = (address: string, at: string) => {
   return mine.length === theirs.length && mine.every((p, i) => (/^[:$]/.test(p) ? theirs[i] !== "" : p.toLowerCase() === theirs[i].toLowerCase()));
 };
 
+/** The page open now: `/products/new` is that page, also where `/products/:id` would fit. */
+export const pageNow = (app: AppPages): AppPage | undefined => {
+  const at = addressNow(app);
+  return app.pages.find((p) => !p.params.length && shows(p.address, at)) ?? app.pages.find((p) => shows(p.address, at));
+};
+/** Where the page open now is once `from` is at `to`, with the same values in it. */
+export function movedTo(app: AppPages, from: string, to: string, under: string[]): string | undefined {
+  const now = pageNow(app);
+  if (!now || (now.address !== from && !under.includes(now.address))) return;
+  const at = addressNow(app).split("/");
+  const values = now.address.split("/").flatMap((p, i) => (/^[:$]/.test(p) ? [at[i]] : []));
+  return `${to}${now.address.slice(from.length)}`.replace(/[:$][^/]+/g, () => values.shift() ?? "");
+}
+
 export const filled = (address: string, values: Record<string, string>) => address.replace(/[:$](\w+)[^/]*/g, (_, name: string) => encodeURIComponent((values[name] ?? "").trim()));
 
 /** Values for the parts that change, from the links on the page now. */
@@ -70,7 +89,7 @@ export function seenValues(address: string, { hash, base }: Pick<AppPages, "hash
 }
 
 export function go(path: string, address: string, label: string) {
-  keep(GOING, { address, label } satisfies Going);
+  keep(GOING, { address, label, path, left: location.href } satisfies Going);
   const to = new URL(path, location.href);
   // Only what's after the `#` differs: that alone loads nothing.
   if (to.hash && to.pathname === location.pathname) {
@@ -83,23 +102,34 @@ export const isAt = (path: string) => {
   const to = new URL(path, location.href);
   return to.pathname === location.pathname && to.hash === location.hash;
 };
+/** Still where it left from: the app loading itself anew came in between. */
+export function heldUp({ path, left }: Going): string | undefined {
+  const [nav] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return path && left === location.href && !isAt(path) && nav?.type === "reload" ? path : undefined;
+}
 /** Whether Dev Mode went here itself. */
 export const isGoing = () => kept<Going>(GOING) !== null;
 export const arrived = () => kept<Going>(GOING);
-export const settled = () => keep(GOING, null);
+/** Told where it is now. Not when it has set off again since. */
+export const settled = ({ address, label }: Going) => {
+  const now = arrived();
+  if (now?.address === address && now.label === label) keep(GOING, null);
+};
 
 const all = () => kept<Made[]>(MADE) ?? [];
 /** Before the write: some apps load the page anew as soon as their routes change. */
 export const making = (made: Made) => keep(MADE, [...all().filter((m) => m.applyId), made].slice(-10));
 export const notMade = () => keep(MADE, all().filter((m) => m.applyId));
-/** The page just written, to open now. */
+/** The change just written that opens another page, to open now. */
 export function made(write: { applyId: string; what: string } | undefined): Made | undefined {
   const list = all();
   const last = list.find((m) => !m.applyId);
   // The newest write may be an older one, when this one didn't happen.
-  if (!last || !write?.what.startsWith(`Add the page ${last.name} (`)) return undefined;
+  if (!last || !write?.what.startsWith(last.what[0]) || !write.what.endsWith(last.what[1])) return undefined;
   last.applyId = write.applyId;
   keep(MADE, list);
   return last;
 }
+/** Off to where it leads. */
+export const follow = (m: Made) => go(m.path, m.says ? "" : m.address, m.says ?? m.name);
 export const madeBy = (applyId: string) => all().find((m) => m.applyId === applyId);

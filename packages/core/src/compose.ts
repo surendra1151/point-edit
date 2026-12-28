@@ -218,6 +218,12 @@ export type ComposeRequest =
   | { action: "text-here"; target: ComposeEnd; owner: ComposeEnd; from: string; to: string }
   /** A new page: its file, its route and a link to it. */
   | { action: "page"; page: NewPage }
+  /** Another address for a page, with what's under it and the links to it. */
+  | { action: "page-address"; address: string; to: string }
+  /** The browser tab's title of a page. */
+  | { action: "page-title"; address: string; title: string }
+  /** Takes a page away: its route, its links in menus and its file. `instead` is the page the other links go to. */
+  | { action: "page-delete"; address: string; instead?: string }
   /** Fills a part with the app's data, once per item of a list or as one thing. */
   | { action: "data"; target: ComposeEnd; change: DataChange }
   /** Gives a form's fields names and rules, and sends it to a function of the app. */

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetWrite, lastWrite, redoLastWrite, rememberWrite, reloadWrites, undoLastWrite, UNDONE_EVENT } from "../src/overlay/undoStack";
+import { awaitWrite, catchUp, forgetWrite, lastWrite, redoLastWrite, rememberWrite, reloadWrites, undoLastWrite, UNDONE_EVENT } from "../src/overlay/undoStack";
 import { nameIssue } from "../src/overlay/compose/Chat";
 
 beforeEach(() => {
@@ -48,6 +48,32 @@ describe("one undo list for every write", () => {
     answers.push({ ok: true, final: true });
     await undoLastWrite();
     expect(await redoLastWrite()).toBeNull();
+  });
+
+  it("finds out what became of a change when the page went away before the answer", async () => {
+    const asked = (state: string) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, action: "state", state }))));
+    (window as unknown as { __POINT_EDIT__: object }).__POINT_EDIT__ = { applyEndpoint: "/apply" };
+    const entry = { applyId: "a", what: "one", endpoint: "/code" };
+    const again = (state: string) => {
+      asked(state);
+      reloadWrites();
+      return catchUp();
+    };
+    awaitWrite(entry);
+    expect(await again("applied")).toEqual({ applyId: "a", state: "applied" });
+    expect(lastWrite()).toEqual(entry);
+    // Known now: nothing to ask the next time.
+    expect(await again("applied")).toBeNull();
+    awaitWrite(entry);
+    expect(await again("undone")).toEqual({ applyId: "a", state: "undone" });
+    expect(lastWrite()).toBeUndefined();
+    asked("applied");
+    expect(await redoLastWrite()).toMatchObject({ ok: true, entry });
+    // It was never written, or the dev server started anew.
+    awaitWrite({ ...entry, applyId: "b" });
+    expect(await again("none")).toBeNull();
+    expect(lastWrite()).toEqual(entry);
+    delete (window as unknown as { __POINT_EDIT__?: object }).__POINT_EDIT__;
   });
 
   it("still puts back what was undone before a reload", async () => {

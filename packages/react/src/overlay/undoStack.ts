@@ -21,8 +21,16 @@ const listeners = new Set<() => void>();
 let entries: UndoEntry[] = load("entries");
 /** Undone, newest last. Any new write ends what can be put back. */
 let undone: UndoEntry[] = load("undone");
+/** Asked for, and not answered yet: an app that loads itself anew when its code changes may never hear. */
+let waiting: UndoEntry | null = load("waiting")[0] ?? null;
 
-function load(which: "entries" | "undone"): UndoEntry[] {
+/** This page is going away: what it asked for goes on without it. */
+let leaving = 0;
+if (typeof window !== "undefined") window.addEventListener("beforeunload", () => (leaving = Date.now()));
+/** For a request that failed: never comes back when that's only because the page is going away. */
+export const unlessLeaving = () => (Date.now() - leaving < 3000 ? new Promise<never>(() => {}) : Promise.resolve());
+
+function load(which: "entries" | "undone" | "waiting"): UndoEntry[] {
   try {
     const stored = JSON.parse(sessionStorage.getItem(KEY) ?? "[]");
     // A restarted Vite server no longer holds the snapshots behind these IDs.
@@ -41,7 +49,7 @@ function load(which: "entries" | "undone"): UndoEntry[] {
 
 function keep() {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify({ session: runtimeConfig().undoSession, entries, undone }));
+    sessionStorage.setItem(KEY, JSON.stringify({ session: runtimeConfig().undoSession, entries, undone, waiting: waiting ? [waiting] : [] }));
   } catch {
     // Blocked storage: the list lasts until the page reloads.
   }
@@ -59,6 +67,36 @@ export function rememberWrite(entry: UndoEntry) {
   undone = [];
   changed([...entries.filter((e) => e.applyId !== entry.applyId), entry]);
 }
+
+/** Right before a write, undo or redo; null once it's answered. */
+export function awaitWrite(entry: UndoEntry | null) {
+  waiting = entry;
+  keep();
+}
+
+/** What a page before this one asked for and didn't hear of. The list is right again after it. */
+export type Heard = { applyId: string; state: "applied" | "undone" };
+const hear = async (): Promise<Heard | null> => {
+  const entry = waiting;
+  const endpoint = runtimeConfig().applyEndpoint;
+  if (!entry || !endpoint) return null;
+  try {
+    const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "state", applyId: entry.applyId }) });
+    const { state } = (await res.json()) as { state?: string };
+    if (waiting === entry) waiting = null;
+    if (state !== "applied" && state !== "undone") return keep(), null;
+    const others = entries.filter((e) => e.applyId !== entry.applyId);
+    undone = undone.filter((e) => e.applyId !== entry.applyId);
+    if (state === "undone") undone.push(entry);
+    changed(state === "applied" ? [...others, entry] : others);
+    return { applyId: entry.applyId, state };
+  } catch {
+    return null;
+  }
+};
+let heard: Promise<Heard | null> | undefined;
+/** Once for each page. */
+export const catchUp = () => (heard ??= hear());
 
 /** Undone (or gone) some other way, such as its own Undo button. */
 export function forgetWrite(applyId: string) {
@@ -78,6 +116,8 @@ export function onWritesChange(fn: () => void): () => void {
 export function reloadWrites() {
   entries = load("entries");
   undone = load("undone");
+  waiting = load("waiting")[0] ?? null;
+  heard = undefined;
   listeners.forEach((fn) => fn());
 }
 
@@ -122,6 +162,7 @@ type Stepped =
   | null;
 /** `back` keeps the entry for another try. */
 async function step(action: "undo" | "redo", entry: UndoEntry, back: () => void): Promise<NonNullable<Stepped>> {
+  awaitWrite(entry);
   try {
     const res = await fetch(entry.endpoint, {
       method: "POST",
@@ -132,11 +173,14 @@ async function step(action: "undo" | "redo", entry: UndoEntry, back: () => void)
       ok: false,
       error: `The dev server answered ${res.status}.`,
     };
+    awaitWrite(null);
     if (!response.ok && response.again) back();
     if (!response.ok) return { ok: false, entry, error: String(response.error ?? `Couldn't ${action} it.`) };
     window.dispatchEvent(new Event("pe:written"));
     return { ok: true, entry, response };
   } catch {
+    await unlessLeaving();
+    awaitWrite(null);
     back();
     return { ok: false, entry, error: "Couldn't reach the dev server." };
   }

@@ -303,7 +303,7 @@ function rangeOf(items: t.Node[], i: number): { start: number; end: number } {
   return { start: own[0]?.start ?? items[i].start!, end: items[i].end! };
 }
 /** One of several things between commas, out with its comma. */
-function cutAt(code: string, all: t.Node[], i: number): Insertion {
+export function cutAt(code: string, all: t.Node[], i: number): Insertion {
   const { start, end } = rangeOf(all, i);
   const comma = /^\s*,/.exec(code.slice(end));
   if (comma) {

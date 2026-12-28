@@ -54,7 +54,10 @@ import { connectData } from "./fill.js";
 import { changeForm } from "./forms.js";
 import { extractComponent, textAsSetting } from "./extract.js";
 import { newlyMisplaced } from "./nested.js";
+import { changeAddress, deletePage, type PageChange } from "./changePage.js";
 import { newPage } from "./newPage.js";
+import { withTitle } from "./pageTitle.js";
+import { readRoutes } from "./routes.js";
 import { commonProps, ownPart } from "./ownPart.js";
 import { showsTag } from "./part.js";
 import { settingEverywhere } from "./settings.js";
@@ -84,6 +87,8 @@ const MOST_ATTEMPTS = 12;
 const REUSE_TRIES = 2;
 const MAX_TOKENS = 12_000;
 const NAME = /^[A-Z][A-Za-z0-9]{1,40}$/;
+/** A router that writes down the addresses it knows learns a new one once its file is there. */
+const NEW_ADDRESS = /(?:Argument of type|Type) '["'`]\/[^']*' is not assignable/;
 
 type State = { draft: Draft; near?: string; details?: string; layout?: ComposeLayout };
 
@@ -866,7 +871,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   }
 
   async function checkedPlan(
-    entries: { file: string; after: string; create?: boolean; /** New, and not checked yet. */ check?: boolean; /** What a new file is a copy of. */ like?: string }[],
+    entries: { file: string; /** Null: it goes. */ after: string | null; create?: boolean; /** New, and not checked yet. */ check?: boolean; /** What a new file is a copy of. */ like?: string }[],
     mainFile: string,
     before: string,
     draftIds: string[],
@@ -876,27 +881,30 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     passing?: RegExp,
   ): Promise<ComposeResponse> {
     const after = entries.find((e) => e.file === mainFile)!.after;
-    const misplaced = newlyMisplaced(before, after, mainFile);
+    const stay = entries.filter((e): e is typeof e & { after: string } => e.after !== null);
+    const misplaced = after === null ? undefined : newlyMisplaced(before, after, mainFile);
     if (misplaced) return { ok: false, error: misplaced };
     const check = (file: string, from: string, after: string) => {
       const absolute = path.resolve(root, file);
       // Each is checked with the others as they will be.
-      const extraFiles = new Map(entries.filter((e) => e.file !== file).map((e) => [path.resolve(root, e.file), e.after]));
+      const extraFiles = new Map(stay.filter((e) => e.file !== file).map((e) => [path.resolve(root, e.file), e.after]));
       const { packages } = gatherCodeContext(root, absolute, summary);
       return runChecks({ root, file, absolute, before: from, after, packages, extraFiles });
     };
-    const checks: CodeCheck[] = (await check(mainFile, before, after)).map((c) => {
+    const checks: CodeCheck[] = (after === null ? [] : await check(mainFile, before, after)).map((c) => {
       if (!passing || c.status !== "fail") return c;
       const problems = c.problems.filter((p) => !passing.test(p));
       return problems.length ? { ...c, problems } : { ...c, status: "pass", problems };
     });
     // A move changes the file it leaves as well.
-    for (const e of entries) {
+    for (const e of stay) {
       if ((e.create && !e.check) || e.file === mainFile) continue;
       const more = await check(e.file, e.create ? (e.like ?? "") : fs.readFileSync(path.resolve(root, e.file), "utf8"), e.after);
       for (const bad of failed(more)) {
         const i = checks.findIndex((c) => c.id === bad.id);
-        const problems = bad.problems.map((p) => `${fileName(e.file)}: ${p}`);
+        const real = passing === NEW_ADDRESS ? bad.problems.filter((p) => !passing.test(p)) : bad.problems;
+        if (!real.length) continue;
+        const problems = real.map((p) => `${fileName(e.file)}: ${p}`);
         if (i < 0) checks.push({ ...bad, problems });
         else checks[i] = { ...checks[i], status: "fail", problems: [...checks[i].problems, ...problems] };
       }
@@ -904,7 +912,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     if (failed(checks).length) {
       return { ok: false, error: `That wouldn't pass the checks: ${failed(checks)[0].problems[0]}`, checks };
     }
-    const plan = apply.planFiles(entries);
+    const plan = apply.planFiles(entries, true);
     if ("error" in plan) return { ok: false, error: plan.error };
     return {
       ok: true,
@@ -1347,15 +1355,42 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     );
   }
 
+  /** A change to a page that's there, looked at first. */
+  async function pageChange(done: PageChange | { error: string }, summary: (name: string) => string): Promise<ComposeResponse> {
+    if ("error" in done) return { ok: false, error: done.error };
+    return checkedPlan(done.files, done.main, done.before, [], summary(done.name), done.note, done.moves ? NEW_ADDRESS : undefined);
+  }
+
+  async function setTitle(address: string, title: string): Promise<ComposeResponse> {
+    const route = readRoutes(root).groups.flatMap((g) => g.routes).find((r) => r.kind === "page" && r.address === address);
+    const file = route?.shows?.file;
+    const absolute = file && resolveProjectFile(root, file);
+    if (!absolute) return { ok: false, error: "This page's own code can't be found, so its title can't be set here." };
+    const code = fs.readFileSync(absolute, "utf8");
+    const done = withTitle(root, { file, code, def: route.shows!.def }, title);
+    if ("error" in done) return { ok: false, error: done.error };
+    const also = readRoutes(root).groups.flatMap((g) => g.routes).filter((r) => r.kind === "page" && r.address !== address && r.shows?.file === file && r.shows.def === route.shows!.def);
+    return checkedPlan([{ file, after: done.code }], file, code, [], `Set the tab title of ${route.shows!.name}`, also.length ? `${also.map((r) => r.address).join(", ")} shows the same page, so it gets this title too.` : undefined);
+  }
+
   async function addPage(page: NewPage): Promise<ComposeResponse> {
     const ways = newPage(root, page, (await guide()).examples);
     if ("error" in ways) return { ok: false, error: ways.error };
+    if (page.title?.trim())
+      for (const way of ways) {
+        const made = way.files[0];
+        const name = /\b(?:function|const) ([A-Z]\w*)/.exec(made.after)?.[1];
+        const def = /export default/.test(made.after) ? "default" : name;
+        const done = withTitle(root, { file: made.file, code: made.after, def }, page.title);
+        const [code, note] = "error" in done ? [made.after, `Its tab title isn't set: ${done.error}`] : [done.code, undefined];
+        made.after = code;
+        if (note) way.note = [way.note, note].filter(Boolean).join(" ");
+      }
     let refused: ComposeResponse | undefined;
     for (const { files, main, before, note, loads } of ways) {
       const made = files[0];
       // A route that loads its page does it with one `import()`, of the file made here.
-      // A router that writes down the addresses it knows learns this one once the file is there.
-      const plan = await checkedPlan(files, main, before, [], `Add the page ${page.name.trim()} (${made.file})`, note, main === made.file ? /Argument of type '["'`]\/[^']*' is not assignable/ : loads ? /^dynamic import or require\(\)/ : undefined);
+      const plan = await checkedPlan(files, main, before, [], `Add the page ${page.name.trim()} (${made.file})`, note, main === made.file ? NEW_ADDRESS : loads ? /^dynamic import or require\(\)/ : undefined);
       if (plan.ok) return plan;
       refused ??= plan;
     }
@@ -1547,6 +1582,12 @@ export function createComposeService(root: string, config: ProviderConfig, apply
           return await textHere(request.target, request.owner, String(request.from), String(request.to));
         case "page":
           return request.page ? await addPage(request.page) : { ok: false, error: "Malformed request." };
+        case "page-address":
+          return await pageChange(changeAddress(root, String(request.address), String(request.to)), (name) => `Change the address of ${name} to /${String(request.to).trim().replace(/^[#/]+/, "")}`);
+        case "page-title":
+          return await setTitle(String(request.address), String(request.title ?? ""));
+        case "page-delete":
+          return await pageChange(deletePage(root, String(request.address), request.instead === undefined ? undefined : String(request.instead), [...drafts.values()].map((d) => d.draft)), (name) => `Delete the page ${name} (${String(request.address)})`);
         case "data":
           return await inPlace(request.target, (at) => connectData(root, at, request.change), "Connect data");
         case "form":

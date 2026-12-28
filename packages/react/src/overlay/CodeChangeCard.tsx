@@ -4,7 +4,7 @@ import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequ
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { agentAvailable, shareTasks } from "../patch/agent";
 import { DiffView } from "./ChangesPanel";
-import { forgetWrite, isRemembered, rememberWrite, type UndoneDetail, UNDONE_EVENT } from "./undoStack";
+import { awaitWrite, forgetWrite, isRemembered, rememberWrite, unlessLeaving, type UndoneDetail, UNDONE_EVENT } from "./undoStack";
 
 /**
  * A request styling can't do (a dropdown, a modal, a new field). First a
@@ -69,6 +69,7 @@ async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoi
     });
     return ((await res.json().catch(() => null)) as T | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
   } catch {
+    await unlessLeaving();
     return { ok: false, error: "Couldn't reach the dev server.", again: true };
   }
 }
@@ -209,8 +210,10 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     setState({ stage: "writing", plan });
     job?.preview?.off();
     const back = job?.keep?.();
-    const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId }, job?.endpoint);
     const what = { what: plan.summary, endpoint: job?.endpoint ?? runtimeConfig().codeEndpoint ?? "" };
+    awaitWrite({ applyId: plan.planId, ...what });
+    const result = await post<CodeWriteResponse>({ action: "write", planId: plan.planId }, job?.endpoint);
+    awaitWrite(null);
     if (!result.ok || result.action !== "write") {
       void back?.(false);
       // Still in the code: Cmd/Ctrl+Z can take it back.
