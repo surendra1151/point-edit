@@ -45,6 +45,7 @@ export default defineConfig({
           page("Edit the code", "/guides/edit-code"),
           page("Add elements", "/guides/add-elements"),
           page("Pages", "/guides/pages"),
+          page("Screen sizes", "/guides/screen-sizes"),
           page("Create components", "/guides/create-components"),
           page("Design system", "/guides/design-system"),
           page("Review, write and undo", "/guides/review-and-undo"),

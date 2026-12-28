@@ -1,3 +1,4 @@
+import { pageDocument } from "../inspect/page";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, Code2, Copy, Loader2, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
 import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
@@ -85,12 +86,12 @@ const requestCodeChange = ({ target: _target, ...request }: CodeOffer) => post<C
  * change broke the page.
  */
 export async function pageBrokeAfterWrite(file: string, waitMs = 2500): Promise<string | null> {
-  const rendered = () => document.querySelector(`[${POINT_EDIT.attr}^="${CSS.escape(file)}:"]`) !== null;
+  const rendered = () => pageDocument().querySelector(`[${POINT_EDIT.attr}^="${CSS.escape(file)}:"]`) !== null;
   const hadIt = rendered();
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 250));
-    if (document.querySelector("vite-error-overlay")) return "the page showed a build error";
+    if (pageDocument().querySelector("vite-error-overlay")) return "the page showed a build error";
   }
   return hadIt && !rendered() ? `nothing from ${file} renders any more` : null;
 }

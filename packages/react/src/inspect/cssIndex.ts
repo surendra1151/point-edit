@@ -1,4 +1,5 @@
 import { POINT_EDIT } from "../config";
+import { isElement, isKind, pageDocument, pageWindow } from "./page";
 /**
  * A flat index of the page's CSS rules, so the CSS Detective can ask which
  * rules match an element, which layer each lives in, and whether a class has
@@ -67,13 +68,13 @@ function onlyClassOf(selector: string): string | null {
 }
 
 function conditionHolds(rule: CSSRule): boolean {
-  if ("media" in rule && rule.media instanceof MediaList) {
-    const text = rule.media.mediaText;
-    return !text || window.matchMedia(text).matches;
+  if ("media" in rule && isKind(rule.media, "MediaList")) {
+    const text = (rule.media as MediaList).mediaText;
+    return !text || pageWindow().matchMedia(text).matches;
   }
-  if (typeof CSSSupportsRule !== "undefined" && rule instanceof CSSSupportsRule) {
+  if (isKind(rule, "CSSSupportsRule")) {
     try {
-      return CSS.supports(rule.conditionText);
+      return CSS.supports((rule as CSSSupportsRule).conditionText);
     } catch {
       return true;
     }
@@ -81,11 +82,18 @@ function conditionHolds(rule: CSSRule): boolean {
   return true;
 }
 
-let cache: { key: string; index: CssIndex } | null = null;
+const isStyleRule = (r: CSSRule): r is CSSStyleRule => isKind(r, "CSSStyleRule");
+const isLayerBlock = (r: CSSRule): r is CSSLayerBlockRule => isKind(r, "CSSLayerBlockRule");
+const isLayerStatement = (r: CSSRule): r is CSSLayerStatementRule => isKind(r, "CSSLayerStatementRule");
+const isImport = (r: CSSRule): r is CSSImportRule => isKind(r, "CSSImportRule");
+
+let cache: { key: string; page: Document; index: CssIndex } | null = null;
 
 function sheetsKey(): string {
-  let key = `${document.styleSheets.length}`;
-  for (const sheet of Array.from(document.styleSheets)) {
+  const page = pageDocument();
+  // Which rules apply goes by the page's width.
+  let key = `${pageWindow().innerWidth}:${page.styleSheets.length}`;
+  for (const sheet of Array.from(page.styleSheets)) {
     try {
       key += `:${sheet.cssRules.length}`;
     } catch {
@@ -93,13 +101,13 @@ function sheetsKey(): string {
     }
   }
   // Our own utilities style grows as previews add classes.
-  key += `:${document.getElementById("point-edit-utilities")?.textContent?.length ?? 0}`;
+  key += `:${page.getElementById("point-edit-utilities")?.textContent?.length ?? 0}`;
   return key;
 }
 
 export function cssIndex(): CssIndex {
   const key = sheetsKey();
-  if (cache && cache.key === key) return cache.index;
+  if (cache && cache.key === key && cache.page === pageDocument()) return cache.index;
 
   const index: CssIndex = { rules: [], known: new Set(), layerRank: new Map(), tailwind: false };
   let order = 0;
@@ -110,7 +118,7 @@ export function cssIndex(): CssIndex {
 
   const visit = (list: CSSRuleList, layer: string | null, inactive: boolean, nested: boolean) => {
     for (const rule of Array.from(list)) {
-      if (rule instanceof CSSStyleRule) {
+      if (isStyleRule(rule)) {
         const selector = rule.selectorText;
         for (const name of selectorClasses(selector)) index.known.add(name);
         if (!index.tailwind && (layer === "utilities" || rule.style.getPropertyValue("--tw-shadow") || selector.includes("--tw"))) {
@@ -125,14 +133,14 @@ export function cssIndex(): CssIndex {
         });
         // CSS nesting: Tailwind v4 writes variants as `.hover\:x { &:hover { … } }`.
         if (rule.cssRules?.length) visit(rule.cssRules, layer, inactive, true);
-      } else if (typeof CSSLayerBlockRule !== "undefined" && rule instanceof CSSLayerBlockRule) {
+      } else if (isLayerBlock(rule)) {
         const name = layer ? `${layer}.${rule.name}` : rule.name;
         declareLayer(name);
         if (name === "utilities") index.tailwind = true;
         visit(rule.cssRules, name, inactive, nested);
-      } else if (typeof CSSLayerStatementRule !== "undefined" && rule instanceof CSSLayerStatementRule) {
+      } else if (isLayerStatement(rule)) {
         rule.nameList.forEach((n) => declareLayer(layer ? `${layer}.${n}` : n));
-      } else if (rule instanceof CSSImportRule) {
+      } else if (isImport(rule)) {
         const name = rule.layerName ?? null;
         if (name) declareLayer(name);
         try {
@@ -146,9 +154,9 @@ export function cssIndex(): CssIndex {
     }
   };
 
-  for (const sheet of Array.from(document.styleSheets)) {
+  for (const sheet of Array.from(pageDocument().styleSheets)) {
     // Dev Mode's own styles on the page (its cursor, Freeze) aren't the app's.
-    if (sheet.disabled || (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute(POINT_EDIT.styleAttr))) continue;
+    if (sheet.disabled || (isElement(sheet.ownerNode) && sheet.ownerNode.hasAttribute(POINT_EDIT.styleAttr))) continue;
     try {
       visit(sheet.cssRules, null, false, false);
     } catch {
@@ -156,7 +164,7 @@ export function cssIndex(): CssIndex {
     }
   }
 
-  cache = { key, index };
+  cache = { key, page: pageDocument(), index };
   return index;
 }
 
@@ -211,7 +219,7 @@ export function ruleOrigin(rule: CSSRule): string {
   let sheet = rule.parentStyleSheet;
   while (sheet?.ownerRule?.parentStyleSheet) sheet = sheet.ownerRule.parentStyleSheet;
   const owner = sheet?.ownerNode;
-  const devId = owner instanceof Element ? owner.getAttribute("data-vite-dev-id") : null;
+  const devId = isElement(owner) ? owner.getAttribute("data-vite-dev-id") : null;
   const path = devId ?? sheet?.href ?? null;
   if (!path) return "a <style> tag";
   return path.split("?")[0].split("/").pop() || path;

@@ -54,9 +54,10 @@ function variablesFor(el: Element): (property: string, to: string) => string[] {
   return (property, to) => {
     const kin = KIN.find(([p]) => p.test(property))?.[1];
     if (!kin) return [];
-    const probe = document.createElement("i");
+    const page = el.ownerDocument;
+    const probe = page.createElement("i");
     probe.style.display = "none";
-    document.body.append(probe);
+    page.body.append(probe);
     const now = () => getComputedStyle(probe).getPropertyValue(property);
     const unset = now();
     const comes = new Map<string, string>();

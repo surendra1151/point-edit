@@ -8,6 +8,8 @@
  * copy their current pixels. No screenshots and no extra libraries.
  */
 
+import { isElement, isFramed, isKind, pageDocument, pageWindow } from "./page";
+
 const MAX_NODES = 2500;
 /** Text styles a component gets from what's around it, pinned as the page computed them. */
 const INHERITED = [
@@ -28,7 +30,7 @@ const INHERITED = [
   "color-scheme",
 ];
 
-let cache: { key: string; sheet: CSSStyleSheet } | null = null;
+let cache: { key: string; page: Document; sheet: CSSStyleSheet } | null = null;
 
 const THUMB_CSS = `:host { display: block; overflow: hidden; pointer-events: none; }
 *, *::before, *::after { animation-play-state: paused !important; transition: none !important; pointer-events: none !important; }`;
@@ -74,7 +76,9 @@ function shell(el: Element, display: string): HTMLElement | SVGElement {
     if (/^on/i.test(name) || name.startsWith("data-pe-") || name === "src") copy.removeAttribute(name);
     else if (special) copy.setAttribute(name, value);
   }
-  if (el === document.documentElement) copy.setAttribute(ROOT_ATTR, "");
+  if (el === el.ownerDocument.documentElement) copy.setAttribute(ROOT_ATTR, "");
+  const inline = copy.getAttribute("style");
+  if (inline) copy.setAttribute("style", sized(inline));
   copy.style?.setProperty("display", display, "important");
   return copy;
 }
@@ -126,13 +130,14 @@ type Box = { left: number; top: number; width: number; height: number };
 function anchorBox(el: Element): Box {
   let at = el.parentElement;
   while (at && !anchors(at)) at = at.parentElement;
-  if (at && at !== document.documentElement) {
+  if (at && at !== el.ownerDocument.documentElement) {
     const r = at.getBoundingClientRect();
     const h: Partial<HTMLElement> = at as HTMLElement;
     return { left: r.left + (h.clientLeft ?? 0), top: r.top + (h.clientTop ?? 0), width: h.clientWidth || r.width, height: h.clientHeight || r.height };
   }
-  const r = document.documentElement.getBoundingClientRect();
-  return { left: r.left, top: r.top, width: document.documentElement.clientWidth, height: window.innerHeight };
+  const { documentElement: html, defaultView } = el.ownerDocument;
+  const r = html.getBoundingClientRect();
+  return { left: r.left, top: r.top, width: html.clientWidth, height: (defaultView ?? window).innerHeight };
 }
 
 /** Its size before the page scales it; `rect` keeps the fraction that text needs to wrap the same. */
@@ -148,11 +153,11 @@ function layoutSize(el: Element, rect: DOMRect): { width: number; height: number
  * end when it's one that ends; those the page has finished with are dropped.
  */
 function matchAnimations(sources: Element[], copies: Element[]) {
-  const name = (a: Animation) => (a instanceof CSSAnimation ? a.animationName : null);
+  const name = (a: Animation) => (isKind(a, "CSSAnimation") ? (a as CSSAnimation).animationName : null);
   const pseudo = (a: Animation) => (a.effect as KeyframeEffect | null)?.pseudoElement ?? "";
   sources[0].getAnimations?.({ subtree: true }).forEach((a) => {
     // From a script (Motion, the Web Animations API): the copy has no animation, only what it shows.
-    if (a instanceof CSSAnimation || a instanceof CSSTransition || pseudo(a)) return;
+    if (isKind(a, "CSSAnimation") || isKind(a, "CSSTransition") || pseudo(a)) return;
     const effect = a.effect as KeyframeEffect | null;
     const copy = copies[sources.indexOf(effect?.target as Element)] as HTMLElement | undefined;
     if (!copy?.style || !effect?.target) return;
@@ -179,7 +184,7 @@ function matchAnimations(sources: Element[], copies: Element[]) {
     const end = source?.effect?.getComputedTiming().endTime;
     try {
       if (!source) copy.cancel();
-      else if (source.timeline && !(source.timeline instanceof DocumentTimeline)) {
+      else if (source.timeline && !isKind(source.timeline, "DocumentTimeline")) {
         // Driven by scrolling, which a copy doesn't do.
         const { target } = copy.effect as KeyframeEffect;
         const now = getComputedStyle((source.effect as KeyframeEffect).target as Element, pseudo(source) || null);
@@ -194,34 +199,55 @@ function matchAnimations(sources: Element[], copies: Element[]) {
   }
 }
 
+const VIEW_UNIT = /(?<![\w.#-])([-+]?(?:\d+\.?\d*|\.\d+))(?:[sdl]?v(w|h|i|b|min|max)|(rem))\b/g;
+
+/** Sizes that go by the page's own width, height or text size, in pixels: the copy is drawn on another page. */
+export function sized(css: string): string {
+  if (!isFramed()) return css;
+  const { innerWidth: w, innerHeight: h } = pageWindow();
+  const of: Record<string, number> = { w, i: w, h, b: h, min: Math.min(w, h), max: Math.max(w, h) };
+  const rem = Number.parseFloat(getComputedStyle(pageDocument().documentElement).fontSize);
+  const same = rem === Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return css.replace(VIEW_UNIT, (all, n: string, view?: string) => (view ? `${(Number(n) * of[view]) / 100}px` : same ? all : `${Number(n) * rem}px`));
+}
+
 function ruleText(rule: CSSRule, properties: string[]): string {
-  if (rule instanceof CSSStyleRule) {
-    const nested = rule.cssRules?.length ? [...rule.cssRules].map((r) => ruleText(r, properties)).join("") : "";
-    return `${hostSelector(rule.selectorText)}{${rule.style.cssText}${nested}}`;
+  if (isKind(rule, "CSSStyleRule")) {
+    const { cssRules, selectorText, style } = rule as CSSStyleRule;
+    const nested = cssRules?.length ? [...cssRules].map((r) => ruleText(r, properties)).join("") : "";
+    return `${hostSelector(selectorText)}{${sized(style.cssText)}${nested}}`;
   }
-  if (rule instanceof CSSImportRule) {
+  if (isKind(rule, "CSSImportRule")) {
     try {
-      return [...(rule.styleSheet?.cssRules ?? [])].map((r) => ruleText(r, properties)).join("");
+      return [...((rule as CSSImportRule).styleSheet?.cssRules ?? [])].map((r) => ruleText(r, properties)).join("");
     } catch {
       return "";
     }
   }
   // @property doesn't apply inside shadow roots; keep its initial value as a plain declaration instead.
-  if (typeof CSSPropertyRule !== "undefined" && rule instanceof CSSPropertyRule) {
-    if (rule.initialValue != null) properties.push(`${rule.name}:${rule.initialValue}`);
+  if (isKind(rule, "CSSPropertyRule")) {
+    const { name, initialValue } = rule as CSSPropertyRule;
+    if (initialValue != null) properties.push(`${name}:${sized(initialValue)}`);
     return "";
   }
-  if (rule instanceof CSSGroupingRule) {
-    const prelude = rule.cssText.slice(0, rule.cssText.indexOf("{"));
-    return `${prelude}{${[...rule.cssRules].map((r) => ruleText(r, properties)).join("")}}`;
+  const { cssRules, media } = rule as CSSMediaRule;
+  // Keyframes are read as they are: their steps aren't rules of their own.
+  if (cssRules && !isKind(rule, "CSSKeyframesRule")) {
+    const inside = () => [...cssRules].map((r) => ruleText(r, properties)).join("");
+    // The copy is drawn on a page of another width, so its answer isn't the one that counts.
+    if (isFramed() && isKind(rule, "CSSMediaRule")) return pageWindow().matchMedia(media.mediaText).matches ? inside() : "";
+    return `${rule.cssText.slice(0, rule.cssText.indexOf("{"))}{${inside()}}`;
   }
-  return rule.cssText;
+  // Styles after a nested rule are a rule of their own, without a selector.
+  return sized(rule.cssText);
 }
 
 /** The page's CSS as one sheet that works inside a shadow root. Rebuilt when the page's styles change. */
 export function pageSheet(): CSSStyleSheet {
-  const sheets = [...document.styleSheets];
-  const key = sheets
+  const page = pageDocument();
+  const sheets = [...page.styleSheets];
+  const { innerWidth, innerHeight } = pageWindow();
+  const key = (isFramed() ? `${innerWidth}x${innerHeight}|` : "") + sheets
     .map((s) => {
       try {
         return `${s.href ?? "inline"}:${s.cssRules.length}`;
@@ -230,12 +256,12 @@ export function pageSheet(): CSSStyleSheet {
       }
     })
     .join("|");
-  if (cache?.key === key) return cache.sheet;
+  if (cache?.key === key && cache.page === page) return cache.sheet;
 
   const properties: string[] = [];
   const parts: string[] = [];
   for (const sheet of sheets) {
-    if (sheet.ownerNode instanceof Element && sheet.ownerNode.id === "point-edit-freeze") continue;
+    if (isElement(sheet.ownerNode) && sheet.ownerNode.id === "point-edit-freeze") continue;
     try {
       for (const rule of sheet.cssRules) parts.push(ruleText(rule, properties));
     } catch {
@@ -246,7 +272,7 @@ export function pageSheet(): CSSStyleSheet {
   const defaults = properties.length ? `@layer point-edit-defaults{*,::before,::after,::backdrop{${properties.join(";")}}}` : "";
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(defaults + parts.join("\n"));
-  cache = { key, sheet };
+  cache = { key, page, sheet };
   return sheet;
 }
 
@@ -302,7 +328,7 @@ export function drawSnapshot(host: HTMLElement, el: Element, maxWidth: number, m
     ["max-height", "none"],
     ["display", computed.display.startsWith("inline") ? "inline-block" : computed.display],
   ];
-  if (el === document.documentElement) clone.setAttribute(ROOT_ATTR, "");
+  if (el === el.ownerDocument.documentElement) clone.setAttribute(ROOT_ATTR, "");
   if (clone.style) fixed.forEach(([p, v]) => clone.style.setProperty(p, v, "important"));
 
   // Canvases copy what they show right now; form fields keep their typed values.
@@ -310,15 +336,24 @@ export function drawSnapshot(host: HTMLElement, el: Element, maxWidth: number, m
   const copies = [clone, ...clone.querySelectorAll("*")];
   sources.forEach((source, i) => {
     const copy = copies[i];
-    if (source instanceof HTMLCanvasElement && copy instanceof HTMLCanvasElement) {
+    if (source.localName === "canvas") {
       try {
-        copy.getContext("2d")?.drawImage(source, 0, 0);
+        (copy as HTMLCanvasElement).getContext("2d")?.drawImage(source as HTMLCanvasElement, 0, 0);
       } catch {
         /* a tainted or lost context leaves it blank */
       }
-    } else if ((source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement) && copy instanceof HTMLElement) {
-      copy.setAttribute("value", source.value);
+    } else if (source.localName === "input" || source.localName === "textarea") {
+      copy.setAttribute("value", (source as HTMLInputElement).value);
     }
+    if (!isFramed()) return;
+    // Where it's drawn, the width would pick another picture.
+    if (source.localName === "img" && (source as HTMLImageElement).currentSrc) {
+      copy.removeAttribute("srcset");
+      copy.removeAttribute("loading");
+      copy.setAttribute("src", (source as HTMLImageElement).currentSrc);
+    } else if (source.localName === "source" && source.parentElement?.localName === "picture") copy.removeAttribute("srcset");
+    const inline = copy.getAttribute("style");
+    if (inline && inline !== sized(inline)) copy.setAttribute("style", sized(inline));
   });
 
   // To the size it has on screen: it may be scaled there already.

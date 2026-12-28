@@ -13,11 +13,13 @@ import {
   queryTagged,
   scopes,
   sourceOf,
+  twinOf,
 } from "../inspect/componentInfo";
 import { isRedo, isTyping, onKeyDown } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
 import { drawnBy, markNow, watchNotes, wholeOf } from "../inspect/notes";
 import { readSaved, save } from "../inspect/storage";
+import { onPageChange } from "../inspect/page";
 import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
 import { holdKeys } from "../inspect/shield";
@@ -251,6 +253,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const previewRef = useRef(preview);
   previewRef.current = preview;
   const selected = selection?.el ?? null;
+  const latest = useRef({ selection, changes });
+  latest.current = { selection, changes };
   // A "Select …" button that unmounts never fires mouseleave, so drop its highlight on any reselect.
   useEffect(() => setDiagHover(null), [selected]);
 
@@ -290,6 +294,32 @@ export default function PointEditOverlay({ onExit }: Props) {
   // Elements a component library draws get their source from React's tree. The first look comes before anything here reads the page.
   useState(() => markNow(scopes()));
   useLayoutEffect(() => watchNotes(scopes), []);
+
+  // Another page to look at, such as the one as a phone shows it: the selection and the changes on it go along.
+  useEffect(
+    () =>
+      onPageChange(() => {
+        const { selection: was } = latest.current;
+        const twin = was && twinOf(was.el);
+        const on = latest.current.changes.filter((c) => c.peId && c.applied.applied);
+        [...on].reverse().forEach((c) => c.applied.revert());
+        return () => {
+          const el = twin?.() ?? null;
+          if (was) setSelection(el && { el, group: groupOf(el), scope: was.scope });
+          setHovered(null);
+          if (!on.length) return;
+          void ensureCss(on.flatMap((c) => addedClasses(c.patch)));
+          const now = new Map(
+            on.map((c) => {
+              const all = instancesOf(c.peId!);
+              return [c.id, applyPatch(c.patch, c.scope === "component" ? all : all.slice(c.instanceIndex, c.instanceIndex + 1))];
+            }),
+          );
+          setChanges((list) => list.map((c) => (now.has(c.id) ? { ...c, applied: now.get(c.id)! } : c)));
+        };
+      }),
+    [],
+  );
 
   // Pointer capture. Events from inside the shadow root are retargeted to the
   // shadow host, which carries [data-pe-overlay], so isOverlayNode() skips them.

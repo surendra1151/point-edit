@@ -9,6 +9,7 @@ import { reopensForEdit, rememberOpen } from "./overlay/editing";
 import { isTyping, onKeyDown } from "./inspect/events";
 import { shieldEvents } from "./inspect/shield";
 import { save } from "./inspect/storage";
+import { inPreviewFrame } from "./inspect/page";
 
 // The overlay is its own chunk: visitors who never open Dev Mode download none of it.
 const PointEditOverlay = later(() => import("./overlay/PointEditOverlay"));
@@ -171,9 +172,13 @@ function useAccess(enabled: boolean): boolean {
  */
 export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, enabled: wanted }: PointEditProps) {
   // The Vite plugin says whether Dev Mode is on here (dev server, `production`, the team).
-  const enabled = useAccess(wanted ?? runtimeConfig().enabled ?? onDevServer());
+  // In Dev Mode's own frame, the one around it does the work.
+  const enabled = useAccess(!inPreviewFrame() && (wanted ?? runtimeConfig().enabled ?? onDevServer()));
   const [active, setActive] = useState(() => openedByUrl() || reopensForEdit());
-  useEffect(() => rememberOpen(active), [active]);
+  useEffect(() => {
+    // The frame shares what the tab remembers.
+    if (!inPreviewFrame()) rememberOpen(active);
+  }, [active]);
   const mount = useShadowMount(enabled);
   const toggle = useCallback(() => setActive((v) => !v), []);
 

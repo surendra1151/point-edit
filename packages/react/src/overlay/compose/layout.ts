@@ -1,3 +1,4 @@
+import { isHtml, pageDocument, pageWindow } from "../../inspect/page";
 import type { ComposeLayout, PlacePosition } from "@point-edit/core";
 
 const seen = (color: string) => color && color !== "transparent" && !/^rgba\(.*,\s*0\)$|\/ 0\)$/.test(color);
@@ -13,7 +14,7 @@ const KINDS: [string, string][] = [
 function looksNow(): { of: string; css: Record<string, string> }[] {
   return KINDS.flatMap(([of, selector]) => {
     const seenLooks = new Map<string, { css: Record<string, string>; n: number }>();
-    for (const el of [...document.querySelectorAll<HTMLElement>(selector)].slice(0, 60)) {
+    for (const el of [...pageDocument().querySelectorAll<HTMLElement>(selector)].slice(0, 60)) {
       if (!el.offsetWidth || !el.offsetHeight) continue;
       const s = getComputedStyle(el);
       const edge = Number.parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== "none" && seen(s.borderTopColor);
@@ -41,12 +42,12 @@ export function layoutAt(el: Element, position: PlacePosition, labelOf: (el: Ele
   let box = inside ? el : el.parentElement;
   // Has no box of its own: what's around it lays out its children.
   while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
-  if (!(box instanceof HTMLElement) || !box.clientWidth) return undefined;
+  if (!isHtml(box) || !box.clientWidth) return undefined;
   const css = getComputedStyle(box);
   const px = (v: string) => Number.parseFloat(v) || 0;
   const flow = /grid/.test(css.display) ? "grid" : /flex/.test(css.display) && !css.flexDirection.startsWith("column") ? "row" : "column";
   const room = box.clientWidth - px(css.paddingLeft) - px(css.paddingRight);
-  const own = el instanceof HTMLElement ? el.offsetWidth : 0;
+  const own = isHtml(el) ? el.offsetWidth : 0;
   let from: Element | null = box;
   while (from && !seen(getComputedStyle(from).backgroundColor)) from = from.parentElement;
   const around = inside ? [...el.children] : [el, el.previousElementSibling, el.nextElementSibling];
@@ -54,14 +55,14 @@ export function layoutAt(el: Element, position: PlacePosition, labelOf: (el: Ele
   return {
     // Side by side it gets a share, about what its neighbour has.
     width: Math.round(flow === "column" || inside || !own ? room : own),
-    screen: window.innerWidth,
+    screen: pageWindow().innerWidth,
     flow,
     gap: Math.round(px(flow === "column" ? css.rowGap : css.columnGap)),
     ...(from && { background: getComputedStyle(from).backgroundColor }),
     color: css.color,
     ...(looks.length && { looks }),
     beside: around
-      .filter((e): e is HTMLElement => e instanceof HTMLElement && e.offsetWidth > 0)
+      .filter((e): e is HTMLElement => isHtml(e) && e.offsetWidth > 0)
       .slice(0, 4)
       .map((e) => ({ label: labelOf(e) ?? e.tagName.toLowerCase(), width: e.offsetWidth, height: e.offsetHeight })),
   };

@@ -1,3 +1,4 @@
+import { pageDocument } from "./page";
 import { createElement, type ElementType, type ReactNode } from "react";
 import { POINT_EDIT } from "../config";
 import { drawnBy } from "./notes";
@@ -28,7 +29,7 @@ function above(el: Element): Provider[] {
  * contexts, such as a table's or a form field's, are around a few elements; the app's are around nearly all.
  */
 function aroundMost(): Provider[] {
-  const found = [...document.body.querySelectorAll("*")].map(above).filter((p) => p.length).slice(0, SAMPLE);
+  const found = [...pageDocument().body.querySelectorAll("*")].map(above).filter((p) => p.length).slice(0, SAMPLE);
   const count = new Map<ElementType, number>();
   for (const list of found) for (const type of new Set(list.map((p) => p.type))) count.set(type, (count.get(type) ?? 0) + 1);
   const wide = found.map((list) => list.filter((p) => count.get(p.type)! > found.length * 0.6));
@@ -39,7 +40,7 @@ function aroundMost(): Provider[] {
 export function withPageContext(children: ReactNode): ReactNode {
   // Some providers wrap only part of the page: take the element that has the most.
   let most: Provider[] = [];
-  for (const el of [...document.querySelectorAll(`[${POINT_EDIT.attr}]`)].filter((el) => !drawnBy(el)).slice(0, SAMPLE)) {
+  for (const el of [...pageDocument().querySelectorAll(`[${POINT_EDIT.attr}]`)].filter((el) => !drawnBy(el)).slice(0, SAMPLE)) {
     const found = above(el);
     if (found.length > most.length) most = found;
   }

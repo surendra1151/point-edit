@@ -1,3 +1,4 @@
+import { pageDocument } from "../inspect/page";
 import type { WordsFound, WordsRequest, WordsResponse } from "@point-edit/core";
 import { valuesIn } from "@point-edit/core";
 import { runtimeConfig } from "../config";
@@ -41,7 +42,7 @@ export async function findWords(el: Element, shown: string): Promise<{ found?: W
   }
   const around = componentChain(el).reverse().map((c) => c.source.file);
   const { file, line, column } = source;
-  const r = await askWords<"find">({ action: "find", file, line, column, shown, around: [...new Set(around)].filter((f) => f !== file), page: [...page], lang: document.documentElement.lang });
+  const r = await askWords<"find">({ action: "find", file, line, column, shown, around: [...new Set(around)].filter((f) => f !== file), page: [...page], lang: pageDocument().documentElement.lang });
   return r.ok ? { found: r.found, why: r.why } : { why: r.error };
 }
 

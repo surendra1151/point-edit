@@ -1,5 +1,6 @@
 import { POINT_EDIT } from "../config";
 import { isMore } from "./notes";
+import { isElement, pageDocument } from "./page";
 
 export type SourceLocation = {
   id: string;
@@ -25,7 +26,7 @@ export function parsePeId(id: string | null | undefined): SourceLocation | null 
 export const fileName = (file: string) => file.split("/").pop() ?? file;
 
 export function isOverlayNode(node: EventTarget | null): boolean {
-  return node instanceof Element && node.closest(`[${POINT_EDIT.overlayAttr}]`) !== null;
+  return isElement(node) && node.closest(`[${POINT_EDIT.overlayAttr}]`) !== null;
 }
 
 export function sourceOf(el: Element): SourceLocation | null {
@@ -70,7 +71,7 @@ export function componentChain(el: Element): ChainEntry[] {
 export const draftRoots = new Set<ShadowRoot>();
 
 /** The page, and each draft shown at full size. */
-export const scopes = (): (Document | ShadowRoot)[] => [document, ...draftRoots];
+export const scopes = (): (Document | ShadowRoot)[] => [pageDocument(), ...draftRoots];
 
 /** Tagged elements on the page, and in an open draft. */
 export function queryTagged(id?: string): Element[] {
@@ -81,12 +82,27 @@ export function queryTagged(id?: string): Element[] {
 /** Every element rendered from the same JSX line (e.g. each card in a .map()), once per copy. */
 export const instancesOf = (id: string): Element[] => queryTagged(id).filter((el) => !isMore(el));
 
+/** Finds an element of the page again on another one of the same app, such as the one in a frame. Call the answer once that's looked at. */
+export function twinOf(el: Element): () => Element | null {
+  const from = pageDocument();
+  if (el.ownerDocument !== from || el.getRootNode() !== from) return () => (el.isConnected ? el : null);
+  if (el === from.body) return () => pageDocument().body;
+  const own = el.closest(`[${POINT_EDIT.attr}]`);
+  if (!own) return () => null;
+  const all = `[${POINT_EDIT.attr}="${CSS.escape(own.getAttribute(POINT_EDIT.attr)!)}"]`;
+  const nth = [...from.querySelectorAll(all)].indexOf(own);
+  // A library's piece, by its place in the tagged element around it.
+  const way: number[] = [];
+  for (let at = el; at !== own; at = at.parentElement!) way.unshift([...at.parentElement!.children].indexOf(at));
+  return () => way.reduce<Element | null>((at, i) => at?.children[i] ?? null, pageDocument().querySelectorAll(all)[nth] ?? null);
+}
+
 /** The draft an element belongs to, when it's in a draft's preview. */
 export const draftIdOf = (file: string | undefined) => /(?:^|\/)\.point-edit\/drafts\/([\w-]+)\.[jt]sx$/.exec(file ?? "")?.[1];
 
 export function parentTarget(el: Element): Element | null {
   const parent = el.parentElement;
-  return parent && parent !== document.documentElement ? parent : null;
+  return parent && parent !== parent.ownerDocument.documentElement ? parent : null;
 }
 
 export function childTarget(el: Element): Element | null {
@@ -169,7 +185,7 @@ export function listedIn(el: Element): { root: Element; index: number; key: stri
   let root = el;
   let fiber = fiberOf(el);
   for (let depth = 0; fiber && depth < 200; depth++, fiber = fiber.return) {
-    if (typeof fiber.type === "string" && fiber.stateNode instanceof Element) root = fiber.stateNode;
+    if (typeof fiber.type === "string" && isElement(fiber.stateNode)) root = fiber.stateNode;
     if (fiber.key != null) return sourceOf(root) ? { root, index: currentOf(fiber).index, key: fiber.key } : null;
   }
   return null;

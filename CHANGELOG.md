@@ -60,6 +60,14 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Browser tab title:** set it for a new page or one you have, written the way your app does it, else with React 19's `<title>`.
 - **Delete a page** with its route, its menu links and its file, after a warning that lists what leads to it. Other links can point to another page.
 
+### Screen sizes
+
+- **Desktop, Tablet and Phone** in the canvas toolbar show your app at that width, or at any width you type. It's loaded in a frame that really is that wide, so size rules in your styles and in your code both apply.
+- **Your app's own layouts** are listed by the widths where its styles change.
+- Editing, adding, moving and undo work the same there. Changes apply to all sizes, and a label says so.
+- What's selected and what's previewed go along to another size, and the size stays after a reload.
+- An app that can't be opened in a frame, or that opens another page there, says so.
+
 ### Other changes
 
 - What was undone can still be put back after the page reloads.

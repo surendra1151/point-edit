@@ -1,4 +1,5 @@
 import { POINT_EDIT } from "../config";
+import { onPageChange, pageDocument, pageWindow } from "./page";
 /**
  * Freeze: stop the page moving so moving elements can be selected and compared.
  *
@@ -21,7 +22,7 @@ const FREEZE_CSS = `*, *::before, *::after {
   caret-color: transparent !important;
 }`;
 
-type Native = { raf: typeof requestAnimationFrame; cancel: typeof cancelAnimationFrame };
+type Native = { win: Window; raf: typeof requestAnimationFrame; cancel: typeof cancelAnimationFrame };
 
 let paused: Animation[] = [];
 let media: HTMLMediaElement[] = [];
@@ -32,52 +33,54 @@ let nextId = 1_000_000_000;
 
 /** requestAnimationFrame that keeps working while the page is frozen. For the overlay's own drawing. */
 export const frame = (cb: FrameRequestCallback): number =>
-  native ? native.raf.call(window, cb) : requestAnimationFrame(cb);
+  native?.win === window ? native.raf.call(window, cb) : requestAnimationFrame(cb);
 
-export const cancelFrame = (id: number): void => (native ? native.cancel.call(window, id) : cancelAnimationFrame(id));
+export const cancelFrame = (id: number): void => (native?.win === window ? native.cancel.call(window, id) : cancelAnimationFrame(id));
 
 export function isFrozen(): boolean {
-  return document.getElementById(STYLE_ID) !== null;
+  return pageDocument().getElementById(STYLE_ID) !== null;
 }
 
 function holdFrames() {
-  native = { raf: window.requestAnimationFrame, cancel: window.cancelAnimationFrame };
-  window.requestAnimationFrame = (cb) => {
+  const win = pageWindow();
+  native = { win, raf: win.requestAnimationFrame, cancel: win.cancelAnimationFrame };
+  win.requestAnimationFrame = (cb) => {
     const id = nextId++;
     held.set(id, cb);
     return id;
   };
-  window.cancelAnimationFrame = (id) => {
-    if (!held.delete(id)) native?.cancel.call(window, id);
+  win.cancelAnimationFrame = (id) => {
+    if (!held.delete(id)) native?.cancel.call(win, id);
   };
 }
 
 function releaseFrames() {
   if (!native) return;
-  const { raf, cancel } = native;
-  window.requestAnimationFrame = raf;
-  window.cancelAnimationFrame = cancel;
+  const { win, raf, cancel } = native;
+  win.requestAnimationFrame = raf;
+  win.cancelAnimationFrame = cancel;
   native = null;
   const callbacks = [...held.values()];
   held = new Map();
-  callbacks.forEach((cb) => raf.call(window, cb));
+  callbacks.forEach((cb) => raf.call(win, cb));
 }
 
 export function setFrozen(frozen: boolean): void {
   if (frozen === isFrozen()) return;
+  const page = pageDocument();
   if (frozen) {
-    const style = document.createElement("style");
+    const style = page.createElement("style");
     style.setAttribute(POINT_EDIT.styleAttr, "");
     style.id = STYLE_ID;
     style.textContent = FREEZE_CSS;
-    document.head.appendChild(style);
-    paused = (document.getAnimations?.() ?? []).filter((a) => a.playState === "running");
+    page.head.appendChild(style);
+    paused = (page.getAnimations?.() ?? []).filter((a) => a.playState === "running");
     paused.forEach((a) => a.pause());
-    media = [...document.querySelectorAll<HTMLMediaElement>("video, audio")].filter((m) => !m.paused);
+    media = [...page.querySelectorAll<HTMLMediaElement>("video, audio")].filter((m) => !m.paused);
     media.forEach((m) => m.pause());
     holdFrames();
   } else {
-    document.getElementById(STYLE_ID)?.remove();
+    page.getElementById(STYLE_ID)?.remove();
     paused.forEach((a) => {
       // An animation removed while frozen throws on play(); it no longer matters.
       try {
@@ -92,3 +95,10 @@ export function setFrozen(frozen: boolean): void {
     releaseFrames();
   }
 }
+
+// The page looked at next is as still as the one before it.
+onPageChange(() => {
+  if (!isFrozen()) return;
+  setFrozen(false);
+  return () => setFrozen(true);
+});

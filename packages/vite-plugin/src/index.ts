@@ -581,6 +581,7 @@ const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\
  * open in this tab, the page says what it's waiting for until Dev Mode is back. Runs before the app.
  */
 const LOADING_NOTE = `(function(){try{
+if(frameElement&&frameElement.hasAttribute("data-pe-frame"))return;
 if(!new URLSearchParams(location.search).has("pointedit")&&!(sessionStorage.getItem("pe:open")==="1"&&((performance.getEntriesByType("navigation")[0]||{}).type==="reload"||sessionStorage.getItem("pe:going"))))return;
 var from=Date.now(),loaded=0,note=null;
 var timer=setInterval(function(){

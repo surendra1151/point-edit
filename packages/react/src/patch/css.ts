@@ -1,3 +1,4 @@
+import { isKind, pageDocument } from "../inspect/page";
 import { runtimeConfig } from "../config";
 
 /**
@@ -14,8 +15,8 @@ function knownClasses(): Set<string> {
   const known = new Set<string>();
   const visit = (rules: CSSRuleList) => {
     for (const rule of Array.from(rules)) {
-      if (rule instanceof CSSStyleRule) {
-        for (const match of rule.selectorText.matchAll(/\.((?:\\.|[^\s.:#[\],>+~()])+)/g)) {
+      if (isKind(rule, "CSSStyleRule")) {
+        for (const match of (rule as CSSStyleRule).selectorText.matchAll(/\.((?:\\.|[^\s.:#[\],>+~()])+)/g)) {
           // Selectors are escaped (`.hover\:shadow-md`); compare against the raw class name.
           known.add(match[1].replace(/\\(.)/g, "$1"));
         }
@@ -23,7 +24,7 @@ function knownClasses(): Set<string> {
       if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) visit((rule as CSSGroupingRule).cssRules);
     }
   };
-  for (const sheet of Array.from(document.styleSheets)) {
+  for (const sheet of Array.from(pageDocument().styleSheets)) {
     try {
       visit(sheet.cssRules);
     } catch {
@@ -55,11 +56,12 @@ export async function ensureCss(classes: string[]): Promise<string[]> {
     });
     const { css } = (await res.json()) as { css: string | null };
     if (!css) return missing;
-    let style = document.getElementById(STYLE_ID);
+    const page = pageDocument();
+    let style = page.getElementById(STYLE_ID);
     if (!style) {
-      style = document.createElement("style");
+      style = page.createElement("style");
       style.id = STYLE_ID;
-      document.head.appendChild(style);
+      page.head.appendChild(style);
     }
     // The compiler returns CSS for every class requested so far, so replace rather than append.
     style.textContent = css;

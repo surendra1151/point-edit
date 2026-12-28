@@ -1,3 +1,4 @@
+import { pageDocument, pageWindow } from "../../inspect/page";
 import { SHOWN_KEY, type ReachablePart } from "@point-edit/core";
 import { POINT_EDIT } from "../../config";
 import { ask } from "../editing";
@@ -23,7 +24,7 @@ export async function showOnly(what: { part: ReachablePart; others: ReachablePar
   if (!what && !before) return;
   style?.remove();
   style = null;
-  const world = globalThis as Record<string, unknown>;
+  const world = pageWindow() as unknown as Record<string, unknown>;
   if (!what) {
     file = null;
     delete world[SHOWN_KEY];
@@ -34,9 +35,9 @@ export async function showOnly(what: { part: ReachablePart; others: ReachablePar
     const hides = part.preview?.hides ?? [];
     world[SHOWN_KEY] = { ...(hides.length && Object.fromEntries(others.map((o) => [keyOf(o.at), false]))), [keyOf(part.at)]: true };
     if (hides.length) {
-      style = document.createElement("style");
+      style = pageDocument().createElement("style");
       style.textContent = hides.map((h) => `[${POINT_EDIT.attr}^="${CSS.escape(keyOf(h))}:"]{display:none!important}`).join("");
-      document.head.append(style);
+      pageDocument().head.append(style);
     }
   }
   const now = JSON.stringify([world[SHOWN_KEY], file]);
