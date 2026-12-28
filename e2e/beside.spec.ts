@@ -89,6 +89,9 @@ test("a button dropped at the right of a heading goes next to it, and one undo t
 });
 
 test("an image to the left of a long text shares the width, and goes above it on a phone", async ({ page }) => {
+  // Asked for earlier, as any part tried before may have: it mustn't win over the app's md:flex-row.
+  const tried = await page.request.post("/__point-edit/css", { data: { classes: ["flex-col"] } });
+  expect(((await tried.json()) as { css: string }).css).toContain(".flex-col");
   await openFull(page, "Welcome");
   const p = await spot(page, SECTION, "p");
   await grab(page, tile(page, "Image"), p.x + 8, p.y + p.h / 2);
@@ -201,4 +204,24 @@ test("in a draft it works the same", async ({ page }) => {
   } finally {
     await post({ action: "discard", draftId: draft.id });
   }
+});
+
+test("CSS added for a class goes away once the app's own stylesheet has it", async ({ page }) => {
+  await page.goto("/?pointedit");
+  const file = path.resolve("packages/react/src/patch/css.ts");
+  const seen = await page.evaluate(async (url) => {
+    const { ensureCss } = (await import(url)) as { ensureCss: (classes: string[]) => Promise<string[]> };
+    const ours = () => document.getElementById("point-edit-utilities")!.textContent!;
+    const left = await ensureCss(["m-[13px]", "p-[13px]"]);
+    const before = ours();
+    // The change is saved, and the app's stylesheet follows.
+    const app = document.head.appendChild(document.createElement("style"));
+    app.textContent = ".m-\\[13px\\] { margin: 13px }";
+    for (let i = 0; i < 100 && ours() === before; i++) await new Promise((r) => setTimeout(r, 50));
+    return { left, before, after: ours() };
+  }, `/@fs${file}`);
+  expect(seen.left).toEqual([]);
+  expect(seen.before).toContain("margin: 13px");
+  expect(seen.after).not.toContain("margin: 13px");
+  expect(seen.after).toContain("padding: 13px");
 });

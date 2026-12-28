@@ -10,8 +10,8 @@ import { runtimeConfig } from "../config";
 const STYLE_ID = "point-edit-utilities";
 const requested = new Set<string>();
 
-/** Every class selector the page's readable stylesheets define. */
-function knownClasses(): Set<string> {
+/** Every class selector the page's readable stylesheets define; with `own` false, without the ones added here. */
+function knownClasses(own = true): Set<string> {
   const known = new Set<string>();
   const visit = (rules: CSSRuleList) => {
     for (const rule of Array.from(rules)) {
@@ -25,6 +25,7 @@ function knownClasses(): Set<string> {
     }
   };
   for (const sheet of Array.from(pageDocument().styleSheets)) {
+    if (!own && (sheet.ownerNode as Element | null)?.id === STYLE_ID) continue;
     try {
       visit(sheet.cssRules);
     } catch {
@@ -32,6 +33,39 @@ function knownClasses(): Set<string> {
     }
   }
   return known;
+}
+
+/** Compiles what's requested. False when that isn't possible. */
+async function inject(endpoint: string): Promise<boolean> {
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ classes: Array.from(requested) }),
+  });
+  const { css } = (await res.json()) as { css: string | null };
+  if (css == null) return false;
+  const page = pageDocument();
+  let style = page.getElementById(STYLE_ID);
+  if (!style) {
+    style = page.createElement("style");
+    style.id = STYLE_ID;
+    page.head.appendChild(style);
+    // Once the code has a class, the app's own CSS does too. Ours comes later on the page,
+    // so there it would win over the app's `md:` and `hover:` classes.
+    new MutationObserver(() => {
+      if (!requested.size) return;
+      const theirs = knownClasses(false);
+      const done = [...requested].filter((c) => theirs.has(c));
+      if (!done.length) return;
+      done.forEach((c) => requested.delete(c));
+      void inject(endpoint).catch(() => {});
+    }).observe(page.head, { childList: true, subtree: true, characterData: true });
+  }
+  // The compiler returns CSS for every class requested so far, so replace rather than append.
+  style.textContent = css;
+  // An open draft copies the page's CSS into its shadow root.
+  window.dispatchEvent(new Event("pe:css"));
+  return true;
 }
 
 /**
@@ -49,24 +83,7 @@ export async function ensureCss(classes: string[]): Promise<string[]> {
 
   missing.forEach((c) => requested.add(c));
   try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ classes: Array.from(requested) }),
-    });
-    const { css } = (await res.json()) as { css: string | null };
-    if (!css) return missing;
-    const page = pageDocument();
-    let style = page.getElementById(STYLE_ID);
-    if (!style) {
-      style = page.createElement("style");
-      style.id = STYLE_ID;
-      page.head.appendChild(style);
-    }
-    // The compiler returns CSS for every class requested so far, so replace rather than append.
-    style.textContent = css;
-    // An open draft copies the page's CSS into its shadow root.
-    window.dispatchEvent(new Event("pe:css"));
+    if (!(await inject(endpoint))) return missing;
   } catch {
     return missing;
   }

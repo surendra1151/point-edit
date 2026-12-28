@@ -102,6 +102,8 @@ describe("the app's theme", () => {
   it("falls back to Tailwind's own while the app's doesn't compile", async () => {
     write("src/theme.css", `@plugin "./missing.js";`);
     expect(await compileUtilities(["p-4"], root)).toContain(".p-4");
+    // Only what's asked for: what was asked before would override the app's own responsive classes.
+    expect(await compileUtilities(["m-2"], root)).not.toContain(".p-4");
   });
 
   it("clears a group with `initial`", () => {

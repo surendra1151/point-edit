@@ -77,6 +77,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 - Quick changes to one part add up, and no longer wait two seconds for each other or ask to select the part again.
 - The canvas picture follows when a change needs a Tailwind class your app didn't use before. It could keep the old look.
+- A Tailwind class tried earlier could override your app's responsive classes on the page, such as `flex-col` over `md:flex-row`. It no longer does.
 - What was undone can still be put back after the page reloads.
 - A reviewed change or an undo is no longer forgotten when the app reloads itself before the dev server answers.
 - A page loaded right after a change always has the new code.

@@ -19,9 +19,6 @@ type TailwindNode = { compile(css: string, options: { base: string; onDependency
 
 const DEFAULT_CSS = `@import "tailwindcss/theme.css" layer(theme);\n@import "tailwindcss/utilities.css" layer(utilities);`;
 
-/** One per project, and the stylesheet it was made from: a changed theme makes a new one. */
-const compilers = new Map<string, { entry: string; compiler: Promise<Compiler | null> }>();
-
 /** Words inside strings that look like Tailwind classes. What isn't one gets no CSS. */
 export function classCandidates(code: string): string[] {
   const out = new Set<string>();
@@ -52,22 +49,16 @@ async function loadCompiler(root: string, css: string, base = root): Promise<Com
 /**
  * CSS for the given utility classes, or null when the project has no Tailwind
  * v4 install. Unknown classes are simply left out of the output.
+ *
+ * A new compiler each time (a few milliseconds): one returns every class it
+ * was ever asked for. On the page those come after the app's own CSS, where an
+ * old `flex-col` would win over the app's `md:flex-row`.
  */
 export async function compileUtilities(classes: string[], root: string): Promise<string | null> {
   const { entry } = readAppTheme(root, true);
-  let cached = compilers.get(root);
-  if (cached?.entry !== entry) {
-    // A theme that doesn't compile (being edited, say) falls back to the defaults.
-    const compiler = loadCompiler(root, entry).catch(() => loadCompiler(root, DEFAULT_CSS).catch(() => null));
-    compilers.set(root, (cached = { entry, compiler }));
-  }
-  const compiler = await cached.compiler;
-  if (!compiler) {
-    // It may be installed while this runs.
-    compilers.delete(root);
-    return null;
-  }
-  return compiler.build(classes.filter(isClass));
+  // A theme that doesn't compile (being edited, say) falls back to the defaults.
+  const compiler = await loadCompiler(root, entry).catch(() => loadCompiler(root, DEFAULT_CSS).catch(() => null));
+  return compiler?.build(classes.filter(isClass)) ?? null;
 }
 
 const pages = new Map<string, { key: string; compiler: Promise<Compiler | null> }>();
