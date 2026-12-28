@@ -185,6 +185,12 @@ test("a library's parts are marked at a phone's width too, and the selection goe
   const at = `[data-pe-id*="Invite.tsx:${lineOf("Send invite")}:"]`;
   const inside = page.frameLocator("iframe[data-pe-frame]").locator(at).first();
   await expect(inside).toBeAttached();
+  // Its look is the library's own, so there are settings for it but no layout.
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("region", { name: "Layers" }).getByRole("treeitem", { name: /Send invite/ }).first().click();
+  await expect(page.getByRole("region", { name: "Screen sizes" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("region", { name: "Layout", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
   // Both pages keep their own marks while the size changes.
   await page.getByRole("button", { name: "Tablet", exact: true }).click();
   await expect(page.getByText("820 px · edits apply to all sizes")).toBeVisible();

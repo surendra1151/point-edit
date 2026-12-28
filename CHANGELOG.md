@@ -66,6 +66,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Your app's own layouts** are listed by the widths where its styles change.
 - Editing, adding, moving and undo work the same there. Changes apply to all sizes unless you choose one, and a label says which.
 - **One size only:** a part's width and height can change for Phone, Tablet or Desktop alone. It's saved as a normal Tailwind class such as `max-md:w-72`, by your own breakpoints, and every other size stays as it was.
+- **Layout** in the inspector changes padding, margin, gap, text size and alignment, rows and columns, and the number of columns of a grid. It lists your own theme's steps, for all sizes or one.
 - **Show or hide** a part per size. A hidden part stays in Layers with a mark.
 - Resizing a part that has a class such as `md:w-64` changes the class that counts at this size. It used to add one that was overruled.
 - What's selected and what's previewed go along to another size, and the size stays after a reload.
@@ -73,6 +74,7 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 ### Other changes
 
+- Quick changes to one part add up, and no longer wait two seconds for each other or ask to select the part again.
 - The canvas picture follows when a change needs a Tailwind class your app didn't use before. It could keep the old look.
 - What was undone can still be put back after the page reloads.
 - A reviewed change or an undo is no longer forgotten when the app reloads itself before the dev server answers.

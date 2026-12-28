@@ -10,6 +10,7 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 | --- | --- |
 | **Change text** | Double-click the words. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels. |
 | **Resize** | Drag an edge or corner. Sizes follow the Tailwind scale. |
+| **Change spacing, text size or arrangement** | Use [Layout](#layout) in the inspector. |
 | **Duplicate** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>D</kbd>. The copy goes right after it. |
 | **Delete** | <kbd>Delete</kbd> or <kbd>Backspace</kbd>. It asks first. |
 | **Rearrange** | Turn on **Move**, then drag the part to its new place, or drag it in [Layers](/guides/canvas#layers). |
@@ -44,7 +45,27 @@ Select a component on the canvas. The **Inspect** tab lists its settings, read f
 
 Text written inside a component changes in every place that uses it. The message then offers **Only this one**: it undoes that, gives the component a setting for the text, and uses yours in this place only. You review it first.
 
-Resizing still applies to every place, because the size is in the component's own code.
+Resizing and layout changes still apply to every place, because they're in the component's own code.
+
+## Layout
+
+Select a part on the canvas, opened at full size. **Layout** in the inspector shows what fits it:
+
+| Control | For |
+| --- | --- |
+| **Padding, Margin** | Any part. One value for left and right and one for top and bottom, or one for each side. |
+| **Arrange** | Rows and columns: switch between the two. |
+| **Columns** | Grids: how many. |
+| **Align items, Gap** | Rows, columns and grids. |
+| **Text size** | Parts with their own words. |
+| **Align text** | Parts with words in them. |
+
+The menus list your own theme's steps, with their size in pixels. Changes are saved as normal Tailwind classes, for every screen size or [only one](/guides/screen-sizes#change-one-size-only).
+
+- **"Not set here"** means the value comes from somewhere else, such as a stylesheet or the box around it.
+- **Space from the box around it:** when that box spaces its parts, with `space-y-4` for example, you can select it from there.
+- **A library's components** don't have this section. Use their [Settings](#settings).
+- **Without Tailwind**, or when the classes are worked out in code, use the code editor or ask the AI with `/code`.
 
 ## Lists
 

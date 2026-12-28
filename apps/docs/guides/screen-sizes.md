@@ -46,6 +46,10 @@ Select a part and look for **Screen sizes** in the inspector. It goes by your ap
 
 The other sizes stay exactly as they were. The panel lists the size on each screen, and **Same as Desktop** takes a difference away again. When a part already differs by size, **Only** is chosen for you. **All sizes** replaces the differences.
 
+### Spacing, text and arrangement
+
+The same choice counts for the [Layout](/guides/edit-parts#layout) section: padding, margin, gap, text size, alignment, rows and columns. A value that already differs by size changes for the size you're looking at, and says so. Choose **All sizes** to make it the same everywhere.
+
 ### Show or hide
 
 Under **Show on**, turn a part off for Phone, Tablet or Desktop. It stays in **[Layers](/guides/canvas#layers)** with a crossed-out eye, so you can always bring it back.
@@ -59,7 +63,7 @@ A hidden part is only not shown. Its code still runs, and its text is still in t
 - **Without Tailwind** these controls are off. Use the code editor, or ask the AI with `/code`. Tailwind has to be 3.2 or newer.
 - **Classes worked out in code**, such as `className={wide ? "p-4" : "p-2"}`, aren't touched. You're told why.
 - **Shared code** changes everywhere it's used, as with every edit. The message says in how many places.
-- Text, colors and spacing always change for all sizes.
+- **Words and colors** always change for all sizes.
 
 The size is kept in the tab when the page reloads. The **Live page** always has your window's width.
 

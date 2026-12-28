@@ -78,6 +78,7 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
 const SettingsPanel = later(() => import("./compose/SettingsPanel"));
 const ConnectPanel = later(() => import("./compose/ConnectPanel"));
 const SizesPanel = later(() => import("./compose/SizesPanel"));
+const LayoutPanel = later(() => import("./compose/LayoutPanel"));
 const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
 const PagesDialog = later(async () => ({ default: (await import("./compose/PagesDialog")).PagesDialog }));
@@ -479,7 +480,7 @@ export default function Canvas({
   const [screens, setScreens] = useState<AppScreens>(STANDARD);
   const [sizing, setSizing] = useState<{ el: Element; only: boolean } | null>(null);
   useEffect(() => {
-    if (composeOn) void ask({ action: "screens" }).then((r) => r.ok && r.action === "screens" && setScreens({ names: r.names, why: r.why }));
+    if (composeOn) void ask({ action: "screens" }).then((r) => r.ok && r.action === "screens" && setScreens(r));
   }, [composeOn]);
   const laneX = (board?.width ?? 0) + 120;
   const DRAFT_SLOT = 520;
@@ -1799,6 +1800,20 @@ export default function Canvas({
     />
   );
 
+  const layoutPart = settable && !more.length && openTools && !screens.why && !drawnBy(settable) && (
+    <LayoutPanel
+      key={settable.getAttribute(POINT_EDIT.attr)}
+      el={settable}
+      screens={screens}
+      here={sizeHere}
+      only={onlyHere}
+      all={sizing?.el === settable && !sizing.only}
+      onLook={(make, what, done) => edits.look(settable, make, what, done)}
+      onSelect={onSelectElement}
+      locked={lockedAt(settable) ? IS_LOCKED : undefined}
+    />
+  );
+
   /** The use of the component an element is in, for what's around that. */
   const ownerEnd = (el: Element | null) => {
     const end = el && endOf(componentRoot(el));
@@ -2238,6 +2253,7 @@ export default function Canvas({
           <>
             {settingsPart}
             {sizesPart}
+            {layoutPart}
             {connectPart}
             {actionsPart}
           </>,

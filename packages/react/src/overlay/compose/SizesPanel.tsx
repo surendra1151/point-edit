@@ -4,8 +4,8 @@ import { heading } from "./SettingsPanel";
 import { ownClasses, hiddenOn, sizesOf, typical, valueAt, type Size, type SizeName } from "./sizes";
 
 /**
- * What differs by screen size for the selected part: whether its width and
- * height change for all sizes or one, where it shows, and what each has now.
+ * What differs by screen size for the selected part: whether changes to
+ * it are for all sizes or one, where it shows, and what each has now.
  */
 
 type Props = {
@@ -57,7 +57,7 @@ export default function SizesPanel({ el, sized, screens, here, only, onOnly, onS
       <h3 className={heading}>Screen sizes</h3>
       {here && (
         <>
-          <p className="mb-1 text-xs text-white/70">Dragging its edges changes</p>
+          <p className="mb-1 text-xs text-white/70">A new size or layout is for</p>
           <div role="radiogroup" aria-label="Where a new size applies" className="mb-3 flex rounded-md bg-white/5 p-0.5 text-[11px]">
             {[false, true].map((one) => (
               <button
@@ -66,7 +66,7 @@ export default function SizesPanel({ el, sized, screens, here, only, onOnly, onS
                 role="radio"
                 aria-checked={only === one}
                 disabled={Boolean(locked)}
-                title={one ? `Its width and height at ${widths(here)}` : "Its width and height on every screen"}
+                title={one ? `At ${widths(here)}` : "On every screen"}
                 onClick={() => onOnly(one)}
                 className={`flex-1 rounded px-2 py-1 disabled:opacity-50 ${only === one ? "bg-white/15 font-semibold text-white" : "text-white/55 hover:text-white"}`}
               >
