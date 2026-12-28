@@ -1,3 +1,4 @@
+import { isHtml } from "../inspect/page";
 import type { Patch, PatchOp } from "@point-edit/core";
 import { ownText } from "../inspect/notes";
 
@@ -117,7 +118,7 @@ function morph(targets: HTMLElement[]) {
 
 /** Reads an element as it will come to rest: straight after a preview or Discard it's still moving there. */
 export function atRest<T>(el: Element, read: () => T): T {
-  if (!(el instanceof HTMLElement)) return read();
+  if (!isHtml(el)) return read();
   const value = el.style.getPropertyValue("transition");
   const priority = el.style.getPropertyPriority("transition");
   el.style.setProperty("transition", "none", "important");
@@ -131,7 +132,7 @@ export function atRest<T>(el: Element, read: () => T): T {
 }
 
 export function applyPatch(patch: Patch, targets: Element[]): AppliedPatch {
-  const elements = targets.filter((t): t is HTMLElement => t instanceof HTMLElement && t.isConnected);
+  const elements = targets.filter((t): t is HTMLElement => isHtml(t) && t.isConnected);
   let undos: Undo[] = [];
 
   const run = () => {

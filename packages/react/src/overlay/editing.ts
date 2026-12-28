@@ -1,3 +1,4 @@
+import { pageDocument } from "../inspect/page";
 import type { EditFailure, EditRequest, EditResponse } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import { isGoing } from "./compose/pageMoves";
@@ -82,7 +83,7 @@ export async function ask(request: EditRequest): Promise<EditResponse> {
 export async function pageBroke(hadPage: boolean): Promise<string | null> {
   for (let i = 0; i < 8; i++) {
     await new Promise((r) => setTimeout(r, 250));
-    if (document.querySelector("vite-error-overlay")) return "the page showed a build error";
+    if (pageDocument().querySelector("vite-error-overlay")) return "the page showed a build error";
   }
   return hadPage && !queryTagged().length ? "the page went blank" : null;
 }

@@ -597,7 +597,7 @@ function measureAt(
     else {
       const parent = el.parentElement!;
       let cut: Element | null = null;
-      for (let a: Element | null = parent; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      for (let a: Element | null = parent; a && a !== a.ownerDocument.body && a !== a.ownerDocument.documentElement; a = a.parentElement) {
         if (clips(a) && sticksOut(box, boxOf(a))) {
           cut = a;
           break;

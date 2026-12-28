@@ -1,5 +1,6 @@
 import { NOTES_KEY, type ComponentNote, type ComponentNotes } from "@point-edit/core";
 import { POINT_EDIT } from "../config";
+import { isElement, onPageChange, pageDocument } from "./page";
 
 /**
  * Elements that a component library draws carry no tag: the project writes
@@ -33,7 +34,9 @@ const SHARE = 20;
 /** React may draw a while after a component is noted. */
 const SETTLED_MS = 600;
 
-const notes = () => (globalThis as Record<string, unknown>)[NOTES_KEY] as ComponentNotes | undefined;
+/** The notes are kept by the page a scope is on: the app in a frame has its own. */
+const worldOf = (scope: Node) => ((scope.ownerDocument ?? (scope as Document)).defaultView ?? globalThis) as unknown as Record<string, unknown>;
+const notesOf = (scope: Node) => worldOf(scope)[NOTES_KEY] as ComponentNotes | undefined;
 
 type Marked = ComponentNote & { /** Its component drew another outer element first, such as a field before its menu. */ more: boolean };
 let marked = new Map<Element, Marked>();
@@ -56,7 +59,7 @@ function treesIn(scope: ParentNode): Fiber[] {
       if (root?.current) trees.push(root.current);
     }
   };
-  if (scope === document) look(document);
+  if (scope.nodeType === Node.DOCUMENT_NODE) look(scope);
   for (const el of scope.querySelectorAll("*")) look(el);
   return trees;
 }
@@ -65,7 +68,7 @@ function treesIn(scope: ParentNode): Fiber[] {
 function isOverlayPortal(fiber: Fiber): boolean {
   const { containerInfo } = (fiber.stateNode ?? {}) as { containerInfo?: Node };
   const root = containerInfo?.getRootNode?.();
-  return root instanceof ShadowRoot && root.host.hasAttribute(POINT_EDIT.overlayAttr);
+  return Boolean(root && "host" in root && (root as ShadowRoot).host.hasAttribute(POINT_EDIT.overlayAttr));
 }
 
 type Around = { note: ComponentNote; drew: boolean } | null;
@@ -124,7 +127,7 @@ function collect(tree: Fiber, at: ComponentNotes["at"], found: Map<Element, Mark
     if (fiber.tag === PORTAL) inside = around ?? from;
     else if (typeof fiber.type === "string") {
       const el = fiber.stateNode;
-      if (el instanceof Element && !UNSEEN.test(fiber.type)) {
+      if (isElement(el) && !UNSEEN.test(fiber.type)) {
         if (around && !fiber.memoizedProps?.[POINT_EDIT.attr]) {
           found.set(el, { ...around.note, more: around.drew });
           around.drew = true;
@@ -148,10 +151,15 @@ function collect(tree: Fiber, at: ComponentNotes["at"], found: Map<Element, Mark
 
 /** Brings the marks up to date with what React shows now. */
 export function markNow(scopes: Iterable<ParentNode>): void {
-  const at = notes()?.at;
-  if (!at) return;
   const found = new Map<Element, Marked>();
-  for (const scope of scopes) for (const tree of treesIn(scope)) collect(tree, at, found);
+  let any = false;
+  for (const scope of scopes) {
+    const at = notesOf(scope)?.at;
+    if (!at) continue;
+    any = true;
+    for (const tree of treesIn(scope)) collect(tree, at, found);
+  }
+  if (!any) return;
   // Only what differs is touched, so an unchanged page sees no changes at all.
   for (const [el, was] of marked)
     if (!found.has(el) && el.getAttribute(POINT_EDIT.attr) === was.id) el.removeAttribute(POINT_EDIT.attr);
@@ -161,6 +169,19 @@ export function markNow(scopes: Iterable<ParentNode>): void {
 
 /** Keeps the marks fresh while Dev Mode is open, for menus that open later and elements React uses again. Returns the stop. */
 export function watchNotes(scopes: () => Iterable<ParentNode>): () => void {
+  let stop = watchPage(scopes);
+  const off = onPageChange(() => {
+    stop();
+    return () => void (stop = watchPage(scopes));
+  }, true);
+  return () => {
+    off();
+    stop();
+  };
+}
+
+function watchPage(scopes: () => Iterable<ParentNode>): () => void {
+  const page = pageDocument();
   let timer = 0;
   let settled = 0;
   let last = 0;
@@ -179,9 +200,9 @@ export function watchNotes(scopes: () => Iterable<ParentNode>): () => void {
   };
   const observer = new MutationObserver(soon);
   // Attributes: a saved file moves tags to other lines without adding anything.
-  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: [POINT_EDIT.attr] });
+  observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: [POINT_EDIT.attr] });
   // A component drawn anew may reuse its elements and change nothing on the page but the line it came from.
-  const store = ((globalThis as Record<string, unknown>)[NOTES_KEY] ??= { at: new WeakMap() }) as ComponentNotes;
+  const store = (worldOf(page)[NOTES_KEY] ??= { at: new WeakMap() }) as ComponentNotes;
   store.on = () => {
     soon();
     window.clearTimeout(settled);

@@ -42,8 +42,10 @@ import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { Thumbnail } from "./Thumbnail";
+import { onPageChange, pageDocument } from "../inspect/page";
+import { PageFrame, SizeSwitch, usePageDocument, useScreenSize } from "./ScreenSize";
 import { isRedo, isTyping, onEscape, onKeyDown } from "../inspect/events";
-import { draftIdOf, sourceOf } from "../inspect/componentInfo";
+import { draftIdOf, sourceOf, twinOf } from "../inspect/componentInfo";
 import { drawnBy } from "../inspect/notes";
 import type { CodeJob } from "./CodeChangeCard";
 import {
@@ -135,25 +137,28 @@ const SIDE = 24;
 const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 
 /** The component tree, or what you see when the page has no source tags. Rebuilt as the page changes. */
-function usePageTree(): { nodes: MapNode[]; tagged: boolean } {
+function usePageTree(page: Document): { nodes: MapNode[]; tagged: boolean } {
   const build = () => {
     const components = buildComponentTree();
     return components.length ? { nodes: components, tagged: true } : { nodes: buildUiTree(), tagged: false };
   };
-  const [tree, setTree] = useState(build);
+  const [tree, setTree] = useState(() => ({ ...build(), page }));
   useEffect(() => {
     let timer = 0;
+    const read = () => setTree({ ...build(), page });
+    if (tree.page !== page) read();
     // The overlay lives in a shadow root, so its own updates never reach this observer.
     const observer = new MutationObserver(() => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setTree(build()), REBUILD_DELAY);
+      timer = window.setTimeout(read, REBUILD_DELAY);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(page.body, { childList: true, subtree: true });
     return () => {
       observer.disconnect();
       window.clearTimeout(timer);
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
   return tree;
 }
 
@@ -177,18 +182,22 @@ function wayTo(el: Element, top: Element): number[] | null {
 }
 
 /** Bumps when the page's classes, styles or structure change, so visible cards redraw (throttled). */
-function usePageVersion(): number {
+function usePageVersion(page: Document): number {
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let timer = 0;
-    const observer = new MutationObserver(() => {
+    setVersion((v) => v + 1);
+    const changed = () => {
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
         setVersion((v) => v + 1);
       }, REFRESH_MS);
-    });
-    observer.observe(document.body, {
+    };
+    const observer = new MutationObserver(changed);
+    const win = page.defaultView;
+    win?.addEventListener("resize", changed);
+    observer.observe(page.body, {
       subtree: true,
       childList: true,
       characterData: true,
@@ -196,18 +205,19 @@ function usePageVersion(): number {
       attributeFilter: ["class", "style", "src", "value"],
     });
     // A theme is often a class or an attribute on <html>.
-    observer.observe(document.documentElement, { attributes: true });
+    observer.observe(page.documentElement, { attributes: true });
     return () => {
       observer.disconnect();
+      win?.removeEventListener("resize", changed);
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [page]);
   return version;
 }
 
 /** The page's own background, so a card looks like the page does. */
-function pageBackground(): string {
-  for (const el of [document.body, document.documentElement]) {
+function pageBackground(page: Document): string {
+  for (const el of [page.body, page.documentElement]) {
     const bg = getComputedStyle(el).backgroundColor;
     if (bg && bg !== "transparent" && !/rgba\(.*,\s*0\)$/.test(bg)) return bg;
   }
@@ -350,9 +360,10 @@ export default function Canvas({
   onWords,
   unsaved,
 }: Props) {
-  const { nodes, tagged } = usePageTree();
-  const version = usePageVersion();
-  const [background] = useState(pageBackground);
+  const page = usePageDocument();
+  const { nodes, tagged } = usePageTree(page);
+  const version = usePageVersion(page);
+  const background = useMemo(() => pageBackground(page), [page]);
   const [entered, setEntered] = useState<string | null>(null);
   const designOn = Boolean(runtimeConfig().designEndpoint);
   // Components: the component tree. Elements: every UI element as its own card, grouped by type.
@@ -391,7 +402,7 @@ export default function Canvas({
     const top = filterTree(nodes, query);
     if (top.length === 0) return null;
     if (top.length === 1) return top[0];
-    return { key: "page", label: "Page", kind: "page", elements: [document.body], source: null, hidden: false, children: top };
+    return { key: "page", label: "Page", kind: "page", elements: [pageDocument().body], source: null, hidden: false, children: top };
     // `version` re-reads the elements of an entered component as the page changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, nodes, enteredNode, query, version]);
@@ -454,6 +465,7 @@ export default function Canvas({
     to: { x: number; y: number };
   } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const screen = useScreenSize(setNote);
   const laneX = (board?.width ?? 0) + 120;
   const DRAFT_SLOT = 520;
   const draftPos = (i: number) => ({ x: laneX, y: i * (DRAFT_SLOT + DRAFT_GAP) });
@@ -751,7 +763,7 @@ export default function Canvas({
         ? [drop.anchor, ...Array.from(drop.anchor.parentElement?.children ?? [])]
         : Array.from(drop.anchor.children)),
     ];
-    const { matched, ...spec } = matchStyle(kind, near, [drop.scope, document]);
+    const { matched, ...spec } = matchStyle(kind, near, [drop.scope, pageDocument()]);
     // Vertical spacing follows the new neighbours, not the element whose look it copies.
     const { free } = drop;
     const spacing = free ? undefined : spacingAt(drop.anchor, drop.position);
@@ -870,7 +882,7 @@ export default function Canvas({
     const before = layoutIssues(scope);
     return {
       afterWrite: async () => {
-        const now = scopeId ? document.querySelector(`[${POINT_EDIT.attr}="${CSS.escape(scopeId)}"]`) : null;
+        const now = scopeId ? pageDocument().querySelector(`[${POINT_EDIT.attr}="${CSS.escape(scopeId)}"]`) : null;
         return now ? [...layoutIssues(now)].filter((i) => !before.has(i)) : [];
       },
       layout: problems
@@ -1557,9 +1569,24 @@ export default function Canvas({
     lastSelected.current = selected;
     if (selected || !focus) return;
     // The part was redrawn away, not let go of: what's open stays open.
-    if (last && !last.isConnected && focus.el.isConnected) onSelectElement(focus.el);
+    if (last && (!last.isConnected || last.ownerDocument !== focus.el.ownerDocument) && focus.el.isConnected) onSelectElement(focus.el);
     else setFocus(null);
   }, [selected]);
+  // At another size it's another page: what was open there is opened here.
+  useEffect(
+    () =>
+      onPageChange(() => {
+        const open = place.current.focus;
+        const twin = open && twinOf(open.el);
+        return () => {
+          if (!open) return;
+          const el = twin!();
+          setFocus(el && { key: open.key, el });
+          if (!el) setNote("What was open isn't on the page at this size.");
+        };
+      }),
+    [],
+  );
   useEffect(() => setFocus(null), [viewId]);
   const pick = useCallback(
     (node: MapNode) => {
@@ -1772,6 +1799,7 @@ export default function Canvas({
 
   return (
     <div {...{ [POINT_EDIT.overlayAttr]: "" }} className="fixed inset-0 text-white" style={{ zIndex: POINT_EDIT.zIndex }}>
+      {screen.width !== null && <PageFrame screen={screen} />}
       <div
         ref={viewport}
         role="region"
@@ -2098,6 +2126,7 @@ export default function Canvas({
             <Maximize size={13} />
           </button>
         </div>
+        {mode !== "design" && <SizeSwitch screen={screen} />}
         {tagged && mode !== "design" && (
           <button
             type="button"
@@ -2344,6 +2373,11 @@ export default function Canvas({
         />
       )}
       {/* A question comes first: this would cover its buttons. */}
+      {screen.loading && !note && (
+        <p role="status" className="absolute bottom-[136px] left-4 rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl">
+          Loading your app at {screen.width} px…
+        </p>
+      )}
       {note && !already && !confirm && !elementMenu && (
         <p
           role="status"

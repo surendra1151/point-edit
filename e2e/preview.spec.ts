@@ -1,14 +1,13 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { transformSync } from "esbuild";
+import { buildSync } from "esbuild";
 
 /**
  * The canvas shows copies of the page's components. Each case is one way a copy
  * can end up looking different from what it copies.
  */
 const source = path.resolve(import.meta.dirname, "../packages/react/src/inspect/snapshot.ts");
-const script = transformSync(readFileSync(source, "utf8"), { loader: "ts", format: "iife", globalName: "Snapshot" }).code;
+const script = buildSync({ entryPoints: [source], bundle: true, write: false, format: "iife", globalName: "Snapshot" }).outputFiles[0].text;
 
 /** Every part of #c: where it is inside #c, and how it looks. On the page, and in the copy. */
 async function compare(page: Page, html: string, max = 2000) {

@@ -1,3 +1,4 @@
+import { isElement, pageDocument } from "../../inspect/page";
 import { useEffect, useRef, useState } from "react";
 import type { ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
@@ -24,11 +25,11 @@ import type { Deletion } from "./DeleteDialog";
 function nextUpdate(el: Element) {
   let seen = false;
   const tagged = (n: Node) =>
-    n instanceof Element && (n.matches(`[${POINT_EDIT.attr}]`) || n.querySelector(`[${POINT_EDIT.attr}]`));
+    isElement(n) && (n.matches(`[${POINT_EDIT.attr}]`) || n.querySelector(`[${POINT_EDIT.attr}]`));
   const observer = new MutationObserver((list) => {
     seen ||= list.some((m) => m.type === "attributes" || [...m.addedNodes, ...m.removedNodes].some(tagged));
   });
-  for (const root of [document, ...draftRoots])
+  for (const root of [pageDocument(), ...draftRoots])
     observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: [POINT_EDIT.attr] });
   return async (wait: boolean) => {
     const until = Date.now() + 2000;
@@ -49,7 +50,7 @@ export function refind(el: Element, words = true): () => Element | null {
   const look = (e: Element) => `${e.tagName} ${owner(e)} ${e.getAttribute("class")} ${words ? e.textContent : ""}`;
   const mine = look(el);
   const alike = () =>
-    [document, ...draftRoots].flatMap((root) => [...root.querySelectorAll(el.localName)]).filter((e) => e.hasAttribute(POINT_EDIT.attr) && look(e) === mine);
+    [pageDocument(), ...draftRoots].flatMap((root) => [...root.querySelectorAll(el.localName)]).filter((e) => e.hasAttribute(POINT_EDIT.attr) && look(e) === mine);
   const then = alike();
   const nth = then.indexOf(el);
   return () => {
@@ -148,7 +149,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
   /** Undone, and only waiting for the page to show it. */
   const settling = useRef(false);
   const undoNow = async (redo = false) => {
-    const updated = begin(document.body);
+    const updated = begin(pageDocument().body);
     const r = await (redo ? redoLastWrite() : undoLastWrite());
     const verb = redo ? "redo" : "undo";
     if (!r) say(`Nothing to ${verb}.`);
@@ -398,7 +399,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
   return {
     undoable,
     /** For a change written elsewhere: keeps the user's place through the redraw. */
-    keep: () => begin(document.body),
+    keep: () => begin(pageDocument().body),
     /** "Only this one", for the message that says the text changed everywhere. */
     offer,
     version,

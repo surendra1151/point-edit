@@ -1,3 +1,4 @@
+import { isElement } from "../inspect/page";
 import { CHANGED_IN_CODE, GONE_FROM_CODE, type ApplyRequest, type ApplyResponse, type LookAt, type SourceEdit } from "@point-edit/core";
 import { runtimeConfig } from "../config";
 import { nearestSource } from "../inspect/componentInfo";
@@ -13,6 +14,8 @@ import { describeOp, type ChangeRecord } from "./changes";
  */
 
 /** Why a change can't be written to source, or null when it can. */
+const isStyled = (el: unknown): el is HTMLElement | SVGElement => isElement(el) && "style" in el;
+
 export function writeIssueOf(change: ChangeRecord): string | null {
   if (change.codeChanged) return change.codeChanged.now === null ? GONE_FROM_CODE : CHANGED_IN_CODE;
   if (!change.file || !change.line || !change.column || !change.peId) return "There's no source location for this element.";
@@ -124,7 +127,7 @@ const textOf = (el: Element) =>
 
 /** What a property comes to, and what it would with this value: tried on the element and taken off again before anything is drawn. */
 export function comesTo(el: Element, property: string, value: string): { is: string; wanted: string } {
-  if (!(el instanceof HTMLElement || el instanceof SVGElement)) return { is: "", wanted: "" };
+  if (!(isStyled(el))) return { is: "", wanted: "" };
   const { style } = el;
   const before = el.getAttribute("style");
   const now = () => getComputedStyle(el).getPropertyValue(property);

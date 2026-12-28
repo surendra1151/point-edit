@@ -21,6 +21,11 @@ Point-and-Edit is in beta. This is what it can't do yet.
 - Styles of a library's component, without AI. With it, they're written through [the component's own options](/guides/review-and-undo#style-a-library-s-part). One copy out of several drawn from the same line, and the small pieces inside a component, still go to your editor or agent.
 - Styles in a separate stylesheet. The AI or your editor can still change those files.
 
+## Screen sizes
+
+- What you change at a phone's or tablet's width changes at every width. Different settings for each size aren't there yet.
+- It's the right width in your own browser, not a real phone. See [Screen sizes](/guides/screen-sizes#good-to-know).
+
 ## Known bugs
 
 - After you resize a part, its canvas preview may not show the new size until you open it again. The code is right.

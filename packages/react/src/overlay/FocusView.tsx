@@ -13,6 +13,7 @@ import { ResizeHandles, TextEdit, wordsAt, type Words } from "./compose/EditLaye
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
 import { emptyIn, unlocked } from "./compose/layers";
 import { INERT } from "./inert";
+import { isFramed, pageWindow } from "../inspect/page";
 
 /** Where a palette drop at a screen point goes, with the element whose layout it's checked against. */
 export type DropResolver = (x: number, y: number, options?: DropOptions) => (Insertion & { scope: Element }) | null;
@@ -228,6 +229,11 @@ export default function FocusView(props: Props) {
           {node.detail && <span className="min-w-0 truncate text-white/55">{node.detail}</span>}
           {count > 1 && (
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
+          )}
+          {isFramed() && (
+            <span title="A change here is made for every screen size" className="shrink-0 rounded bg-sky-400/15 px-1.5 py-0.5 text-[11px] text-sky-200">
+              {pageWindow().innerWidth} px · edits apply to all sizes
+            </span>
           )}
           <span className="flex-1" />
           {tools && <PartToolbar tools={tools} move={parts.move} />}

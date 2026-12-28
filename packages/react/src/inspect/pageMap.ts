@@ -1,3 +1,4 @@
+import { pageDocument } from "./page";
 import { POINT_EDIT } from "../config";
 import { fileName, nearestSource, sourceOf, type SourceLocation } from "./componentInfo";
 
@@ -79,7 +80,7 @@ const mainRoot = ({ roots }: Instance): Element => {
  * enclosing one starts a new component instance; untagged elements (library
  * markup) pass their tagged descendants up to the enclosing instance.
  */
-export function buildComponentTree(root: Element = document.body): MapNode[] {
+export function buildComponentTree(root: Element = pageDocument().body): MapNode[] {
   const top: Instance[] = [];
 
   const walk = (el: Element, parent: Instance | null) => {
@@ -229,7 +230,7 @@ function classify(el: Element): UiClass | null {
 
 type RawUi = UiClass & { el: Element; children: RawUi[] };
 
-export function buildUiTree(root: Element = document.body): MapNode[] {
+export function buildUiTree(root: Element = pageDocument().body): MapNode[] {
   const top: RawUi[] = [];
 
   const walk = (el: Element, parent: RawUi | null) => {

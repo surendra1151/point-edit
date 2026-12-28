@@ -74,7 +74,7 @@ export function contrastOf(el: Element): ContrastResult | null {
   // An <img>, <video> or <canvas> painted behind the text also makes the background vary.
   const r = el.getBoundingClientRect();
   if (!approximate && r.width > 0 && r.height > 0) {
-    const behind = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const behind = el.ownerDocument.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     approximate = behind.some(
       (b) =>
         b !== el &&

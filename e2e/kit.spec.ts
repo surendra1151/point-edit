@@ -176,3 +176,21 @@ test("a style change is written with the component's own options, measured on th
   await expect(button).not.toHaveAttribute("style", /\S/);
   expect(fs.readFileSync(FILE, "utf8")).toBe(original);
 });
+
+test("a library's parts are marked at a phone's width too, and the selection goes along", async ({ page }) => {
+  await open(page, "canvas");
+  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("button", { name: "Phone", exact: true }).click();
+  await expect(page.getByText("390 px · edits apply to all sizes")).toBeVisible();
+  const at = `[data-pe-id*="Invite.tsx:${lineOf("Send invite")}:"]`;
+  const inside = page.frameLocator("iframe[data-pe-frame]").locator(at).first();
+  await expect(inside).toBeAttached();
+  // Both pages keep their own marks while the size changes.
+  await page.getByRole("button", { name: "Tablet", exact: true }).click();
+  await expect(page.getByText("820 px · edits apply to all sizes")).toBeVisible();
+  await expect(inside).toBeAttached();
+  await page.getByRole("button", { name: "Desktop", exact: true }).click();
+  await expect(page.locator(at).first()).toBeAttached();
+  await expect(page.locator("[data-screen]")).toBeVisible();
+  await expect(page.getByText("What was open isn't on the page at this size.")).toHaveCount(0);
+});

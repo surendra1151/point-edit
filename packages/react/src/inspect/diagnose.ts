@@ -1,3 +1,4 @@
+import { isHtml, pageWindow } from "./page";
 import type { Patch } from "@point-edit/core";
 import { POINT_EDIT } from "../config";
 import { describe } from "../overlay/describe";
@@ -328,9 +329,10 @@ export function stackingReason(el: Element): string | null {
 
 /** Put on the page by something else, such as a browser extension: nothing from the app's code in it, around it or beside it. */
 function isForeign(el: Element): boolean {
+  const { body, documentElement } = el.ownerDocument;
   let top = el;
-  while (top.parentElement && top.parentElement !== document.body && top.parentElement !== document.documentElement) top = top.parentElement;
-  if (top === document.body || top === document.documentElement) return false;
+  while (top.parentElement && top.parentElement !== body && top.parentElement !== documentElement) top = top.parentElement;
+  if (top === body || top === documentElement) return false;
   const tagged = `[${POINT_EDIT.attr}]`;
   return !top.matches(tagged) && !top.querySelector(tagged);
 }
@@ -340,7 +342,7 @@ function stacking(el: Element): Finding[] {
   const zSet = style.zIndex !== "auto";
   let trap: { el: Element; reason: string } | null = null;
   if (zSet) {
-    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+    for (let node = el.parentElement; node && node !== el.ownerDocument.body; node = node.parentElement) {
       const reason = stackingReason(node);
       if (reason) {
         trap = { el: node, reason };
@@ -354,8 +356,8 @@ function stacking(el: Element): Finding[] {
   const r = el.getBoundingClientRect();
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
-  if (r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && style.pointerEvents !== "none") {
-    const stack = document.elementsFromPoint(x, y).filter((n) => !isOverlayNode(n) && (n === el || !isForeign(n)));
+  if (r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < pageWindow().innerWidth && y < pageWindow().innerHeight && style.pointerEvents !== "none") {
+    const stack = el.ownerDocument.elementsFromPoint(x, y).filter((n) => !isOverlayNode(n) && (n === el || !isForeign(n)));
     if (stack.includes(el)) {
       const top = stack[0];
       if (top && top !== el && !el.contains(top) && !top.contains(el) && !coveredByCopy(el, stack)) cover = top;
@@ -436,7 +438,7 @@ function clipping(el: Element): Finding[] {
   const hides = (v: string) => v === "hidden" || v === "clip";
 
   // Its own content cut off.
-  if (!intentional && el instanceof HTMLElement && el.tagName !== "IMG") {
+  if (!intentional && isHtml(el) && el.tagName !== "IMG") {
     const y = hides(style.overflowY) ? el.scrollHeight - el.clientHeight : 0;
     const x = hides(style.overflowX) ? el.scrollWidth - el.clientWidth : 0;
     if (y > 1 || x > 1) {
@@ -452,7 +454,7 @@ function clipping(el: Element): Finding[] {
   // Cut off by an ancestor.
   const r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return out;
-  for (let node = el.parentElement; node && node !== document.documentElement; node = node!.parentElement) {
+  for (let node = el.parentElement; node && node !== el.ownerDocument.documentElement; node = node!.parentElement) {
     const s = getComputedStyle(node);
     const clipX = hides(s.overflowX);
     const clipY = hides(s.overflowY);

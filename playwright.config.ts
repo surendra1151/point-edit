@@ -26,7 +26,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -115,6 +115,14 @@ export default defineConfig({
       name: "words",
       testMatch: /words\.spec\.ts/,
       dependencies: ["pages"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Edits made at a phone's width write source as well.
+      name: "sizes",
+      testMatch: /sizes\.spec\.ts/,
+      dependencies: ["words"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
