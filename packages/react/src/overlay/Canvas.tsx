@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppWindow, ChevronRight, EyeOff, Files, MoreHorizontal, Layers as LayersIcon, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, LAYER_ATTR, type AppPage, type AppPages, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
+import { atPosition, LAYER_ATTR, type AppPage, type AppPages, type AppScreens, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -37,12 +37,15 @@ import type { PageAsk } from "./compose/PageOptions";
 import type { PartTools } from "./compose/parts";
 import { catchUp, lastWrite, REDONE_EVENT, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import { refind, useEdits } from "./compose/useEdits";
+import { sizedOf } from "./compose/resize";
+import { differs, hiddenOn, sizeAt, sizesOf, STANDARD } from "./compose/sizes";
+import { ask } from "./editing";
 import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
 import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { Thumbnail } from "./Thumbnail";
-import { onPageChange, pageDocument } from "../inspect/page";
+import { onPageChange, pageDocument, pageWindow } from "../inspect/page";
 import { PageFrame, SizeSwitch, usePageDocument, useScreenSize } from "./ScreenSize";
 import { isRedo, isTyping, onEscape, onKeyDown } from "../inspect/events";
 import { draftIdOf, sourceOf, twinOf } from "../inspect/componentInfo";
@@ -74,6 +77,7 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
 // Loads when the Design system tab is opened.
 const SettingsPanel = later(() => import("./compose/SettingsPanel"));
 const ConnectPanel = later(() => import("./compose/ConnectPanel"));
+const SizesPanel = later(() => import("./compose/SizesPanel"));
 const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
 const PagesDialog = later(async () => ({ default: (await import("./compose/PagesDialog")).PagesDialog }));
@@ -181,7 +185,7 @@ function wayTo(el: Element, top: Element): number[] | null {
   return way;
 }
 
-/** Bumps when the page's classes, styles or structure change, so visible cards redraw (throttled). */
+/** Bumps when the page's classes, styles, stylesheets or structure change, so visible cards redraw (throttled). */
 function usePageVersion(page: Document): number {
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -206,8 +210,13 @@ function usePageVersion(page: Document): number {
     });
     // A theme is often a class or an attribute on <html>.
     observer.observe(page.documentElement, { attributes: true });
+    // A class that's new to the app gets its styles a moment after it's on the page.
+    observer.observe(page.head, { subtree: true, childList: true, characterData: true });
+    const styled = (e: Event) => (e.target as Element | null)?.nodeName === "LINK" && changed();
+    page.addEventListener("load", styled, true);
     return () => {
       observer.disconnect();
+      page.removeEventListener("load", styled, true);
       win?.removeEventListener("resize", changed);
       window.clearTimeout(timer);
     };
@@ -466,6 +475,12 @@ export default function Canvas({
   } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const screen = useScreenSize(setNote);
+  /** The widths the app's classes go by. */
+  const [screens, setScreens] = useState<AppScreens>(STANDARD);
+  const [sizing, setSizing] = useState<{ el: Element; only: boolean } | null>(null);
+  useEffect(() => {
+    if (composeOn) void ask({ action: "screens" }).then((r) => r.ok && r.action === "screens" && setScreens({ names: r.names, why: r.why }));
+  }, [composeOn]);
   const laneX = (board?.width ?? 0) + 120;
   const DRAFT_SLOT = 520;
   const draftPos = (i: number) => ({ x: laneX, y: i * (DRAFT_SLOT + DRAFT_GAP) });
@@ -1298,6 +1313,12 @@ export default function Canvas({
     review(fileOfEnd(menu.end, "after"), () => compose({ action: "replace", source: strip(source), target: strip(menu.end) }));
   };
 
+  /** The size looked at, and whether a dragged size is for it only: what was picked, else as the part has it already. */
+  const sizedPart = taggedAt(selected);
+  // A draft is drawn in this window, whatever size the page is shown at.
+  const sizeHere = screens.why ? undefined : sizeAt(sizesOf(screens), (sizedPart?.ownerDocument.defaultView ?? pageWindow()).innerWidth);
+  const onlyHere = Boolean(sizeHere && sizedPart && (sizing?.el === sizedPart ? sizing.only : differs(sizedOf(sizedPart), screens)));
+
   /** Moving and tidying for an open full-size view. */
   const toolsFor = (root: Element | null | undefined, draft?: Draft): PartTools | undefined => {
     if (!composeOn) return undefined;
@@ -1322,6 +1343,7 @@ export default function Canvas({
       whole: inside ? null : (draft?.name ?? (root && usagesOf(root) ? sourceOf(root)!.component : null) ?? null),
       onText: edits.retype,
       onResize: edits.resize,
+      sizing: { screens, only: onlyHere ? sizeHere : undefined },
       say: setNote,
       // A free position has no earlier or later.
       canStep: (by) => Boolean(inside && !locked && !several && !isPlacedFreely(part!) && stepFrom(part!, by)),
@@ -1763,6 +1785,20 @@ export default function Canvas({
     />
   );
 
+  const sizesPart = settable && !more.length && (
+    <SizesPanel
+      el={settable}
+      sized={sizedOf(settable)}
+      screens={screens}
+      here={openTools ? sizeHere : undefined}
+      only={onlyHere}
+      onOnly={(only) => setSizing({ el: settable, only })}
+      onShow={(size, shown) => edits.showOn(settable, size, shown, screens)}
+      onSame={(size) => edits.sameSize(settable, size, sizesOf(screens)[2], screens)}
+      locked={lockedAt(settable) ? IS_LOCKED : undefined}
+    />
+  );
+
   /** The use of the component an element is in, for what's around that. */
   const ownerEnd = (el: Element | null) => {
     const end = el && endOf(componentRoot(el));
@@ -2201,6 +2237,7 @@ export default function Canvas({
       {settingsPart && settingsSlot && createPortal(
           <>
             {settingsPart}
+            {sizesPart}
             {connectPart}
             {actionsPart}
           </>,
@@ -2215,6 +2252,7 @@ export default function Canvas({
           onMove={composeOn && can("canvas") ? (parts, drop) => moveParts(parts, drop) : undefined}
           onRename={composeOn && can("canvas") ? edits.rename : undefined}
           onLocked={() => setLocks((n) => n + 1)}
+          hiddenOn={(el) => (screens.why ? [] : hiddenOn(el, screens))}
           onClose={() => setLayers(false)}
         />
       )}

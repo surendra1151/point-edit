@@ -20,6 +20,9 @@ export type GroupLayout = {
 
 export type SettingValue = string | number | boolean;
 
+/** The widths, in pixels, that the app's Tailwind has names for. */
+export type AppScreens = { names: Record<string, number>; /** Why nothing can be set for one size. */ why?: string };
+
 /** Something a component (or an HTML element) can be told where it's used. */
 export type Setting = {
   name: string;
@@ -199,7 +202,7 @@ export type PartEdit =
   | { do: "duplicate" }
   /** `from` is the text as it shows, so the right piece of it is changed. */
   | { do: "text"; from: string; to: string }
-  /** Size classes to add, and the ones they replace. */
+  /** Classes for its size, or for whether it shows, on all screens or some; and the ones they replace. */
   | { do: "size"; add: string[]; remove: string[] }
   /** Puts the parts in a container of their own. */
   | { do: "group"; layout: GroupLayout }
@@ -237,6 +240,8 @@ export type EditRequest =
   | { action: "part"; target: ComposeEnd; also?: ComposeEnd[]; tag?: string; owner?: ComposeEnd; item?: ListItem; edit: PartEdit }
   /** What can be set on the part. */
   | { action: "settings"; target: ComposeEnd; item?: ListItem }
+  /** The widths that classes such as `md:w-40` go by. */
+  | { action: "screens" }
   /** Runs a file's code again in the page as it is, for a view that's only looked at. Nothing is written. */
   | { action: "redraw"; file: string }
   /** The app's pages, and where a new one can go. */
@@ -318,6 +323,7 @@ export type EditResponse =
   | ({ ok: true; action: "settings" } & PartSettings)
   | ({ ok: true; action: "actions" } & PartActions)
   | { ok: true; action: "redraw" }
+  | ({ ok: true; action: "screens" } & AppScreens)
   | ({ ok: true; action: "pages" } & AppPages)
   | ({ ok: true; action: "page-facts" } & PageFacts)
   | { ok: true; action: "items"; sources: ItemSource[] }

@@ -64,12 +64,16 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 - **Desktop, Tablet and Phone** in the canvas toolbar show your app at that width, or at any width you type. It's loaded in a frame that really is that wide, so size rules in your styles and in your code both apply.
 - **Your app's own layouts** are listed by the widths where its styles change.
-- Editing, adding, moving and undo work the same there. Changes apply to all sizes, and a label says so.
+- Editing, adding, moving and undo work the same there. Changes apply to all sizes unless you choose one, and a label says which.
+- **One size only:** a part's width and height can change for Phone, Tablet or Desktop alone. It's saved as a normal Tailwind class such as `max-md:w-72`, by your own breakpoints, and every other size stays as it was.
+- **Show or hide** a part per size. A hidden part stays in Layers with a mark.
+- Resizing a part that has a class such as `md:w-64` changes the class that counts at this size. It used to add one that was overruled.
 - What's selected and what's previewed go along to another size, and the size stays after a reload.
 - An app that can't be opened in a frame, or that opens another page there, says so.
 
 ### Other changes
 
+- The canvas picture follows when a change needs a Tailwind class your app didn't use before. It could keep the old look.
 - What was undone can still be put back after the page reloads.
 - A reviewed change or an undo is no longer forgotten when the app reloads itself before the dev server answers.
 - A page loaded right after a change always has the new code.

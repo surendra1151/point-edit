@@ -26,9 +26,40 @@ Your app loads once more, out of sight, in a frame that really is that wide. So 
 
 Everything works as on the full page: [edit parts](/guides/edit-parts), [add elements](/guides/add-elements), and undo. What you have selected and haven't saved yet goes along when you change the size.
 
-::: warning Changes apply to all sizes
-A change you make at a phone's width is made for every width. The label beside the page's name says so. To change something for one size only, use your editor or ask the AI.
+A change is made for **every** size, except the two below. The label beside the page's name says which.
+
+## Change one size only
+
+Select a part and look for **Screen sizes** in the inspector. It goes by your app's own Tailwind breakpoints. With Tailwind's standard ones:
+
+| Size | Width | Saved as, for example |
+| --- | --- | --- |
+| **Phone** | below 768 px | `max-md:w-72` |
+| **Tablet** | 768 to 1023 px | `md:max-lg:w-72` |
+| **Desktop** | 1024 px and wider | `lg:w-72` |
+
+### Width and height
+
+1. Show the page at the size you want to change.
+2. Choose **Only Phone** (or Tablet, or Desktop) instead of **All sizes**.
+3. Drag the part's edges.
+
+The other sizes stay exactly as they were. The panel lists the size on each screen, and **Same as Desktop** takes a difference away again. When a part already differs by size, **Only** is chosen for you. **All sizes** replaces the differences.
+
+### Show or hide
+
+Under **Show on**, turn a part off for Phone, Tablet or Desktop. It stays in **[Layers](/guides/canvas#layers)** with a crossed-out eye, so you can always bring it back.
+
+::: warning Hidden isn't gone
+A hidden part is only not shown. Its code still runs, and its text is still in the page for anyone who looks. Delete it if nobody needs it.
 :::
+
+### When it can't
+
+- **Without Tailwind** these controls are off. Use the code editor, or ask the AI with `/code`. Tailwind has to be 3.2 or newer.
+- **Classes worked out in code**, such as `className={wide ? "p-4" : "p-2"}`, aren't touched. You're told why.
+- **Shared code** changes everywhere it's used, as with every edit. The message says in how many places.
+- Text, colors and spacing always change for all sizes.
 
 The size is kept in the tab when the page reloads. The **Live page** always has your window's width.
 

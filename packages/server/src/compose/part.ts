@@ -13,8 +13,8 @@ import { classNameOf, removeImportIfUnused } from "./place.js";
 
 type Done = { code: string } | { error: string };
 
-const SIZE = /^(?:size|[wh]|(?:min|max)-[wh])-(?:\d{1,3}(?:\.5)?|px|full|\[\d{1,4}px\])$/;
-const ALSO = new Set(["shrink-0", "inline-block"]);
+/** What a part's size and showing are written as, with the screens it's for: `max-md:w-40`, `lg:hidden`. */
+const SIZE = /^(?:(?:max-)?[a-z\d][\w-]*:){0,2}(?:(?:size|[wh]|(?:min|max)-[wh])-[\w./[\]%()+*,-]{1,40}|flex-(?:1|auto|initial|none)|grow|basis-[\w./[\]%()+*,-]{1,40}|hidden|block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|table|flow-root|list-item)$/;
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -216,7 +216,9 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
       return retype(spot.code, element, String(edit.from), to);
     }
     case "size": {
-      const add = (edit.add ?? []).filter((c) => SIZE.test(c) || ALSO.has(c));
+      const add = (edit.add ?? []).map(String);
+      const odd = add.find((c) => !SIZE.test(c));
+      if (odd) return { error: `\`${odd}\` isn't a class for a size.` };
       const { line, column } = element.openingElement.loc!.start;
       const result = editSource(spot.code, spot.file, [
         {
@@ -231,7 +233,7 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
         },
       ]);
       const [outcome] = result.outcomes;
-      return outcome.ok ? { code: result.code } : { error: outcome.reason };
+      return outcome.ok ? { code: result.code } : { error: `${outcome.reason} Change it in its code, or ask with /code.` };
     }
     default:
       return { error: "Unknown edit." };

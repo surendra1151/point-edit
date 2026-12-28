@@ -602,6 +602,7 @@ export function DraftFocus(props: DraftFocusProps) {
                   el={selected}
                   box={inLayer(selected.getBoundingClientRect())}
                   scale={zoom.scale}
+                  sizing={tools.sizing}
                   onResize={tools.onResize}
                 />
               )}

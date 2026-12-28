@@ -1,3 +1,4 @@
+import { readScreens } from "./design/screens.js";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -458,6 +459,7 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
         await redraw(file);
         return { ok: true, action: "redraw" };
       }
+      if (request?.action === "screens") return { ok: true, action: "screens", ...readScreens(root) };
       if (request?.action === "pages") return { ok: true, action: "pages", ...readPages(root) };
       if (request?.action === "items") return { ok: true, action: "items", sources: readItems(root) };
       if (request?.action === "item-lists") return { ok: true, action: "item-lists", lists: itemLists(root, String(request.source), String(request.at)) };

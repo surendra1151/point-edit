@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Component, Lock, LockOpen, Pencil, Search, Square, X } from "lucide-react";
+import { ChevronRight, Component, EyeOff, Lock, LockOpen, Pencil, Search, Square, X } from "lucide-react";
 import type { PlacePosition } from "@point-edit/core";
 import { onEscape } from "../../inspect/events";
 import type { PartDrop } from "./parts";
@@ -23,13 +23,15 @@ type Props = {
   onMove?: (parts: Element[], drop: PartDrop) => void;
   onRename?: (el: Element, name: string) => void;
   onLocked: () => void;
+  /** The screen sizes a part is hidden at. */
+  hiddenOn: (el: Element) => string[];
   onClose: () => void;
 };
 
 type Place = { key: string; position: PlacePosition; why?: string };
 const ROW = 26;
 
-export function Layers({ root, version, parts, onSelect, onMove, onRename, onLocked, onClose }: Props) {
+export function Layers({ root, version, parts, onSelect, onMove, onRename, onLocked, hiddenOn, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [naming, setNaming] = useState<string | null>(null);
@@ -169,6 +171,7 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
           {rows.map(({ layer, depth, open }, i) => {
             const on = chosen(layer);
             const lock = lockedAt(layer.el);
+            const off = hiddenOn(layer.el);
             const place = drag?.moved && drag.place?.key === layer.key ? drag.place : null;
             const Icon = layer.component ? Component : Square;
             return (
@@ -219,6 +222,11 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
                     <span className={layer.component || layerName(layer.el) ? "font-semibold" : ""}>{layer.label}</span>
                     {layer.copies.length > 1 && <span className="text-white/55"> ×{layer.copies.length}</span>}
                     {layer.text && layer.text !== layer.label && <span className="text-white/50"> {layer.text}</span>}
+                  </span>
+                )}
+                {off.length > 0 && (
+                  <span title={`Hidden on ${off.join(", ")}`} className="shrink-0 text-amber-200/80">
+                    <EyeOff size={11} role="img" aria-label={`Hidden on ${off.join(", ")}`} />
                   </span>
                 )}
                 {canName(layer) && naming !== layer.key && (
