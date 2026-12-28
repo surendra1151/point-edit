@@ -458,7 +458,7 @@ describe("teams", () => {
     expect(await refused("/__point-edit/words", { action: "write", changes: [] })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "settings", target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
-    for (const action of ["data", "form", "redraw", "pages"]) expect(await refused("/__point-edit/edit", { action, target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
+    for (const action of ["data", "form", "redraw", "pages", "page-facts"]) expect(await refused("/__point-edit/edit", { action, target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "actions", target: { file: "src/Card.tsx", line: 1, column: 1 } })).toContain("can't edit parts on the canvas");
     expect(await refused("/__point-edit/edit", { action: "open", file: "src/Card.tsx" })).toContain("can't see the code");
     expect(await refused("/__point-edit/source", { file: "src/Card.tsx", line: 1, column: 1 })).toContain("can't see the code");
@@ -478,6 +478,8 @@ describe("teams", () => {
     startPlugin({ team: "design", ai: { apiKey: "k" } });
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "duplicate" } })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "part", edit: { do: "delete", component: { file: "a", name: "A" } } })).toContain("can't edit code");
+    expect(await refused("/__point-edit/compose", { action: "page-delete", address: "/about" })).toContain("can't edit code");
+    expect(await refused("/__point-edit/compose", { action: "page-address", address: "/about", to: "/team" })).toEqual(ALLOWED);
     expect(await refused("/__point-edit/edit", { action: "save", file: "src/Card.tsx", revision: "r", code: "" })).toContain("can't edit code");
     expect(await refused("/__point-edit/source", { file: "src/Card.tsx", line: 1, column: 1 })).toEqual(ALLOWED);
   });

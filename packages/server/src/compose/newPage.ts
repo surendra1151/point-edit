@@ -136,7 +136,7 @@ function content(root: string, file: string, title: string, start: NewPage["star
 }
 
 /** The new file's imports that lead to other files, seen from where it is now. */
-function moved(code: string, file: string, to: string): Insertion[] {
+export function moved(code: string, file: string, to: string): Insertion[] {
   if (path.posix.dirname(file) === path.posix.dirname(to)) return [];
   const out: Insertion[] = [];
   const change = (n: t.Node | null | undefined) => {

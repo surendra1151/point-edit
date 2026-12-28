@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
-import { lastWrite, redoLastWrite, redraw, rememberWrite, undoLastWrite } from "../undoStack";
+import { awaitWrite, lastWrite, redoLastWrite, redraw, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
 import { draftIdOf, draftRoots, instancesOf, listedIn, queryTagged, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
@@ -202,8 +202,10 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
             await updated(false);
             return d.review(r);
           }
-          const written = await postCode({ action: "write", planId: r.planId });
           endpoint = runtimeConfig().codeEndpoint ?? "";
+          awaitWrite({ applyId: r.planId, what: summary, endpoint });
+          const written = await postCode({ action: "write", planId: r.planId });
+          awaitWrite(null);
           if (!written.ok || written.action !== "write") {
             await updated(false);
             if (!written.ok && written.applyId) rememberWrite({ applyId: written.applyId, what: summary, endpoint });

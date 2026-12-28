@@ -88,10 +88,11 @@ async function open(page: Page) {
 test("a page is found and opened, and one of many asks which", async ({ page }) => {
   await open(page);
   const pages = dialog(page, "Pages").getByRole("list", { name: "Pages" });
-  await expect(pages.getByRole("button")).toHaveCount(2);
+  await expect(pages.getByRole("listitem")).toHaveCount(2);
   await expect(pages.getByRole("button", { name: /Home/ })).toHaveAttribute("aria-current", "page");
   await dialog(page, "Pages").getByLabel("Find a page").fill("item");
-  await pages.getByRole("button").click();
+  await expect(pages.getByRole("listitem")).toHaveCount(1);
+  await pages.getByRole("button", { name: /Item/ }).first().click();
   // The one the page links to is filled in already.
   const id = dialog(page, "/items/:id").getByLabel("id");
   await expect(id).toHaveValue("7");
@@ -151,12 +152,51 @@ test("an app that loads itself anew when its routes change still goes on to the 
   // As it is when the reload comes right after the write.
   await page.evaluate(() => {
     const session = (window as unknown as { __POINT_EDIT__: { undoSession: string } }).__POINT_EDIT__.undoSession;
-    sessionStorage.setItem("pe:made", JSON.stringify([{ path: "/items/7", from: "/", address: "/items/7", name: "Seven" }]));
+    sessionStorage.setItem("pe:made", JSON.stringify([{ path: "/items/7", from: "/", address: "/items/7", name: "Seven", what: ["Add the page Seven (", ")"], undone: "Took back the page Seven" }]));
     sessionStorage.setItem("pe:undo", JSON.stringify({ session, entries: [{ applyId: "x", what: "Add the page Seven (src/pages/Seven.tsx)", endpoint: "/__point-edit/code" }], undone: [] }));
   });
   await page.reload();
   await expect(page).toHaveURL(/\/items\/7$/, saved);
   await expect(page.locator("[data-screen]")).toBeVisible(saved);
+});
+
+test("going to a page goes on when the app loading itself anew came in between", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => sessionStorage.setItem("pe:going", JSON.stringify({ address: "/items/7", label: "Item", path: "/items/7", left: location.href })));
+  await page.reload();
+  await expect(page).toHaveURL(/\/items\/7$/, saved);
+  await expect(page.getByRole("status").filter({ hasText: "This is /items/7." })).toBeVisible(saved);
+});
+
+/** The app loads itself anew after the write, before its answer is there. */
+async function reloadBeforeAnswer(page: Page, action: string) {
+  let done = false;
+  await page.route(/\/__point-edit\/code$/, async (route) => {
+    if (done || route.request().postDataJSON()?.action !== action) return route.fallback();
+    done = true;
+    await route.fetch();
+    void page.evaluate(() => location.reload()).catch(() => {});
+  });
+}
+
+test("a change whose answer never came is still followed, undone and put back", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New page" }).click();
+  await dialog(page, "New page").getByLabel("Name").fill("About us");
+  await dialog(page, "New page").getByRole("button", { name: "See the change" }).click();
+  await expect(page.getByRole("button", { name: /^Write/ })).toBeVisible(saved);
+  await reloadBeforeAnswer(page, "write");
+  await page.getByRole("button", { name: /^Write/ }).click();
+  await expect(page).toHaveURL(/\/about-us$/, saved);
+  await expect(page.getByRole("status").filter({ hasText: "This is /about-us." })).toBeVisible(saved);
+  await reloadBeforeAnswer(page, "undo");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(() => there("pages/AboutUs.tsx"), saved).toBe(false);
+  await expect(page).not.toHaveURL(/about-us/, saved);
+  await expect(page.getByRole("status").filter({ hasText: "Took back the page About us." })).toBeVisible(saved);
+  await page.locator("body").press("ControlOrMeta+Shift+z");
+  await expect(page).toHaveURL(/about-us/, saved);
+  expect(there("pages/AboutUs.tsx")).toBe(true);
 });
 
 test("an address that's taken is told before anything is asked of the server", async ({ page }) => {
@@ -171,4 +211,96 @@ test("an address that's taken is told before anything is asked of the server", a
   await page.keyboard.press("Escape");
   await expect(form).toBeHidden();
   expect(read("App.tsx")).toBe(app);
+});
+
+/** The page of one item, with its options open. */
+async function options(page: Page, address: string) {
+  await dialog(page, "Pages").getByRole("button", { name: `Options for ${address}`, exact: true }).click();
+  await expect(dialog(page, address).getByRole("button", { name: /^Change address/ })).toBeVisible(saved);
+}
+const write = (page: Page) => page.getByRole("button", { name: /^Write/ }).click(saved);
+
+test("a page gets another address, its links follow, and you stay on it", async ({ page }) => {
+  await served(page, Object.keys(FILES));
+  await page.goto("/items/7?pointedit");
+  await expect(real(page)).toContainText("Item 7");
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  await options(page, "/items/:id");
+  await page.getByRole("button", { name: /^Change address/ }).click();
+  const form = dialog(page, "Address of /items/:id");
+  await expect(form).toContainText("The link to it in the code changes too.");
+  await expect(form.getByLabel("New address")).toBeFocused();
+  await form.getByLabel("New address").fill("/");
+  await expect(form.getByRole("alert")).toContainText("There is a page at / already.");
+  await form.getByLabel("New address").fill("/things/:id");
+  await form.getByRole("button", { name: "See the change" }).click();
+  await expect(page.getByRole("button", { name: /^Write/ })).toBeVisible(saved);
+  expect(read("App.tsx")).toBe(app);
+  await write(page);
+  await expect(page).toHaveURL(/\/things\/7$/, saved);
+  await expect(real(page)).toContainText("Item 7", saved);
+  await expect(page.getByRole("status").filter({ hasText: "This is /things/7." })).toBeVisible(saved);
+  expect(read("App.tsx")).toBe(app.replace("items/:id", "things/:id"));
+  expect(read("Frame.tsx")).toBe(FILES["Frame.tsx"].replace("/items/7", "/things/7"));
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(page).toHaveURL(/\/items\/7/, saved);
+  await expect(real(page)).toContainText("Item 7", saved);
+  expect([read("App.tsx"), read("Frame.tsx")]).toEqual([app, FILES["Frame.tsx"]]);
+});
+
+test("deleting a page warns first, and one undo brings it back", async ({ page }) => {
+  await served(page, Object.keys(FILES));
+  await page.goto("/items/7?pointedit");
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  // The first page can't go.
+  await dialog(page, "Pages").getByRole("button", { name: "Options for /", exact: true }).click();
+  await expect(dialog(page, "/").getByRole("button", { name: /^Delete page/ })).toBeDisabled(saved);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await options(page, "/items/:id");
+  await page.getByRole("button", { name: /^Delete page/ }).click();
+  const warning = page.getByRole("alertdialog", { name: "Delete /items/:id?" });
+  await expect(warning).toContainText("You can undo this only until the dev server restarts. After that, it can't be undone.");
+  await expect(warning).toContainText("Frame.tsx:8");
+  // Out of it with the keyboard: nothing happened.
+  await page.keyboard.press("Escape");
+  await expect(warning).toBeHidden();
+  expect(there("pages/Item.tsx")).toBe(true);
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  await options(page, "/items/:id");
+  await page.getByRole("button", { name: /^Delete page/ }).click();
+  await warning.getByRole("button", { name: "See the change" }).click();
+  await expect(page.getByRole("button", { name: /^Write/ })).toBeVisible(saved);
+  expect(there("pages/Item.tsx")).toBe(true);
+  await write(page);
+  await expect.poll(() => there("pages/Item.tsx"), saved).toBe(false);
+  await expect(page).not.toHaveURL(/items/, saved);
+  await expect(real(page)).toContainText("Welcome home", saved);
+  await expect(real(page).getByRole("link", { name: "Item seven" })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Deleted the page Item." })).toBeVisible(saved);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(page).toHaveURL(/\/items\/7/, saved);
+  await expect(real(page)).toContainText("Item 7", saved);
+  expect([read("App.tsx"), read("Frame.tsx"), read("pages/Item.tsx")]).toEqual([app, FILES["Frame.tsx"], FILES["pages/Item.tsx"]]);
+});
+
+test("the browser tab's title can't be set on React 18 with no way of the app's own, and says so", async ({ page }) => {
+  await open(page);
+  await options(page, "/");
+  const title = page.getByRole("button", { name: /^Browser tab title/ });
+  await expect(title).toBeDisabled();
+  await expect(title).toContainText("needs React 19");
+});
+
+test("the browser tab gets a title the way another page has it, and it can be taken back", async ({ page }) => {
+  fs.writeFileSync(file("pages/Item.tsx"), FILES["pages/Item.tsx"].replace('import { useParams }', 'import { useEffect } from "react";\nimport { useParams }').replace("  return (", '  useEffect(() => {\n    document.title = "Items of Acme";\n  }, []);\n  return ('));
+  await open(page);
+  await options(page, "/");
+  await page.getByRole("button", { name: /^Browser tab title/ }).click();
+  const form = dialog(page, "Browser tab title of /");
+  await form.getByLabel("Title", { exact: true }).fill("Home of Acme");
+  await form.getByRole("button", { name: "See the change" }).click();
+  await write(page);
+  await expect.poll(() => page.title(), saved).toBe("Home of Acme");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(() => read("pages/Home.tsx"), saved).toBe(FILES["pages/Home.tsx"]);
 });

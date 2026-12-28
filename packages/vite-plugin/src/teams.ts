@@ -58,6 +58,7 @@ export function needed(route: string, body: Body): Ability | null {
       return action === "plan" || action === "approve" ? "design" : null;
     case DEV_COMPOSE_ENDPOINT:
       if (action === "list" || action === "undo" || action === "redo") return null;
+      if (action === "page-delete") return "code";
       return action === "share" ? "review" : "canvas";
     case DEV_APPLY_ENDPOINT: {
       if (action !== "plan") return null;
@@ -69,7 +70,7 @@ export function needed(route: string, body: Body): Ability | null {
     case DEV_EDIT_ENDPOINT: {
       if (action === "open") return "code:read";
       if (action === "save") return "code";
-      if (action === "settings" || action === "actions" || action === "data" || action === "form" || action === "redraw" || action === "pages") return "canvas";
+      if (action === "settings" || action === "actions" || action === "data" || action === "form" || action === "redraw" || action === "pages" || action === "page-facts") return "canvas";
       if (action !== "part") return null;
       const edit = body.edit;
       if (edit?.do === "text") return "text";

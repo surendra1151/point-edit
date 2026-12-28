@@ -5,6 +5,7 @@ import { parseCode, walk } from "../code/checks.js";
 import { perFile, projectGraph, type ProjectGraph, type SourceFile } from "../graph/graph.js";
 import { leadsTo, projectPages } from "../graph/ways.js";
 import { tagName } from "./literals.js";
+import { pageTitle } from "./pageTitle.js";
 
 /**
  * An app's routes as its own code sets them up: written as elements, as a
@@ -443,5 +444,6 @@ export function readPages(root: string): AppPages {
     ...(hash && { hash: true as const }),
     ...(base && { base }),
     ...(why && { why }),
+    title: pageTitle(root),
   };
 }

@@ -32,7 +32,7 @@ import { addedClasses, applyPatch } from "../patch/apply";
 import { DETECTIVE_MODEL, describeOp, newChangeId, type ChangeRecord } from "../patch/changes";
 import { CHANGED_IN_CODE, GONE_FROM_CODE } from "@point-edit/core";
 import type { TextSpot } from "./LiveText";
-import { forgetWrite, isRemembered, lastWrite, redoLastWrite, rememberWrite, undoLastWrite, REDONE_EVENT, UNDONE_EVENT, type UndoneDetail, redraw } from "./undoStack";
+import { catchUp, forgetWrite, isRemembered, lastWrite, redoLastWrite, rememberWrite, undoLastWrite, REDONE_EVENT, UNDONE_EVENT, type UndoneDetail, redraw } from "./undoStack";
 import { asBefore, askForOptions, fitsOptions, measure, optionChangeOf, togetherWith } from "../patch/libraryOptions";
 import {
   handoffPrompt,
@@ -1050,6 +1050,8 @@ export default function PointEditOverlay({ onExit }: Props) {
       const { applyId } = (e as CustomEvent<UndoneDetail>).detail;
       patchChanges((c) => (c.applyId === applyId && c.status === "undone" ? { status: "applied" } : null));
     };
+    // The page loaded anew before the answer came.
+    void catchUp().then((heard) => heard && patchChanges((c) => (c.applyId === heard.applyId && (c.status === "undone" || c.status === "applied") ? { status: heard.state } : null)));
     window.addEventListener(UNDONE_EVENT, onUndone);
     window.addEventListener(REDONE_EVENT, onRedone);
     return () => {

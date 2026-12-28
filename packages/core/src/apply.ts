@@ -70,12 +70,15 @@ export type ApplyRequest =
   | { action: "plan"; edits: SourceEdit[]; dry?: boolean }
   | { action: "write"; planId: string }
   | { action: "undo" | "redo"; applyId: string }
+  /** What became of a write, undo or redo whose answer never came: the app loaded itself anew in between. */
+  | { action: "state"; applyId: string }
   | { action: "look"; at: LookAt[] };
 
 export type ApplyResponse =
   | ({ ok: true; action: "plan" } & ApplyPlan)
   | { ok: true; action: "write"; applyId: string; files: string[] }
   | { ok: true; action: "undo" | "redo"; files: string[] }
+  | { ok: true; action: "state"; state: "applied" | "undone" | "none" }
   | { ok: true; action: "look"; looks: ElementLook[] }
   /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */
   | { ok: false; error: string; again?: boolean };

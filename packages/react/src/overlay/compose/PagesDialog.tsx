@@ -1,27 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, FilePlus2, Search } from "lucide-react";
+import { ChevronLeft, FilePlus2, MoreHorizontal, Search } from "lucide-react";
 import type { AppPage, AppPages, NewPage } from "@point-edit/core";
 import { ask } from "../editing";
 import { Dialog, dialogButton } from "./Dialog";
-import { addressNow, filled, pathFor, seenValues, shows } from "./pageMoves";
-
-const field = "mt-1 w-full rounded border border-white/20 bg-neutral-900 px-2 py-1.5 text-xs font-normal text-white placeholder:text-white/40";
-const label = "mt-3 block font-semibold";
+import { field, label } from "./pageFields";
+import { filled, pageNow, pathFor, seenValues } from "./pageMoves";
+import { PageOptions, type PageAsk, type PageJob } from "./PageOptions";
 
 type Props = {
   /** Changes made in the page that aren't in the code: another page doesn't have them. */
   unsaved: number;
   canAdd: boolean;
+  canDelete: boolean;
   onOpen: (path: string, address: string, name: string) => void;
   onMake: (page: NewPage, path: string) => void;
+  onChange: (page: AppPage, ask: PageAsk, app: AppPages) => void;
   onClose: () => void;
 };
 
 /** The app's pages: open one, or add one. */
-export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props) {
+export function PagesDialog({ unsaved, canAdd, canDelete, onOpen, onMake, onChange, onClose }: Props) {
   const [app, setApp] = useState<AppPages | string | null>(null);
   const [adding, setAdding] = useState(false);
   const [asked, setAsked] = useState<AppPage | null>(null);
+  /** The page something is done with, and what. */
+  const [about, setAbout] = useState<AppPage | null>(null);
+  const [job, setJob] = useState<PageJob | null>(null);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   useEffect(() => {
     let on = true;
@@ -30,7 +34,8 @@ export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props)
       on = false;
     };
   }, []);
-  const back = adding || asked || leaving;
+  const back = adding || asked || about || leaving;
+  const deleting = about && job === "delete";
   const open = (page: AppPage, values: Record<string, string> = {}) => {
     if (typeof app !== "object" || !app) return;
     if (page.params.length && !Object.keys(values).length) return setAsked(page);
@@ -40,7 +45,13 @@ export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props)
     else go();
   };
   return (
-    <Dialog title={leaving ? "Leave this page?" : adding ? "New page" : asked ? asked.address : "Pages"} border={leaving ? "border-amber-400/50" : "border-white/20"} role={leaving ? "alertdialog" : "dialog"} onClose={onClose}>
+    <Dialog
+      title={leaving ? "Leave this page?" : adding ? "New page" : asked ? asked.address : about ? (job === "delete" ? `Delete ${about.address}?` : job ? `${job === "address" ? "Address" : "Browser tab title"} of ${about.address}` : about.address) : "Pages"}
+      border={leaving ? "border-amber-400/50" : deleting ? "border-red-500/60" : "border-white/20"}
+      role={leaving || deleting ? "alertdialog" : "dialog"}
+      step={`${typeof app}${Boolean(leaving)}${adding}${asked?.address}${about?.address}${job}`}
+      onClose={onClose}
+    >
       {app === null ? (
         <p id="pe-dialog-text" role="status" className="mt-2 text-white/60">
           Reading the app's routes…
@@ -57,12 +68,14 @@ export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props)
         <Add app={app} unsaved={unsaved} onMake={onMake} />
       ) : asked ? (
         <Which page={asked} app={app} onOpen={(values) => open(asked, values)} />
+      ) : about ? (
+        <PageOptions page={about} app={app} job={job} unsaved={unsaved} canDelete={canDelete} onPick={setJob} onAsk={(a) => onChange(about, a, app)} />
       ) : (
-        <List app={app} onOpen={open} />
+        <List app={app} onOpen={open} onOptions={canAdd ? setAbout : undefined} />
       )}
       <div className="mt-3 flex items-center gap-2">
         {back && (
-          <button type="button" onClick={() => (leaving ? setLeaving(null) : (setAdding(false), setAsked(null)))} className={`${dialogButton} mr-auto inline-flex items-center gap-1 text-white/70 hover:bg-white/10`}>
+          <button type="button" onClick={() => (leaving ? setLeaving(null) : job ? setJob(null) : (setAdding(false), setAsked(null), setAbout(null)))} className={`${dialogButton} mr-auto inline-flex items-center gap-1 text-white/70 hover:bg-white/10`}>
             <ChevronLeft size={12} /> Back
           </button>
         )}
@@ -79,9 +92,9 @@ export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props)
             Open it
           </button>
         )}
-        {(adding || asked) && !leaving && (
-          <button type="submit" form="pe-pages" className={`${dialogButton} bg-amber-400 text-black hover:bg-amber-300`}>
-            {adding ? "See the change" : "Open"}
+        {(adding || asked || job) && !leaving && (
+          <button type="submit" form="pe-pages" className={`${dialogButton} ${deleting ? "bg-red-500 text-white hover:bg-red-400" : "bg-amber-400 text-black hover:bg-amber-300"}`}>
+            {adding || job ? "See the change" : "Open"}
           </button>
         )}
       </div>
@@ -89,12 +102,10 @@ export function PagesDialog({ unsaved, canAdd, onOpen, onMake, onClose }: Props)
   );
 }
 
-function List({ app, onOpen }: { app: AppPages; onOpen: (page: AppPage) => void }) {
+function List({ app, onOpen, onOptions }: { app: AppPages; onOpen: (page: AppPage) => void; onOptions?: (page: AppPage) => void }) {
   const [query, setQuery] = useState("");
-  const at = addressNow(app);
   const found = app.pages.filter((p) => `${p.address} ${p.name} ${p.inside.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase()));
-  // `/products/new` is that page, also where `/products/:id` would fit.
-  const here = app.pages.find((p) => !p.params.length && shows(p.address, at)) ?? app.pages.find((p) => shows(p.address, at));
+  const here = pageNow(app);
   return (
     <>
       <p id="pe-dialog-text" className="mt-2 text-white/75">
@@ -108,8 +119,8 @@ function List({ app, onOpen }: { app: AppPages; onOpen: (page: AppPage) => void 
           </label>
           <ul aria-label="Pages" className="mt-2 max-h-72 space-y-0.5 overflow-y-auto">
             {found.map((p) => (
-              <li key={p.address}>
-                <button type="button" aria-current={p === here ? "page" : undefined} onClick={() => onOpen(p)} className={`flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-white/10 ${p === here ? "bg-white/10" : ""}`}>
+              <li key={p.address} className="flex items-center gap-0.5">
+                <button type="button" aria-current={p === here ? "page" : undefined} onClick={() => onOpen(p)} className={`flex min-w-0 flex-1 items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-white/10 ${p === here ? "bg-white/10" : ""}`}>
                   <span className="min-w-0 truncate font-mono">{p.address}</span>
                   <span className="min-w-0 flex-1 truncate text-white/55">
                     {p.name !== p.address && p.name}
@@ -117,6 +128,11 @@ function List({ app, onOpen }: { app: AppPages; onOpen: (page: AppPage) => void 
                   </span>
                   {p === here && <span className="shrink-0 text-amber-200">Open now</span>}
                 </button>
+                {onOptions && (
+                  <button type="button" aria-label={`Options for ${p.address}`} title="Address, tab title, delete" onClick={() => onOptions(p)} className="shrink-0 rounded p-1.5 text-white/55 hover:bg-white/10 hover:text-white">
+                    <MoreHorizontal size={14} />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -169,6 +185,7 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
   const [copy, setCopy] = useState(copies[0]?.address ?? "");
   const [place, setPlace] = useState(app.places[0]?.id ?? "");
   const [menu, setMenu] = useState("");
+  const [title, setTitle] = useState("");
   const at = app.places.find((p) => p.id === place);
   const under = !at || at.address === "/" ? "/" : `${at.address}/`;
   const address = `/${(typed ?? `${under}${addressFor(name)}`).trim().replace(/^\/+/, "")}`;
@@ -180,7 +197,7 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
       onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim() || taken) return;
-        onMake({ name: name.trim(), address, start, place, ...(start === "copy" && { copy }), ...(menu && { menu }) }, pathFor(address, app));
+        onMake({ name: name.trim(), address, start, place, ...(start === "copy" && { copy }), ...(menu && { menu }), ...(title.trim() && { title: title.trim() }) }, pathFor(address, app));
       }}
     >
       <p id="pe-dialog-text" className="mt-2 text-white/75">
@@ -199,6 +216,12 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
         <p role="alert" className="mt-1 text-amber-200">
           There is a page at {address} already.
         </p>
+      )}
+      {!app.title.why && (
+        <label className={label}>
+          Browser tab title (optional)
+          <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} placeholder={app.title.like ? `Like “${app.title.like}”` : undefined} className={field} />
+        </label>
       )}
       <label className={label}>
         Start with

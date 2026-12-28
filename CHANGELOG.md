@@ -55,10 +55,14 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **New page** makes a page with a name and an address: empty, with a heading, text and a button, or as a copy of another. Pick the layout or login it's shown inside, and a menu to link to it from.
 - The file, the route and the link are written like the ones your app has, and you review them first. The page then opens on the canvas, and one undo takes all of it back.
 - Works with routes written as elements, as a list, or as a file for each page. An app without a router is told so: none is installed.
+- **Change a page's address:** its route, the pages under it and the links to it change together. Links that may lead there are listed for you to look at.
+- **Browser tab title:** set it for a new page or one you have, written the way your app does it, else with React 19's `<title>`.
+- **Delete a page** with its route, its menu links and its file, after a warning that lists what leads to it. Other links can point to another page.
 
 ### Other changes
 
 - What was undone can still be put back after the page reloads.
+- A reviewed change or an undo is no longer forgotten when the app reloads itself before the dev server answers.
 - A page loaded right after a change always has the new code.
 - What's selected and open on the canvas also stays so after a change you reviewed.
 - After an edit or undo that makes React rebuild a component, what was selected and open on the canvas stays so.

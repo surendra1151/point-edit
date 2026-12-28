@@ -140,12 +140,13 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
   /**
    * A plan over several files at once, some of them new (a component and the
    * parent that renders it). New files must not exist yet and may not live in
-   * a hidden folder. `after: null` deletes the file.
+   * a hidden folder. `after: null` deletes the file. `plain` allows code without JSX too, such as a file of routes.
    */
-  function planFiles(entries: { file: string; after: string | null; create?: boolean; expected?: string }[]): ApplyPlan | { error: string } {
+  function planFiles(entries: { file: string; after: string | null; create?: boolean; expected?: string }[], plain = false): ApplyPlan | { error: string } {
     const changes: FileChange[] = [];
     for (const { file, after: code, create, expected } of entries) {
-      const absolute = resolveProjectFile(root, file);
+      const at = path.resolve(root, file);
+      const absolute = resolveProjectFile(root, file) ?? (plain && /\.[cm]?[jt]s$/.test(file) && isInProject(root, at) && !path.relative(root, at).split(path.sep).includes("node_modules") ? at : null);
       if (!absolute) return { error: `${file} isn't a JSX file inside this project.` };
       if (
         path
@@ -216,7 +217,8 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
     if (failed) return { error: `Nothing was written: ${failed}.` };
     onWrite?.(planned.changes);
     plans.delete(planId);
-    const applyId = randomUUID();
+    // Known before the answer, which a page that loads itself anew never gets.
+    const applyId = planId;
     remember(applied, applyId, planned.changes, MAX_UNDO);
     // The ones to compile: not what was deleted.
     return { applyId, files: planned.changes.filter((c) => c.after !== null).map((c) => c.file) };
@@ -283,6 +285,10 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
         return "error" in result ? { ok: false, error: result.error } : { ok: true, action: "write", ...result };
       }
       if (request.action === "undo" || request.action === "redo") return answerStep(request);
+      if (request.action === "state") {
+        const id = String(request.applyId);
+        return { ok: true, action: "state", state: applied.has(id) ? "applied" : undone.has(id) ? "undone" : "none" };
+      }
       if (request.action === "look") {
         if (!Array.isArray(request.at)) return { ok: false, error: "Nothing to look up." };
         const at = request.at

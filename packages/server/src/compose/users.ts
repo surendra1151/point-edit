@@ -53,7 +53,7 @@ export function createFinder(files: string[]): (spec: string, from: string) => s
   };
 }
 
-const imports = (code: string, from: string, file: string) =>
+export const imports = (code: string, from: string, file: string) =>
   [...code.matchAll(SPECIFIER)].some((m) => names(m[2], from, file));
 
 /** Every code file of the project, as a path from its root. */
@@ -66,10 +66,10 @@ function* codeFiles(root: string, dir = root): Generator<string> {
   }
 }
 
-/** A file that imports `file`. `changed` is code about to be written. */
-function usersOf(root: string, file: string, changed: { file: string; code: string }): string | undefined {
+/** A file that imports `file`. `changed` is code about to be written. Lists a router makes by itself don't count. */
+export function usersOf(root: string, file: string, changed: { file: string; code: string }): string | undefined {
   for (const own of codeFiles(root)) {
-    if (own === file) continue;
+    if (own === file || /\.gen\.[jt]sx?$/.test(own)) continue;
     if (imports(own === changed.file ? changed.code : fs.readFileSync(path.join(root, own), "utf8"), own, file)) return own;
   }
 }

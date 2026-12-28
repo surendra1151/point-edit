@@ -22,7 +22,7 @@ Use `developer`, `design` or `product`. Without it, you're a developer.
 | Move, duplicate and delete parts; create components | ✓ | ✓ | – |
 | Add, edit and approve the design system | ✓ | ✓ | – |
 | See the code | ✓ | ✓ | – |
-| Edit the code, and AI code changes | ✓ | – | – |
+| Edit the code, AI code changes, and delete pages | ✓ | – | – |
 | Send to an agent | ✓ | – | – |
 | [Send for review](/teams/send-for-review) | ✓ | ✓ | ✓ |
 
@@ -46,10 +46,10 @@ pointEdit({
 | `preview` | Previewing and keeping changes |
 | `text` | Writing text changes |
 | `style` | Writing style and size changes |
-| `canvas` | Moving, duplicating and deleting parts, and new components and pages |
+| `canvas` | Moving, duplicating and deleting parts, new components and pages, and a page's address and title |
 | `design` | Changing the design system |
 | `code:read` | Seeing the code |
-| `code` | The code editor and AI code changes |
+| `code` | The code editor, AI code changes and deleting pages |
 | `agent` | Sending to an agent |
 | `review` | Sending for review |
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppWindow, ChevronRight, EyeOff, Files, MoreHorizontal, Layers as LayersIcon, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, LAYER_ATTR, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
+import { atPosition, LAYER_ATTR, type AppPage, type AppPages, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
@@ -32,9 +32,10 @@ import {
 } from "./compose/elements";
 import { Layers } from "./compose/LayersPanel";
 import { canUngroup, lockedAt } from "./compose/layers";
-import { arrived, go, isAt, made, madeBy, making as aboutToMake, notMade, settled } from "./compose/pageMoves";
+import { arrived, follow, go, heldUp, isAt, made, madeBy, making as aboutToMake, movedTo, notMade, pageNow, pathFor, settled, type Made } from "./compose/pageMoves";
+import type { PageAsk } from "./compose/PageOptions";
 import type { PartTools } from "./compose/parts";
-import { lastWrite, REDONE_EVENT, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
+import { catchUp, lastWrite, REDONE_EVENT, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import { refind, useEdits } from "./compose/useEdits";
 import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
@@ -587,20 +588,29 @@ export default function Canvas({
     );
   };
   const [pagesOpen, setPagesOpen] = useState(false);
-  const addPage = (page: NewPage, path: string) => {
+  /** A change to the app's pages, looked at first; `then` is the page to open after it. */
+  const changePages = (request: Parameters<typeof compose>[0], then?: Omit<Made, "from">) => {
     setPagesOpen(false);
-    const { name, address } = page;
-    const open = () => {
-      const now = made(lastWrite());
-      if (now) go(now.path, now.address, now.name);
-    };
-    review("", () => compose({ action: "page", page }), {
-      preview: { off: () => aboutToMake({ path, address, name, from: location.pathname + location.search + location.hash }), on: notMade },
+    review("", () => compose(request), then && {
+      preview: { off: () => aboutToMake({ ...then, from: location.pathname + location.search + location.hash }), on: notMade },
       afterWrite: async () => {
-        open();
+        const now = made(lastWrite());
+        if (now) follow(now);
         return [];
       },
     });
+  };
+  const addPage = (page: NewPage, path: string) =>
+    changePages({ action: "page", page }, { path, address: page.address, name: page.name, what: [`Add the page ${page.name} (`, ")"], undone: `Took back the page ${page.name}` });
+  const changePage = ({ address, name }: AppPage, asked: PageAsk, app: AppPages) => {
+    if (asked.do === "title") return changePages({ action: "page-title", address, title: asked.title });
+    if (asked.do === "address") {
+      const { to } = asked;
+      const at = movedTo(app, address, to, asked.under);
+      return changePages({ action: "page-address", address, to }, at ? { path: pathFor(at, app), address: at, name, what: ["Change the address of ", ` to ${to}`], undone: `Took back the new address of ${name}` } : undefined);
+    }
+    const gone = { path: pathFor("/", app), address: "/", name, what: ["Delete the page ", ` (${address})`] as [string, string], says: `Deleted the page ${name}`, undone: `Put the page ${name} back` };
+    changePages({ action: "page-delete", address, instead: asked.instead }, pageNow(app)?.address === address ? gone : undefined);
   };
   /** The code to change is a draft's: `end` is in one, or is a page component used in one. */
   const changesDraft = (end: End, position: PlacePosition) =>
@@ -1607,22 +1617,34 @@ export default function Canvas({
   const [landed, setLanded] = useState(arrived);
   const pageThere = tagged && !entered && !groups && nodes.length > 0;
   useEffect(() => {
-    // Only on arriving: strict mode runs this twice, and the second time it may have set off again.
-    if (landed) settled();
+    // Kept until it's told: some apps load themselves anew once more right after. Not for long, though.
+    if (landed) window.setTimeout(() => settled(landed), 3000);
+    const on = landed && heldUp(landed);
+    if (on) go(on, landed.address, landed.label);
     // The app loaded anew by itself while a page was being written: go on to it.
     const now = landed ? undefined : made(lastWrite());
-    if (now) go(now.path, now.address, now.name);
+    if (now) follow(now);
     // Undone or put back while on it: back to where it was made, or to it.
-    const moved = (e: Event) => {
-      const page = madeBy((e as CustomEvent<UndoneDetail>).detail.applyId);
+    const step = (applyId: string, undone: boolean) => {
+      const page = madeBy(applyId);
       if (!page) return;
       const there = isAt(page.path);
-      if (e.type === UNDONE_EVENT && there) go(page.from, "", `Took back the page ${page.name}`);
-      else if (e.type === REDONE_EVENT && !there) go(page.path, page.address, page.name);
+      if (undone && there) go(page.from, "", page.undone);
+      else if (!undone && !there) follow(page);
     };
+    const moved = (e: Event) => step((e as CustomEvent<UndoneDetail>).detail.applyId, e.type === UNDONE_EVENT);
+    let open = true;
+    // It loaded anew before the answer to a write or an undo came.
+    void catchUp().then((heard) => {
+      if (!open || !heard) return;
+      const late = heard.state === "applied" ? made(lastWrite()) : undefined;
+      if (late) follow(late);
+      else step(heard.applyId, heard.state === "undone");
+    });
     window.addEventListener(UNDONE_EVENT, moved);
     window.addEventListener(REDONE_EVENT, moved);
     return () => {
+      open = false;
       window.removeEventListener(UNDONE_EVENT, moved);
       window.removeEventListener(REDONE_EVENT, moved);
     };
@@ -1633,6 +1655,7 @@ export default function Canvas({
     if (!landed || !pageThere) return;
     const timer = window.setTimeout(() => {
       setLanded(null);
+      settled(landed);
       const at = decodeURI(location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname).replace(/(.)\/$/, "$1");
       const there = !landed.address || at.toLowerCase().endsWith(decodeURI(landed.address).toLowerCase());
       setNote(!landed.address ? `${landed.label}.` : there ? `This is ${landed.address}.` : `The app went on to ${at} instead of ${landed.address}. Pages behind a login need you signed in.`);
@@ -2137,7 +2160,7 @@ export default function Canvas({
           />,
           chatSlot,
         )}
-      {pagesOpen && <PagesDialog unsaved={unsaved} canAdd={can("canvas")} onOpen={go} onMake={addPage} onClose={() => setPagesOpen(false)} />}
+      {pagesOpen && <PagesDialog unsaved={unsaved} canAdd={can("canvas")} canDelete={can("code")} onOpen={go} onMake={addPage} onChange={changePage} onClose={() => setPagesOpen(false)} />}
       {making && (
         <MakeComponent
           parts={making.length}
