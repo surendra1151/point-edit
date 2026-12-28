@@ -1,6 +1,6 @@
 import { isElement, pageDocument } from "../../inspect/page";
 import { useEffect, useRef, useState } from "react";
-import type { AppScreens, ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
+import type { AppScreens, ComposeEnd, ComposeResponse, Draft, GroupLayout, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { awaitWrite, lastWrite, redoLastWrite, redraw, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
@@ -489,7 +489,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       const [first, ...more] = parts.map(freeHolder);
       run(first, { do: "duplicate" }, `duplicate ${parts.length} parts`, (n) => `Duplicated ${parts.length} parts.${everywhere(n, "they're there twice")}`, { more });
     },
-    moveAll: (parts: Element[], place: () => { to: ComposeEnd; position: PlacePosition; spacing?: string } | null, after?: () => Promise<string[]>) => {
+    moveAll: (parts: Element[], place: () => { to: ComposeEnd; position: PlacePosition; spacing?: string; aside?: GroupLayout } | null, after?: () => Promise<string[]>) => {
       const [first, ...more] = parts.map(freeHolder);
       const edit = () => {
         const at = place();

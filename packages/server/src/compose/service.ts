@@ -18,6 +18,7 @@ import { type Action,
   type ElementSpec,
   isLayoutKind,
   type FreePosition,
+  type GroupLayout,
   type PlacePosition,
   type SettingValue,
 } from "@point-edit/core";
@@ -46,6 +47,7 @@ import { verifyVisual } from "./visual.js";
 import { classCandidates, compileUtilities } from "../tailwind.js";
 import { converse } from "./chat.js";
 import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, elementText, isElementSpec } from "./elements.js";
+import { giveRow } from "./aside.js";
 import { jsxAt, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, repeats, replaceJsx } from "./place.js";
@@ -60,6 +62,8 @@ import { withTitle } from "./pageTitle.js";
 import { readRoutes } from "./routes.js";
 import { commonProps, ownPart } from "./ownPart.js";
 import { showsTag } from "./part.js";
+import { groupTag } from "./several.js";
+import { readScreens } from "../design/screens.js";
 import { settingEverywhere } from "./settings.js";
 import { gitName, hashOf, shareDraft } from "./share.js";
 import { DRAFT_DIR, createDraftStore, draftIdFrom, previewUrl } from "./store.js";
@@ -998,6 +1002,10 @@ export function createComposeService(root: string, config: ProviderConfig, apply
   const noteFor = (at: { code: string; file: string; at: Spot["at"] }, position: PlacePosition) =>
     repeats(at.code, at.file, at.at, position) ? REPEATS : undefined;
 
+  /** The code to put something in, once the part it goes to the side of has a row of its own. */
+  const rowFor = (to: Spot, aside: GroupLayout | undefined, also?: Spot): ReturnType<typeof giveRow> | (Pick<Spot, "code" | "at"> & { also?: undefined }) =>
+    aside && to.at !== "root" ? giveRow(to, aside, { tailwind: usesTailwind(root), screens: readScreens(root) }, also) : { code: to.code, at: to.at };
+
   /** Changes made straight to a draft, to take back and put back. */
   const history = new Map<string, { id: string; before: string; after: string }>();
   /** The draft with its new code, saved, and how to undo that. */
@@ -1022,6 +1030,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     target: ComposeEnd,
     position: Parameters<typeof placeJsx>[3],
     free?: FreePosition,
+    aside?: GroupLayout,
   ): Promise<ComposeResponse> {
     const src = sourceOf(source);
     if ("error" in src) return { ok: false, error: src.error ?? "Can't link that." };
@@ -1041,7 +1050,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       const pos = at === "root" ? insideOnly(position) : position;
       const imp = importLine(src.name, src.kind, importPath(parent.draft.file, src.file));
       const was = parent.draft.code;
-      const placed = placeJsx(parent.draft.code, parent.draft.file, at, pos, jsx, src.name, imp, free?.relative);
+      const row = rowFor({ file: parent.draft.file, code: was, at }, aside);
+      if ("error" in row) return { ok: false, error: row.error };
+      const placed = placeJsx(row.code, parent.draft.file, row.at, pos, jsx, src.name, imp, free?.relative);
       if ("error" in placed) return { ok: false, error: placed.error };
       const misplaced = newlyMisplaced(was, placed.code, parent.draft.file);
       if (misplaced) return { ok: false, error: misplaced };
@@ -1057,7 +1068,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const imp = importLine(src.name, src.kind, importPath(at.file, src.file));
     if (src.file === at.file && src.name === target.component && !("usage" in at.at))
       return { ok: false, error: `${src.name} can't go inside itself.` };
-    const placed = placeJsx(before, at.file, at.at, position, jsx, src.name, imp, free?.relative);
+    const row = rowFor(at, aside);
+    if ("error" in row) return { ok: false, error: row.error };
+    const placed = placeJsx(row.code, at.file, row.at, position, jsx, src.name, imp, free?.relative);
     if ("error" in placed) return { ok: false, error: placed.error };
     const draftIds = src.draftId ? [src.draftId, ...allDescendants(src.draftId)] : [];
     const created = src.draftId ? extraFor(src.draftId).map((x) => ({ ...x, after: x.code, create: true })) : [];
@@ -1070,14 +1083,14 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         at.file,
         before,
         draftIds,
-        `Render ${src.name} ${classes ? "freely placed in" : where} ${target.component ?? "the element"} (${fileName(at.file)}:${at.line})`,
+        `Render ${src.name} ${classes ? "freely placed in" : aside ? whereTo(position, aside) : where} ${target.component ?? "the element"} (${fileName(at.file)}:${at.line})`,
         noteFor(at, position),
       );
     const result = await plan(placed.code);
     // It can't do without some props: start with the ones it has everywhere else.
     const props = !result.ok && result.checks && !src.draftId ? commonProps(root, src.name) : "";
     if (!props) return result;
-    const filled = placeJsx(before, at.file, at.at, position, jsx.replace(`<${src.name} />`, `<${src.name}${props} />`), src.name, imp, free?.relative);
+    const filled = placeJsx(row.code, at.file, row.at, position, jsx.replace(`<${src.name} />`, `<${src.name}${props} />`), src.name, imp, free?.relative);
     const again = "error" in filled ? result : await plan(filled.code);
     return again.ok ? again : result;
   }
@@ -1190,6 +1203,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     "inside-start": "at the start of",
     "inside-end": "at the end of",
   };
+  /** The same, for something that goes to the side of its new neighbour. */
+  const whereTo = (position: PlacePosition, aside?: GroupLayout) =>
+    !aside ? WHERE[position] : aside.flow !== "column" ? "beside" : position === "before" ? "right above" : "right below";
 
   /** New code for a draft, when it passes the checks. */
   async function updateDraft(draft: Draft, code: string): Promise<ComposeResponse> {
@@ -1233,7 +1249,12 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     const near =
       cleanLabel(request.near) || ("component" in request.target && request.target.component) || to.draft?.name || "the element";
     const ask = request.request?.trim().slice(0, 600);
-    const moved = moveJsx(from, to, position, copy, request.spacing, request.free);
+    // In one file, what moves is somewhere else once its new neighbour has a row.
+    const same = from.file === to.file;
+    const row = rowFor(to, request.aside, same ? from : undefined);
+    if ("error" in row) return { ok: false, error: row.error };
+    const moving = same && row.also ? { file: from.file, code: row.code, at: row.also } : from;
+    const moved = moveJsx(moving, { file: to.file, code: row.code, at: row.at }, position, copy, request.spacing, request.free);
     if ("error" in moved || (ask && copy)) {
       if (!copy || !ask) {
         const hint = "locals" in moved && moved.locals && copy ? " Say how to fill that in, and the AI adapts the copy." : "";
@@ -1258,7 +1279,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       to.file,
       to.code,
       [],
-      `${copy ? "Copy" : "Move"} the ${named} ${request.free ? "to a free position in" : WHERE[position]} ${near} (${fileName(to.file)}:${to.line})`,
+      `${copy ? "Copy" : "Move"} the ${named} ${request.free ? "to a free position in" : whereTo(position, request.aside)} ${near} (${fileName(to.file)}:${to.line})`,
       noteFor(to, position),
     );
   }
@@ -1420,6 +1441,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     request?: string,
     targetLabel?: string,
     free?: FreePosition,
+    aside?: GroupLayout,
   ): Promise<ComposeResponse> {
     if (!isElementSpec(spec)) return { ok: false, error: "Unknown element." };
     // A layout block has a layout of its own: another div's classes would be the wrong ones.
@@ -1436,7 +1458,9 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       spec = { ...spec, className: spec.className ?? "" };
     }
     if (classes) spec = { ...spec, className: atPosition(spec.className ?? ELEMENT_TEMPLATES[spec.kind].className, classes) };
-    const freely = classes
+    const freely = aside
+      ? ` Put both in this new container, so they're next to each other: ${groupTag(aside, usesTailwind(root), readScreens(root))}`
+      : classes
       ? ` Give it exactly these position classes: ${classes}.${free?.relative ? " Add the class relative to the element that holds it." : ""}`
       : "";
     const named = cleanLabel(targetLabel);
@@ -1472,13 +1496,15 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       }
       const { draft } = state;
       const pos = at === "root" ? insideOnly(position) : position;
-      return withOwn(draft, (jsx, name, imp) => placeJsx(draft.code, draft.file, at, pos, jsx, name, imp, free?.relative), (code) => updateDraft(draft, code));
+      const row = rowFor({ file: draft.file, code: draft.code, at }, aside);
+      if ("error" in row) return { ok: false, error: row.error };
+      return withOwn(draft, (jsx, name, imp) => placeJsx(row.code, draft.file, row.at, pos, jsx, name, imp, free?.relative), (code) => updateDraft(draft, code));
     }
 
     const at = spot(target, position);
     if ("error" in at) return { ok: false, error: at.error ?? "Can't add it there." };
     const viaParent = "usage" in at.at;
-    const where = `${WHERE[position]} ${viaParent ? `<${target.component} />` : target.component ? `this element in ${target.component}` : "this element"}`;
+    const where = `${whereTo(position, aside)} ${viaParent ? `<${target.component} />` : target.component ? `this element in ${target.component}` : "this element"}`;
     if (ask) {
       const result = await suggestCodeChange(
         root,
@@ -1500,16 +1526,18 @@ export function createComposeService(root: string, config: ProviderConfig, apply
       : named
         ? `the ${named}${target.component ? ` in ${target.component}` : ""}`
         : (target.component ?? "the element");
+    const row = rowFor(at, aside);
+    if ("error" in row) return { ok: false, error: row.error };
     return withOwn(
       at,
-      (jsx, name, imp) => placeJsx(at.code, at.file, at.at, position, jsx, name, imp, free?.relative),
+      (jsx, name, imp) => placeJsx(row.code, at.file, row.at, position, jsx, name, imp, free?.relative),
       (after) =>
         checkedPlan(
           [{ file: at.file, after }],
           at.file,
           at.code,
           [],
-          `Add a ${label} ${classes ? "at a free position in" : WHERE[position]} ${near} (${fileName(at.file)}:${at.line})`,
+          `Add a ${label} ${classes ? "at a free position in" : whereTo(position, aside)} ${near} (${fileName(at.file)}:${at.line})`,
           noteFor(at, position),
         ),
     );
@@ -1564,7 +1592,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
         case "create":
           return await create(request.draftId);
         case "place":
-          return await place(request.source, throughDraft(request.target, request.position), request.position, request.free);
+          return await place(request.source, throughDraft(request.target, request.position), request.position, request.free, request.aside);
         case "replace":
           return await replace(request.source, throughDraft(request.target, "replace"));
         case "move":
@@ -1608,6 +1636,7 @@ export function createComposeService(root: string, config: ProviderConfig, apply
             request.request,
             request.label,
             request.free,
+            request.aside,
           );
         case "wire":
           return await wire(

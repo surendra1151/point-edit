@@ -20,6 +20,18 @@ function app(files: Record<string, string> | string) {
 const flat = (code: string) => code.replace(/\s+/g, " ");
 const ABC = "<p>A</p>\n      <p>B</p>\n      <p>C</p>";
 
+describe("moving to a side", () => {
+  it("puts them all in the new row, in their order, and undoes in one step", async () => {
+    const p = app(ABC);
+    const was = p.read();
+    const aside: GroupLayout = { flow: "row", gap: 16, align: "center", wrap: true };
+    const r = await p.edit([p.at("<p>B"), p.at("<p>C")], { do: "move", to: p.at("<p>A"), position: "after", spacing: "", aside });
+    expect(flat(p.read())).toContain('<main> <div className="flex flex-wrap items-center gap-4"> <p>A</p> <p>B</p> <p>C</p> </div> </main>');
+    await p.undo((r as { applyId: string }).applyId);
+    expect(p.read()).toBe(was);
+  });
+});
+
 describe("grouping", () => {
   it("puts neighbours in a container that follows how they were laid out, and undoes in one step", async () => {
     const p = app(ABC);

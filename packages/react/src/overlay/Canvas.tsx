@@ -10,8 +10,9 @@ import { later } from "./later";
 import FocusView, { type DropResolver } from "./FocusView";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
 import { layoutAt } from "./compose/layout";
-import { ELEMENT_SIZE, componentSize, isPlacedFreely, layoutSize, type DropSize } from "./compose/free";
+import { ELEMENT_SIZE, componentSize, isPlacedFreely, sizeOf, type DropSize } from "./compose/free";
 import {
+  asideLayout,
   carryOf,
   checkBox,
   checkFit,
@@ -22,9 +23,12 @@ import {
   type Insertion,
   kindLabel,
   layoutIssues,
+  LEAF,
+  layoutSize,
   matchStyle,
   nameOf,
   respace,
+  sideOf,
   spacingAt,
   stepFrom,
   taggedAt,
@@ -738,6 +742,8 @@ export default function Canvas({
   };
 
   /** The code place of a drop, as the page has it now. */
+  /** Classes and layout of the row a part and what's dropped to its side go in. */
+  const rowFor = (drop: Drop, size: DropSize, isBox: boolean) => drop.aside && asideLayout(drop.aside, drop.anchor, drop.position, size, isBox);
   const targetOf = (drop: Drop, anchor = drop.anchor) => {
     const end = endOf(anchor);
     return end && { ...strip(end), ...("file" in end && { tag: drawnBy(anchor) ?? anchor.tagName.toLowerCase() }), outside: drop.outside };
@@ -782,12 +788,15 @@ export default function Canvas({
     const { matched, ...spec } = matchStyle(kind, near, [drop.scope, pageDocument()]);
     // Vertical spacing follows the new neighbours, not the element whose look it copies.
     const { free } = drop;
-    const spacing = free ? undefined : spacingAt(drop.anchor, drop.position);
+    const aside = rowFor(drop, ELEMENT_SIZE[kind], false);
+    const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position);
     if (free) spec.className = atPosition(classesOf(spec).join(" "), free.classes);
     else if (spacing !== undefined) spec.className = respace(classesOf(spec).join(" "), spacing);
     const where = free
       ? "in"
-      : { before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[drop.position];
+      : drop.aside
+        ? sideOf(drop).toLowerCase()
+        : { before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[drop.position];
     const what = `${kindLabel(kind)} ${where} ${end.label}`;
     const body = {
       action: "element" as const,
@@ -795,6 +804,7 @@ export default function Canvas({
       target: targetOf(drop)!,
       position: drop.position,
       free,
+      aside,
       request,
       label: end.label,
     };
@@ -812,7 +822,7 @@ export default function Canvas({
         setNote(`The AI is adding the ${what}…`);
         return settle(await compose(body), `Added the ${what}.`);
       }
-      const problems = await checkFit(drop.anchor, drop.position, spec, drop.scope, free);
+      const problems = await checkFit(drop.anchor, drop.position, spec, drop.scope, free, aside);
       const go = () => {
         setConfirm(null);
         add(null);
@@ -822,7 +832,7 @@ export default function Canvas({
 
     const scope = scopeFor(drop);
     if (request) return review(fileOfEnd(end, drop.position), () => compose(body), measured(scope, null));
-    add(await checkFit(drop.anchor, drop.position, spec, scope, free));
+    add(await checkFit(drop.anchor, drop.position, spec, scope, free, aside));
   };
 
   /** What a palette component is: where its code comes from, and the element it shows as now. */
@@ -863,10 +873,11 @@ export default function Canvas({
       });
     const scope = scopeFor(drop);
     const problems = free ? checkBox(drop.anchor, free, size, scope, source.label) : null;
-    const what = `Added ${source.label} to ${target.label}`;
+    const aside = rowFor(drop, size, true);
+    const what = `Added ${source.label} ${drop.aside ? sideOf(drop).toLowerCase() : "to"} ${target.label}`;
     const go = (problems: string[] | null) =>
       put(drop, {
-        plan: (target) => compose({ action: "place", source: strip(source), target, position: drop.position, free }),
+        plan: (target) => compose({ action: "place", source: strip(source), target, position: drop.position, free, aside }),
         what,
         done: `${what}.`,
         problems,
@@ -937,7 +948,8 @@ export default function Canvas({
     const target = endOf(drop.anchor);
     if (!source || !target) return setNote("That part has no source tag, so its code can't be moved.");
     const { free } = drop;
-    const spacing = free ? undefined : spacingAt(drop.anchor, drop.position, el);
+    const aside = rowFor(drop, sizeOf(el), !LEAF.has(el.tagName.toUpperCase()));
+    const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position, el);
     const label = options.label ?? nameOf(el).replace(/^the /, "");
     const find = refind(el);
     const run = (to: ComposeEnd = targetOf(drop)!): ReturnType<typeof compose> => {
@@ -951,6 +963,7 @@ export default function Canvas({
         target: to,
         position: drop.position,
         free,
+        aside,
         copy,
         spacing,
         request,
@@ -972,7 +985,7 @@ export default function Canvas({
     const scope = scopeFor(drop);
     const sameTree = el.getRootNode() === drop.anchor.getRootNode();
     const problems =
-      sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scope, { copy, spacing, free }) : null;
+      sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scope, { copy, spacing, free, aside }) : null;
     if (changesDraft(target, drop.position)) {
       if (request) {
         setNote(`The AI is adapting the ${label}…`);
@@ -993,14 +1006,15 @@ export default function Canvas({
     if (parts.length < 2) return void moveElement(parts[0], drop);
     if (drop.refused) return setNote(`${drop.why}. Try another place.`);
     const find = refind(drop.anchor);
-    const spacing = spacingAt(drop.anchor, drop.position, parts[0]);
+    const aside = rowFor(drop, sizeOf(parts[0]), !LEAF.has(parts[0].tagName.toUpperCase()));
+    const spacing = aside ? "" : spacingAt(drop.anchor, drop.position, parts[0]);
     setNote(null);
     edits.moveAll(
       parts,
       () => {
         const anchor = find();
         const to = anchor && targetOf(drop, anchor);
-        return to ? { to, position: drop.position, spacing } : null;
+        return to ? { to, position: drop.position, spacing, aside } : null;
       },
       measured(scopeFor(drop), null).afterWrite,
     );

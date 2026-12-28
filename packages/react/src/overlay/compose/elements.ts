@@ -6,6 +6,7 @@ import {
   type ElementKind,
   type ElementSpec,
   type FreePosition,
+  type GroupLayout,
   type PlacePosition,
 } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
@@ -195,6 +196,8 @@ export type Insertion = {
   gaps?: Gaps;
   /** Beside the whole list that makes the anchor, not in it once per item. */
   outside?: boolean;
+  /** To the side of a part that has others above and below it, or above or below one in a row: both go in a new row or column. */
+  aside?: "row" | "column";
   /** Why it isn't where the pointer is; with `refused`, why it can't go anywhere here. */
   why?: string;
   refused?: boolean;
@@ -272,6 +275,14 @@ const isBefore = (r: Rect, { across, back }: Flow, x: number, y: number) =>
 /** The line at a box's start or end, the way things flow. */
 const side = (r: Rect, { across, back }: Flow, end: boolean) => edge(r, across, end !== back);
 
+/** Which side of a part a drop goes to, as it shows on the page. */
+export function sideOf({ anchor, position, aside }: { anchor: Element; position: PlacePosition; aside?: "row" | "column" }): string {
+  const after = position === "after";
+  if (aside === "column") return after ? "Below" : "Above";
+  const rtl = getComputedStyle(anchor.parentElement ?? anchor).direction === "rtl";
+  return after !== rtl ? "To the right of" : "To the left of";
+}
+
 const isBeside = (position: PlacePosition) => position === "before" || position === "after";
 /** The element whose children a place is among. */
 export const holderOf = ({ anchor, position }: Pick<Insertion, "anchor" | "position">) => (isBeside(position) ? anchor.parentElement : anchor);
@@ -294,7 +305,14 @@ export function insertionAt(
   skip?: Element,
   carry: Carry | undefined = skip && carryOf(skip),
 ): Insertion | null {
-  let at = gapAt(root, x, y, rectOf, skip);
+  const edge = edgeAt(root, x, y, rectOf, skip);
+  // Both go in a `div`, which has to be allowed there, and to hold them.
+  if (edge?.aside) {
+    const around = tagsUp(edge.anchor.parentElement);
+    const fits = !cantGo(around, "div", []) && !cantGo(["div", ...around], tagName(edge.anchor), []) && !(carry && cantGo(["div", ...around], carry.top, carry.within));
+    if (fits) return { ...edge, copies: copiesOf(edge) };
+  }
+  let at = edge && !edge.aside ? edge : gapAt(root, x, y, rectOf, skip);
   let why: string | undefined;
   while (at && carry) {
     const holder = holderOf(at);
@@ -348,20 +366,38 @@ function besideList(at: Insertion, x: number, y: number, rectOf: (el: Element) =
   };
 }
 
-/**
- * The gap under a point inside `root`: before or after the element under
- * the pointer, or between a container's children. Only tagged elements count.
- * Next to a child component means next to where it's used, so the element
- * lands in the file you're looking at, never in the child's. `skip` is the
- * element being moved: it isn't a place for itself.
- */
-function gapAt(
-  root: Element,
-  x: number,
-  y: number,
-  rectOf: (el: Element) => Rect | null,
-  skip?: Element,
-): Insertion | null {
+export const layoutSize = (el: Element) => {
+  const { offsetWidth: w, offsetHeight: h } = el as HTMLElement;
+  const r = el.getBoundingClientRect();
+  return { w: w || r.width, h: h || r.height };
+};
+export const TEXT = /^(?:P|H[1-6]|LI|LABEL)$/;
+
+/** What an element really covers: a heading is as wide as its container, but its words aren't. */
+export function inkOf(el: Element, rectOf: (el: Element) => Rect | null): Rect | null {
+  const box = rectOf(el);
+  if (!box || !TEXT.test(el.tagName) || !el.textContent?.trim()) return box;
+  const own = el.getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const ink = range.getBoundingClientRect?.();
+  if (!ink?.width || !own.width) return box;
+  const k = box.width / own.width;
+  return {
+    left: box.left + (ink.left - own.left) * k,
+    top: box.top + (ink.top - own.top) * k,
+    width: ink.width * k,
+    height: ink.height * k,
+  };
+}
+
+/** This near a container's edge, on the screen, is beside it and not in it. */
+const BAND = 10;
+/** And this near an edge several share, it is beside the outermost of them. */
+const RIM = 4;
+
+/** The smallest tagged element under a point that a part can go next to or into. */
+function hitAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null, skip?: Element): Element | null {
   let hit: Element | null = null;
   let area = Infinity;
   for (const el of [root, ...root.querySelectorAll(`[${POINT_EDIT.attr}]`)]) {
@@ -377,6 +413,91 @@ function gapAt(
       hit = el;
     }
   }
+  return hit;
+}
+
+/** At the very edge of an element that ends where the boxes around it do: the outermost of those. */
+function outermostAt(el: Element, root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null): Element {
+  const sides = (r: Rect) => [r.left, r.left + r.width, r.top, r.top + r.height];
+  const r = rectOf(el)!;
+  const far = sides(r).map((at, i) => Math.abs(at - (i < 2 ? x : y)));
+  const side = far.indexOf(Math.min(...far));
+  if (far[side] > Math.min(RIM, (side < 2 ? r.width : r.height) * 0.1)) return el;
+  let out = el;
+  for (let up = el.parentElement; up && up !== root && root.contains(up); up = up.parentElement) {
+    if (!tagged(up)) continue;
+    const at = rectOf(up);
+    if (!at || Math.abs(sides(at)[side] - sides(r)[side]) > 1) break;
+    out = up;
+  }
+  return out;
+}
+
+/**
+ * The side of an element the pointer is at: its left or right quarter (for
+ * text, also the empty space next to its words), and its top or bottom one
+ * in a row. Along the way things flow that's just before or after it; across
+ * it, the two get a row or column of their own (`aside`).
+ */
+function edgeAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null, skip?: Element): Insertion | null {
+  let hit = hitAt(root, x, y, rectOf, skip);
+  // An icon in a button, or a word in a heading: the whole of it.
+  for (let up = hit?.parentElement; hit && hit !== root && up; up = up.parentElement) if (up !== root && tagged(up) && LEAF.has(up.tagName.toUpperCase())) hit = up;
+  hit = hit && hit !== root ? outermostAt(hit, root, x, y, rectOf) : hit;
+  const parent = hit?.parentElement;
+  if (!hit || hit === root || !parent || !root.contains(parent) || !sourceOf(hit)) return null;
+  const used = usagesOf(hit);
+  if (fileOf(parent) !== fileOf(hit) && !used) return null;
+  const r = rectOf(hit)!;
+  const flow = flowOf(parent, rectOf);
+  const leaf = LEAF.has(hit.tagName.toUpperCase());
+  const [w, h] = [r.width, r.height];
+  const inX = Math.min(x - r.left, r.left + w - x);
+  const inY = Math.min(y - r.top, r.top + h - y);
+  const end = { x: x > r.left + w / 2, y: y > r.top + h / 2 };
+  const along = flow.across ? inX / w : inY / h;
+  let box = r;
+  let atSide: boolean;
+  if (leaf) {
+    const near = (flow.across ? inY / h : inX / w) < 0.25;
+    const ink = !flow.across && inkOf(hit, rectOf);
+    const past = ink && (x > ink.left + ink.width || x < ink.left);
+    if (past) end.x = x > ink.left + ink.width;
+    if (ink) box = { ...r, left: ink.left, width: ink.width };
+    atSide = along >= 0.25 && (near || Boolean(past));
+    if (!atSide) return null;
+  } else {
+    const band = Math.min(BAND, w * 0.2, h * 0.2);
+    const [off, way] = flow.across ? [inY, inX] : [inX, inY];
+    if (way <= band && way <= off) return { anchor: hit, position: isBefore(r, flow, x, y) ? "before" : "after", line: side(r, flow, !isBefore(r, flow, x, y)) };
+    if (off > band) return null;
+  }
+  // A list makes these, so one can't have a neighbour of its own; and an item stays in its list.
+  if (used && isListed(hit)) return null;
+  if (skip && skip.getAttribute(POINT_EDIT.attr) === hit.getAttribute(POINT_EDIT.attr) && !used) return null;
+  const style = getComputedStyle(parent);
+  // Words in a line of text have no row around them.
+  if (flow.across && !/flex|grid/.test(style.display)) return null;
+  const last = flow.across ? end.y : end.x;
+  const after = flow.across || style.direction !== "rtl" ? last : !last;
+  return { anchor: hit, position: after ? "after" : "before", line: edge(box, !flow.across, last), aside: flow.across ? "column" : "row" };
+}
+
+/**
+ * The gap under a point inside `root`: before or after the element under
+ * the pointer, or between a container's children. Only tagged elements count.
+ * Next to a child component means next to where it's used, so the element
+ * lands in the file you're looking at, never in the child's. `skip` is the
+ * element being moved: it isn't a place for itself.
+ */
+function gapAt(
+  root: Element,
+  x: number,
+  y: number,
+  rectOf: (el: Element) => Rect | null,
+  skip?: Element,
+): Insertion | null {
+  let hit = hitAt(root, x, y, rectOf, skip);
   if (!hit || !sourceOf(hit)) return null;
 
   const visibleKids = (parent: Element) =>
@@ -531,6 +652,7 @@ export async function checkFit(
   spec: ElementSpec,
   scope: Element,
   free?: FreePosition,
+  aside?: GroupLayout,
 ): Promise<string[]> {
   if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
   const root = anchor.getRootNode();
@@ -551,7 +673,7 @@ export async function checkFit(
   }
   const el = standIn(spec);
   try {
-    return measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`, free);
+    return measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`, free, aside);
   } finally {
     if (extra && root instanceof ShadowRoot) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== extra);
   }
@@ -576,6 +698,61 @@ function freeStyles(el: Element, container: Element, free: FreePosition): () => 
   };
 }
 
+const CSS_OF = { start: "flex-start", center: "center", end: "flex-end", baseline: "baseline" };
+/** Puts a container like the one that will be written around an element. Returns the undo. */
+function giveRow(anchor: Element, layout: GroupLayout): () => void {
+  const box = anchor.ownerDocument.createElement("div");
+  const own = getComputedStyle(anchor);
+  const grid = layout.flow === "grid";
+  Object.assign(box.style, {
+    display: grid ? "grid" : "flex",
+    gap: `${layout.gap ?? 0}px`,
+    // It sits in what's around it the way the element did.
+    flex: own.flex,
+    alignSelf: own.alignSelf,
+    gridColumn: own.gridColumn,
+    gridRow: own.gridRow,
+    ...(grid && { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }),
+    ...(layout.flow === "column" && { flexDirection: "column" }),
+    ...(layout.wrap && { flexWrap: "wrap" }),
+    ...(layout.align && { alignItems: CSS_OF[layout.align] }),
+  });
+  anchor.before(box);
+  box.append(anchor);
+  return () => {
+    box.before(anchor);
+    box.remove();
+  };
+}
+
+/**
+ * How a part and what's dropped to its side (or above or below it, in a row)
+ * are laid out: in a row that wraps when both fit as they are, else sharing
+ * the width, and under each other where that's too narrow. Two boxes share it equally.
+ */
+export function asideLayout(aside: "row" | "column", anchor: Element, position: PlacePosition, size: { w: number; h: number }, isBox: boolean): GroupLayout {
+  const filled = !LEAF.has(anchor.tagName.toUpperCase());
+  if (aside === "column") return { flow: "column", gap: filled ? 16 : 8, ...(!filled && { align: "start" }) };
+  const stack = (anchor.ownerDocument.defaultView ?? window).innerWidth;
+  const own = layoutSize(anchor);
+  const room = anchor.parentElement ? layoutSize(anchor.parentElement).w : own.w;
+  if (filled && isBox && own.w >= room * 0.6) return { flow: "grid", gap: 16, stack };
+  const layout: GroupLayout = { flow: "row", gap: 16, align: Math.max(own.h, size.h) > 64 ? "start" : "center", wrap: true };
+  const box = anchor.ownerDocument.createElement("div");
+  Object.assign(box.style, { width: `${size.w}px`, height: `${size.h}px`, flexShrink: "0" });
+  const undo = giveRow(anchor, layout);
+  let fits: boolean;
+  try {
+    insert(anchor, position, box);
+    const [a, b] = [boxOf(anchor), boxOf(box)];
+    fits = a.top < b.bottom && b.top < a.bottom;
+  } finally {
+    box.remove();
+    undo();
+  }
+  return fits ? layout : { flow: "row", gap: 16, align: layout.align, stack };
+}
+
 /** Puts an element (a stand-in, or one that moves) at its new place for a moment and returns what would go wrong there. */
 function measureAt(
   el: Element,
@@ -584,11 +761,12 @@ function measureAt(
   scope: Element,
   name: string,
   free?: FreePosition,
+  aside?: GroupLayout,
 ): string[] {
   const before = layoutIssues(scope, el);
   // Where it was, for an element that only moves here to be measured.
   const home = el.parentNode && { parent: el.parentNode, next: el.nextSibling };
-  const restore = free && freeStyles(el, anchor, free);
+  const restore = free ? freeStyles(el, anchor, free) : aside && giveRow(anchor, aside);
   insert(anchor, position, el);
   const problems: string[] = [];
   try {
@@ -616,9 +794,10 @@ function measureAt(
         if (!before.has(issue)) problems.push(`It would push things around: ${issue}.`);
     }
   } finally {
+    // The row goes first: what was next to the element may be in it.
+    restore?.();
     if (home) home.parent.insertBefore(el, home.next);
     else el.remove();
-    restore?.();
   }
   return problems;
 }
@@ -629,7 +808,7 @@ export function checkMove(
   anchor: Element,
   position: PlacePosition,
   scope: Element,
-  options: { copy?: boolean; spacing?: string; free?: FreePosition } = {},
+  options: { copy?: boolean; spacing?: string; free?: FreePosition; aside?: GroupLayout } = {},
 ): string[] {
   if (!anchor.isConnected || !el.isConnected) return ["That element is gone. Try again."];
   const moving = options.copy ? (el.cloneNode(true) as Element) : el;
@@ -640,7 +819,7 @@ export function checkMove(
   else if (classes) moving.setAttribute("class", inFlow(classes));
   const name = nameOf(el);
   try {
-    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1), free);
+    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1), free, options.aside);
   } finally {
     if (classes === null) moving.removeAttribute("class");
     else moving.setAttribute("class", classes);

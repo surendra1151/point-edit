@@ -22,6 +22,9 @@ They're plain `div` and `section` elements with Tailwind classes, or inline styl
 
 A blue line shows the spot. The element joins the layout there, and it's saved to your file as soon as you let go.
 
+- **Beside a part:** point at its left or right side. The line turns upright, and both go in a new row. In a row, its top or bottom puts one above the other. One **Undo** takes it all back.
+- **On small screens,** a new row wraps. Two things that need the whole width go under each other there, unless you're editing at a [phone's width](/guides/screen-sizes).
+- **Beside a whole box,** point at its very edge. A little further in is beside, or in, what the box holds.
 - **Where it can't go,** the line moves to the nearest place that works and says why. Text can't go straight into a list, for example.
 - **In a list,** the line says how many places will change. Before the first item or after the last, it goes beside the whole list.
 - **Exactly where you drop it:** hold <kbd>Alt</kbd>/<kbd>Option</kbd>. The distances are shown. These positions don't adjust on small screens, so use this only for things that really stand apart.

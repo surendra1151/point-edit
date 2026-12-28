@@ -1,7 +1,8 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import { LAYER_ATTR, type GroupLayout, type PartEdit, type PlacePosition } from "@point-edit/core";
+import { LAYER_ATTR, type AppScreens, type GroupLayout, type PartEdit, type PlacePosition } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
+import { giveRow } from "./aside.js";
 import { locate, moveJsx, type Spot } from "./move.js";
 import { beside, editPart, htmlTag, inList } from "./part.js";
 import { classNameOf } from "./place.js";
@@ -62,15 +63,39 @@ export function shift(code: string, file: string, start: number, end: number, ch
 const space = (px: number) => (px % 4 === 0 && px <= 384 ? String(px / 4) : `[${px}px]`);
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end", baseline: "baseline" };
 
-/** The opening tag of a new group. */
-function groupTag(layout: GroupLayout, tailwind: boolean): string {
-  if (layout.flow !== "row" && layout.flow !== "column") return "<div>";
+/** Narrower than this, two things that don't fit side by side stay so only when that's how they were put. */
+const NARROW = 600;
+/** The app's own name for the size from which there's room for two: the one nearest to a tablet. */
+const roomFrom = (screens: AppScreens | undefined, width: number) =>
+  screens && !screens.why
+    ? Object.entries(screens.names)
+        .filter(([, px]) => px >= NARROW && px <= Math.min(width, 1100))
+        .sort((a, b) => Math.abs(a[1] - 768) - Math.abs(b[1] - 768))[0]?.[0]
+    : undefined;
+
+/** The opening tag of a new group. `outer`: classes that place it in what's around it. */
+export function groupTag(layout: GroupLayout, tailwind: boolean, screens?: AppScreens, outer: string[] = []): string {
+  if (!["row", "column", "grid"].includes(layout.flow)) return "<div>";
   const gap = Math.min(400, Math.max(0, Math.round(Number(layout.gap) || 0)));
   const align = layout.align && Object.hasOwn(ALIGN, layout.align) ? layout.align : undefined;
   const row = layout.flow === "row";
   const back = layout.reverse === true;
+  const stack = Number(layout.stack) >= NARROW ? Number(layout.stack) : 0;
+  if (layout.flow === "grid" || (row && stack)) {
+    const from = stack ? roomFrom(screens, stack) : undefined;
+    const FIT = "repeat(auto-fit, minmax(min(16rem, 100%), 1fr))";
+    const [first, ...sides] =
+      layout.flow === "grid"
+        ? ["grid", "grid-cols-2"]
+        : ["flex", "flex-row", align && `items-${align}`].filter((c): c is string => Boolean(c));
+    // No name to go by: as many columns as there's room for.
+    const sized = !stack ? sides : from ? [...(row ? ["flex-col"] : []), ...sides.map((c) => `${from}:${c}`)] : null;
+    const classes = sized ? [first, ...sized] : ["grid", `grid-cols-[${FIT.replace(/, /g, ",").replace(/ /g, "_")}]`];
+    if (tailwind) return `<div className="${[...outer, ...classes, gap && `gap-${space(gap)}`].filter(Boolean).join(" ")}">`;
+    return `<div style={{ display: "grid", gridTemplateColumns: "${stack ? FIT : "1fr 1fr"}"${gap ? `, gap: ${gap}` : ""} }}>`;
+  }
   if (tailwind) {
-    const classes = ["flex", back ? (row ? "flex-row-reverse" : "flex-col-reverse") : !row && "flex-col", row && layout.wrap && "flex-wrap", align && `items-${align}`, gap && `gap-${space(gap)}`];
+    const classes = [...outer, "flex", back ? (row ? "flex-row-reverse" : "flex-col-reverse") : !row && "flex-col", row && layout.wrap && "flex-wrap", align && `items-${align}`, gap && `gap-${space(gap)}`];
     return `<div className="${classes.filter(Boolean).join(" ")}">`;
   }
   const style = [
@@ -83,7 +108,7 @@ function groupTag(layout: GroupLayout, tailwind: boolean): string {
   return `<div style={{ ${style.filter(Boolean).join(", ")} }}>`;
 }
 
-export function editParts(spots: Spot[], edit: Edit | PartEdit, { to, tailwind }: { to?: Spot; tailwind: boolean }): Done {
+export function editParts(spots: Spot[], edit: Edit | PartEdit, { to, tailwind, screens }: { to?: Spot; tailwind: boolean; screens?: () => AppScreens }): Done {
   const { file } = spots[0];
   let code = spots[0].code;
   let ast: t.File;
@@ -168,6 +193,11 @@ export function editParts(spots: Spot[], edit: Edit | PartEdit, { to, tailwind }
       const from = code;
       const own = target !== undefined && target < parts.length;
       const first = own ? target! : 0;
+      if (edit.aside && target !== undefined) {
+        const row = giveRow({ file, code, at: find(code, file, target) }, edit.aside, { tailwind, screens: screens?.() });
+        if ("error" in row) return row;
+        code = row.code;
+      }
       if (!own) {
         const there: Spot = { file, code, at: target === undefined ? "root" : { ...find(code, file, target), outside: (to!.at as { outside?: boolean }).outside } };
         const problem = move(0, there, edit.position, edit.spacing);
