@@ -227,7 +227,7 @@ function around(ast: t.File, node: t.Node): t.Node[] {
  * In a list's callback it's the element, so it shows once per item, unless
  * it goes `outside` the list.
  */
-function besideOf(ast: t.File, el: t.JSXElement, outside = false): { slot: t.Node; inJsx: boolean; perItem: boolean } {
+export function besideOf(ast: t.File, el: t.JSXElement, outside = false): { slot: t.Node; inJsx: boolean; perItem: boolean } {
   const up = around(ast, el);
   let at: t.Node = el;
   let list = false;

@@ -26,7 +26,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -131,6 +131,14 @@ export default defineConfig({
       name: "layout",
       testMatch: /layout\.spec\.ts/,
       dependencies: ["sizes"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Drops that make a new row or column.
+      name: "beside",
+      testMatch: /beside\.spec\.ts/,
+      dependencies: ["layout"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

@@ -1,5 +1,5 @@
 import type { ApplyPlan } from "./apply.js";
-import type { Action, DataChange, FormChange, SettingValue } from "./edit.js";
+import type { Action, DataChange, FormChange, GroupLayout, SettingValue } from "./edit.js";
 import type { NewPage } from "./pages.js";
 import type { FreePosition } from "./position.js";
 import type { CodeCheck, CodeReview } from "./source.js";
@@ -170,8 +170,10 @@ export type ComposeRequest =
   /**
    * With `free` (here and below), the target is the container and the new part
    * sits at a distance from its borders instead of in the layout's flow.
+   * With `aside`, the target gets a container of its own first, laid out like
+   * that, so the new part can go to its side.
    */
-  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition; free?: FreePosition }
+  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition; free?: FreePosition; aside?: GroupLayout }
   /** An empty component to build by dropping elements into it; no AI. */
   | { action: "blank"; name: string; near?: string }
   /**
@@ -184,6 +186,7 @@ export type ComposeRequest =
       target: ComposeEnd;
       position: PlacePosition;
       free?: FreePosition;
+      aside?: GroupLayout;
       request?: string;
       /** How the overlay names the target, for the summary, e.g. `button “Read the docs”`. */
       label?: string;
@@ -203,6 +206,7 @@ export type ComposeRequest =
       target: ComposeEnd;
       position: PlacePosition;
       free?: FreePosition;
+      aside?: GroupLayout;
       copy?: boolean;
       spacing?: string;
       request?: string;

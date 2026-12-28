@@ -9,13 +9,16 @@ export type LineRange = { start: number; end: number };
 
 /** How grouped parts follow each other, measured on the page so the group looks like they did. "plain" adds no layout. */
 export type GroupLayout = {
-  flow: "row" | "column" | "plain";
+  /** "grid": two columns of the same width. */
+  flow: "row" | "column" | "grid" | "plain";
   /** In pixels. */
   gap?: number;
   align?: "start" | "center" | "end" | "baseline";
   wrap?: boolean;
   /** Last one first, as in a reversed row. */
   reverse?: boolean;
+  /** Not enough room side by side on a small screen: there they go under each other. The width it's seen at now. */
+  stack?: number;
 };
 
 export type SettingValue = string | number | boolean;
@@ -221,7 +224,7 @@ export type PartEdit =
   /** The layer's name; empty takes it away. */
   | { do: "name"; name: string }
   /** Several parts at once, in their order. One goes through compose's `move`. */
-  | { do: "move"; to: ComposeEnd; position: PlacePosition; spacing?: string }
+  | { do: "move"; to: ComposeEnd; position: PlacePosition; spacing?: string; aside?: GroupLayout }
   /** One setting where the component is used; null takes it away, so its default counts. */
   | { do: "setting"; name: string; value: SettingValue | null }
   /** One value of the `item` in the list's data. */

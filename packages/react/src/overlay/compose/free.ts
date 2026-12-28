@@ -1,7 +1,7 @@
 import { cleanPosition, type ElementKind } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
-import { LEAF, contains, flowsAcross, insertionAt, tagged, usagesOf, type Carry, type Gaps, type Insertion, type Rect } from "./elements";
+import { LEAF, TEXT, contains, flowsAcross, inkOf, insertionAt, layoutSize, tagged, usagesOf, type Carry, type Gaps, type Insertion, type Rect } from "./elements";
 import { allowed } from "./layers";
 
 /**
@@ -58,31 +58,6 @@ export const ELEMENT_SIZE: Record<ElementKind, DropSize> = {
   grid: { w: 320, h: 64, fixed: true },
   section: { w: 480, h: 128, fixed: true },
 };
-
-export const layoutSize = (el: Element) => {
-  const { offsetWidth: w, offsetHeight: h } = el as HTMLElement;
-  const r = el.getBoundingClientRect();
-  return { w: w || r.width, h: h || r.height };
-};
-const TEXT = /^(?:P|H[1-6]|LI|LABEL)$/;
-
-/** What an element really covers: a heading is as wide as its container, but its words aren't. */
-export function inkOf(el: Element, rectOf: (el: Element) => Rect | null): Rect | null {
-  const box = rectOf(el);
-  if (!box || !TEXT.test(el.tagName) || !el.textContent?.trim()) return box;
-  const own = el.getBoundingClientRect();
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  const ink = range.getBoundingClientRect?.();
-  if (!ink?.width || !own.width) return box;
-  const k = box.width / own.width;
-  return {
-    left: box.left + (ink.left - own.left) * k,
-    top: box.top + (ink.top - own.top) * k,
-    width: ink.width * k,
-    height: ink.height * k,
-  };
-}
 
 const isFree = (el: Element) => /(?:^|\s)absolute(?:\s|$)/.test(el.getAttribute("class") ?? "");
 /** A wrapper that only positions what's in it (a component placed freely). */

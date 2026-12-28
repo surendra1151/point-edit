@@ -368,7 +368,7 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
     const change = (spot: Spot, tag?: string) => {
       if (edit.do === "repeat") return repeatParts([spot, ...more], edit.count);
       if (edit.do === "setting") return changeSetting(root, spot, String(edit.name), edit.value);
-      if (edit.do === "group" || edit.do === "move" || more.length) return editParts([spot, ...more], edit, { to, tailwind: usesTailwind(root) });
+      if (edit.do === "group" || edit.do === "move" || more.length) return editParts([spot, ...more], edit, { to, tailwind: usesTailwind(root), screens: () => readScreens(root) });
       if (edit.do === "ungroup") return ungroup(spot);
       if (edit.do === "name") return namePart(spot, edit.name);
       return editPart(spot, edit, tag);

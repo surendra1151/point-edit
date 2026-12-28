@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { taggedAt, type Rect } from "./elements";
-import { layoutSize } from "./free";
+import { layoutSize, taggedAt, type Rect } from "./elements";
 import { edgesOf, resizeTo, type For, type Resize } from "./resize";
 
 /** Edits drawn over a full-size preview: edges to drag, and text to type over. */

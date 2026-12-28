@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { runtimeConfig } from "../../config";
 import type { ElementKind, PlacePosition } from "@point-edit/core";
-import { LAYOUT_PALETTE, PALETTE, kindLabel, type Insertion, type Rect } from "./elements";
+import { LAYOUT_PALETTE, PALETTE, kindLabel, sideOf, type Insertion, type Rect } from "./elements";
 
 /**
  * The element palette: drag a heading, button, field… onto a card on the
@@ -233,7 +233,7 @@ export function InsertionMark({ insertion, origin, landing }: { insertion: Inser
   const color = refused ? "#ef4444" : "#0ea5e9";
   const place = free
     ? free.classes.replace(/^absolute | max-w-full$/g, "")
-    : `${WHERE[position]} ${insertion.anchor.tagName.toLowerCase()}`;
+    : `${insertion.aside ? sideOf(insertion) : WHERE[position]} ${insertion.anchor.tagName.toLowerCase()}`;
   const flat = line.width === 0 || line.height === 0;
   const left = line.left - origin.left;
   const top = line.top - origin.top;
