@@ -26,7 +26,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -123,6 +123,14 @@ export default defineConfig({
       name: "sizes",
       testMatch: /sizes\.spec\.ts/,
       dependencies: ["words"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // So do changes to spacing, text and arrangement.
+      name: "layout",
+      testMatch: /layout\.spec\.ts/,
+      dependencies: ["sizes"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

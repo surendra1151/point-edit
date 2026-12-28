@@ -21,7 +21,17 @@ export type GroupLayout = {
 export type SettingValue = string | number | boolean;
 
 /** The widths, in pixels, that the app's Tailwind has names for. */
-export type AppScreens = { names: Record<string, number>; /** Why nothing can be set for one size. */ why?: string };
+export type AppScreens = {
+  names: Record<string, number>;
+  /** Why nothing can be set for one size. */
+  why?: string;
+  /** The theme's own steps by name, with their size in pixels where that's one number. Left out when they can't be read. */
+  spacing?: Step[];
+  text?: Step[];
+  /** Tailwind 3, where a text size also sets the line height over a `leading-*` for more screens. */
+  old?: boolean;
+};
+export type Step = [name: string, px: number | null];
 
 /** Something a component (or an HTML element) can be told where it's used. */
 export type Setting = {
@@ -202,7 +212,7 @@ export type PartEdit =
   | { do: "duplicate" }
   /** `from` is the text as it shows, so the right piece of it is changed. */
   | { do: "text"; from: string; to: string }
-  /** Classes for its size, or for whether it shows, on all screens or some; and the ones they replace. */
+  /** Classes for its size, spacing, text or arrangement, or for whether it shows, on all screens or some; and the ones they replace. */
   | { do: "size"; add: string[]; remove: string[] }
   /** Puts the parts in a container of their own. */
   | { do: "group"; layout: GroupLayout }

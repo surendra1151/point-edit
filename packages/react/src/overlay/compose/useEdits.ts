@@ -15,6 +15,9 @@ import { sizedOf, type Resize } from "./resize";
 import { between, ownClasses, sameAs, showAt, sizesOf, typical, valueAt, type Size } from "./sizes";
 import type { Deletion } from "./DeleteDialog";
 
+/** The classes an element should have, from those it has. */
+export type Restyle = (own: string[]) => { classes: string[] } | { why: string };
+
 /**
  * Changes made right on the preview: delete, duplicate, retype, resize. Each
  * is written at once after the checks pass, and each can be undone. A delete
@@ -28,10 +31,10 @@ function nextUpdate(el: Element) {
   const tagged = (n: Node) =>
     isElement(n) && (n.matches(`[${POINT_EDIT.attr}]`) || n.querySelector(`[${POINT_EDIT.attr}]`));
   const observer = new MutationObserver((list) => {
-    seen ||= list.some((m) => m.type === "attributes" || [...m.addedNodes, ...m.removedNodes].some(tagged));
+    seen ||= list.some((m) => (m.type === "attributes" && (m.attributeName === POINT_EDIT.attr || m.target === el)) || [...m.addedNodes, ...m.removedNodes].some(tagged));
   });
   for (const root of [pageDocument(), ...draftRoots])
-    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: [POINT_EDIT.attr] });
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: [POINT_EDIT.attr, "class"] });
   return async (wait: boolean) => {
     const until = Date.now() + 2000;
     while (wait && !seen && el.isConnected && Date.now() < until) await new Promise((r) => setTimeout(r, 30));
@@ -43,12 +46,12 @@ function nextUpdate(el: Element) {
 /**
  * Finds an element again after the page redrew it: React makes new ones when
  * something is added before them, and all of a component's when it gets state.
- * `words` is false for one whose text may differ then. Null when it can't be
+ * `words` is false for one whose text may differ then, `classes` for one whose classes may. Null when it can't be
  * told which one it is.
  */
-export function refind(el: Element, words = true): () => Element | null {
+export function refind(el: Element, words = true, classes = true): () => Element | null {
   const owner = (e: Element) => (e.getAttribute(POINT_EDIT.attr) ?? "").replace(/:\d+:\d+(?=:|$)/, "");
-  const look = (e: Element) => `${e.tagName} ${owner(e)} ${e.getAttribute("class")} ${words ? e.textContent : ""}`;
+  const look = (e: Element) => `${e.tagName} ${owner(e)} ${classes ? e.getAttribute("class") : ""} ${words ? e.textContent : ""}`;
   const mine = look(el);
   const alike = () =>
     [pageDocument(), ...draftRoots].flatMap((root) => [...root.querySelectorAll(el.localName)]).filter((e) => e.hasAttribute(POINT_EDIT.attr) && look(e) === mine);
@@ -262,14 +265,14 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     inside?: boolean;
   };
   /** `edit` can wait for its turn to say what it is: a place may have moved by then. */
-  const run = (
+  const run = (...edit: Parameters<typeof write>) => enqueue(() => write(...edit));
+  const write = async (
     el: Element,
     given: PartEdit | (() => PartEdit | null),
     what: string,
     note: (copies: number) => string,
     { more = [], then, after, inside }: Extra = {},
-  ) =>
-    enqueue(async () => {
+  ) => {
       if (![el, ...more].every((e) => e.isConnected)) return say("That part was just redrawn. Select it again.");
       const end = endOf(el);
       const also = more.map((e) => {
@@ -347,7 +350,20 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
         say(warned);
         setUndoable(warned);
       }
+  };
+
+  /** Classes worked out from the ones it has by then, so quick changes add up, also when the page drew it anew in between. */
+  const restyle = (el: Element, make: Restyle, what: string, note: (copies: number) => string) => {
+    const find = refind(el, true, false);
+    enqueue(async () => {
+      const now = find();
+      if (!now) return say("That part was just redrawn. Select it again.");
+      const own = ownClasses(now);
+      const done = make(own);
+      if ("why" in done) return say(`${done.why}.`);
+      await write(now, { do: "size", ...between(own, done.classes) }, what, note);
     });
+  };
 
   const everywhere = (copies: number, verb: string) =>
     copies > 1 ? ` It's shared code, so ${verb} in all ${copies} places.` : "";
@@ -531,25 +547,31 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     },
     showOn: (part: Element, size: Size, shown: boolean, screens: AppScreens) => {
       const name = label(part);
-      const before = ownClasses(part);
-      const done = showAt(before, size, shown, screens);
-      if ("why" in done) return say(`${done.why}.`);
       const verb = shown ? "Shown" : "Hidden";
-      const nowhere = sizesOf(screens).every((s) => valueAt(done.classes, "display", typical(s), screens) === "hidden");
-      run(part, { do: "size", ...between(before, done.classes) }, `${shown ? "show" : "hide"} the ${name} on ${size.name}`, (n) =>
-        nowhere
-          ? `The ${name} is hidden on every size now. It's still in Layers.${everywhere(n, "it's hidden")}`
-          : `${verb} on ${size.name}: the ${name}.${shown ? "" : " It's still in Layers."}${everywhere(n, `it's ${verb.toLowerCase()}`)}`,
+      let nowhere = false;
+      restyle(
+        part,
+        (own) => {
+          const done = showAt(own, size, shown, screens);
+          nowhere = "classes" in done && sizesOf(screens).every((s) => valueAt(done.classes, "display", typical(s), screens) === "hidden");
+          return done;
+        },
+        `${shown ? "show" : "hide"} the ${name} on ${size.name}`,
+        (n) =>
+          nowhere
+            ? `The ${name} is hidden on every size now. It's still in Layers.${everywhere(n, "it's hidden")}`
+            : `${verb} on ${size.name}: the ${name}.${shown ? "" : " It's still in Layers."}${everywhere(n, `it's ${verb.toLowerCase()}`)}`,
       );
     },
     /** One size gets the width and height another has. */
     sameSize: (part: Element, size: Size, as: Size, screens: AppScreens) => {
-      const target = sizedOf(part);
-      const before = ownClasses(target);
-      const done = sameAs(before, size, as, screens);
-      if ("why" in done) return say(`${done.why}.`);
       const name = label(part);
-      run(target, { do: "size", ...between(before, done.classes) }, `give the ${name} one size on ${size.name} and ${as.name}`, (n) => `The ${name} is as big on ${size.name} as on ${as.name} now.${everywhere(n, "it changed")}`);
+      restyle(sizedOf(part), (own) => sameAs(own, size, as, screens), `give the ${name} one size on ${size.name} and ${as.name}`, (n) => `The ${name} is as big on ${size.name} as on ${as.name} now.${everywhere(n, "it changed")}`);
+    },
+    /** Its spacing, text or arrangement: `make` says which classes, from those it has when its turn comes. */
+    look: (part: Element, make: Restyle, what: string, done: string) => {
+      const name = label(part);
+      restyle(part, make, `change the ${what} of the ${name}`, (n) => `Changed the ${what} of the ${name}${done}.${everywhere(n, "it changed")}`);
     },
     resize: (part: Element, { add, remove, label: size, why }: Resize) => {
       if (why) return say(`${why}.`);

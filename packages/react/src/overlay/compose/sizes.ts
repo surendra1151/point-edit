@@ -10,13 +10,16 @@ export type SizeName = "Phone" | "Tablet" | "Desktop";
 /** From a width up to, and not including, another. */
 export type Range = { from: number; to: number };
 export type Size = Range & { name: SizeName };
-export type Prop = "w" | "h" | "min-w" | "min-h" | "max-w" | "max-h" | "flex" | "display";
+export type Prop = Sized | Slot;
+type Sized = "w" | "h" | "min-w" | "min-h" | "max-w" | "max-h" | "flex" | "display";
+/** One thing a class such as `px-4` sets, taken apart in look.ts: `~pl~4` and `~pr~4`. */
+export type Slot = `~${string}~`;
 export type Change = { add: string[]; remove: string[] };
 
 export const STANDARD: AppScreens = { names: { sm: 640, md: 768, lg: 1024, xl: 1280, "2xl": 1536 } };
 
 const DISPLAY = /^(?:block|inline-block|inline|flex|inline-flex|grid|inline-grid|hidden|contents|table|flow-root|list-item)$/;
-const PROPS: Record<Prop, RegExp> = {
+const PROPS: Record<Sized, RegExp> = {
   w: /^(?:w|size)-/,
   h: /^(?:h|size)-/,
   "min-w": /^min-w-/,
@@ -27,10 +30,10 @@ const PROPS: Record<Prop, RegExp> = {
   display: DISPLAY,
 };
 
-type Cls = Range & { raw: string; variants: string; base: string; important: boolean; /** A width written out, such as `min-[900px]:`. */ exact: boolean };
+export type Cls = Range & { raw: string; variants: string; base: string; important: boolean; /** A width written out, such as `min-[900px]:`. */ exact: boolean };
 
 /** A class with the widths it counts at; null when it also waits for something else, such as `hover:`. */
-function read(raw: string, names: AppScreens["names"]): Cls | null {
+export function read(raw: string, names: AppScreens["names"]): Cls | null {
   // Not a colon in brackets, as in `w-[calc(var(--a:1))]`.
   const at = raw.replace(/\[[^\]]*\]|\([^)]*\)/g, (b) => "_".repeat(b.length)).lastIndexOf(":");
   const variants = raw.slice(0, Math.max(0, at));
@@ -52,23 +55,24 @@ function read(raw: string, names: AppScreens["names"]): Cls | null {
 }
 
 /** Later in Tailwind's stylesheet, so it wins: more from the right, then narrower; `w-` after `size-`. */
-const later = (a: Cls, b: Cls) =>
+export const later = (a: Cls, b: Cls) =>
   Number(a.important) - Number(b.important) || a.from - b.from || (a.to === b.to ? 0 : b.to - a.to) || Number(!a.base.startsWith("size-")) - Number(!b.base.startsWith("size-"));
-const winner = (list: Cls[], at: number) => list.filter((c) => c.from <= at && at < c.to).sort(later).at(-1);
+export const winner = (list: Cls[], at: number) => list.filter((c) => c.from <= at && at < c.to).sort(later).at(-1);
 
-const written = (variants: string, base: string) => (variants ? `${variants}:${base}` : base);
+export const written = (variants: string, base: string) => (variants ? `${variants}:${base}` : base);
 /** The variants for a stretch of widths; null when the app has no names for it. */
-function variantsFor({ from, to }: Range, names: AppScreens["names"]): string | null {
+export function variantsFor({ from, to }: Range, names: AppScreens["names"]): string | null {
   const named = (px: number) => Object.keys(names).find((n) => names[n] === px);
   const [low, high] = [from ? named(from) : "", to === Infinity ? "" : named(to)];
   if (low === undefined || high === undefined) return null;
   return [low, high && `max-${high}`].filter(Boolean).join(":");
 }
 
+const sets = (prop: Prop, base: string) => (prop.startsWith("~") ? base.startsWith(prop) : PROPS[prop as Sized].test(base));
 const of = (classes: string[], prop: Prop, names: AppScreens["names"]) =>
   classes.flatMap((raw) => {
     const c = read(raw, names);
-    return c && PROPS[prop].test(c.base) ? [c] : [];
+    return c && sets(prop, c.base) ? [c] : [];
   });
 /** `size-8` sets the width like `w-8` does. */
 const meant = (c: Cls | undefined, prop: Prop) => c && (prop === "w" || prop === "h" ? c.base.replace(/^size-/, `${prop}-`) : c.base);
@@ -91,13 +95,14 @@ export function sizesOf({ names }: AppScreens): Size[] {
 export const sizeAt = (sizes: Size[], width: number) => sizes.find((s) => width >= s.from && width < s.to);
 
 /** Every width at which a different class may win. */
-const cutsOf = (list: Range[]) => [...new Set([0, ...list.flatMap((c) => [c.from, c.to])])].filter((w) => w !== Infinity).sort((a, b) => a - b);
+export const cutsOf = (list: Range[]) => [...new Set([0, ...list.flatMap((c) => [c.from, c.to])])].filter((w) => w !== Infinity).sort((a, b) => a - b);
 
 /**
  * The classes with one thing set at some widths (all, for a null range), and
  * the same as before at every other width. A null value sets nothing there.
+ * With `keep`, a class for more widths than these stays, for what else it sets.
  */
-export function setFor(classes: string[], prop: Prop, value: string | null, range: Range | null, { names }: AppScreens): { classes: string[] } | { why: string } {
+export function setFor(classes: string[], prop: Prop, value: string | null, range: Range | null, { names }: AppScreens, keep = false): { classes: string[] } | { why: string } {
   const all = of(classes, prop, names);
   const others = classes.filter((c) => !all.some((a) => a.raw === c));
   const done = (list: Cls[]) => {
@@ -135,7 +140,7 @@ export function setFor(classes: string[], prop: Prop, value: string | null, rang
 
   const wins = (c: Cls) => cuts.filter((at) => winner(all, at) === c);
   // Those that only counted here are what's being changed.
-  const old = all.filter((c) => (!hides || c.base === "hidden") && wins(c).length > 0 && wins(c).every(inside));
+  const old = all.filter((c) => (!hides || c.base === "hidden") && wins(c).length > 0 && wins(c).every(inside) && (!keep || (c.from >= range.from && c.to <= range.to)));
   const rest = all.filter((c) => !old.includes(c));
   if (value === null) return right(rest) ? done(rest) : { why: "What's there also counts at other sizes, so change it in the code" };
   const own = variantsFor(range, names);
