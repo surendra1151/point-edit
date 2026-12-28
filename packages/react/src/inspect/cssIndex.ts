@@ -1,5 +1,5 @@
 import { POINT_EDIT } from "../config";
-import { isElement, isKind, pageDocument, pageWindow } from "./page";
+import { isElement, isKind, pageDocument, pageWindow, sheetsKey } from "./page";
 /**
  * A flat index of the page's CSS rules, so the CSS Detective can ask which
  * rules match an element, which layer each lives in, and whether a class has
@@ -89,24 +89,9 @@ const isImport = (r: CSSRule): r is CSSImportRule => isKind(r, "CSSImportRule");
 
 let cache: { key: string; page: Document; index: CssIndex } | null = null;
 
-function sheetsKey(): string {
-  const page = pageDocument();
-  // Which rules apply goes by the page's width.
-  let key = `${pageWindow().innerWidth}:${page.styleSheets.length}`;
-  for (const sheet of Array.from(page.styleSheets)) {
-    try {
-      key += `:${sheet.cssRules.length}`;
-    } catch {
-      key += ":x";
-    }
-  }
-  // Our own utilities style grows as previews add classes.
-  key += `:${page.getElementById("point-edit-utilities")?.textContent?.length ?? 0}`;
-  return key;
-}
-
 export function cssIndex(): CssIndex {
-  const key = sheetsKey();
+  // Which rules apply goes by the page's width.
+  const key = `${pageWindow().innerWidth}:${sheetsKey()}`;
   if (cache && cache.key === key && cache.page === pageDocument()) return cache.index;
 
   const index: CssIndex = { rules: [], known: new Set(), layerRank: new Map(), tailwind: false };

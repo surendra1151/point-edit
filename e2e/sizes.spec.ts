@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { served } from "./served";
 
 // The page at a phone's width. Edits write real files; they're put back afterwards.
 const src = path.resolve(process.env.PE_TEST_APP!, "src");
@@ -54,6 +55,7 @@ const badge = (page: Page, width: number) => page.getByText(`${width} px · edit
 const screen = (page: Page) => page.locator("[data-screen]");
 
 async function open(page: Page, at?: string) {
+  await served(page, ["App.tsx"]);
   await page.goto("/?pointedit");
   await page.getByRole("button", { name: "Open the whole page" }).click(saved);
   await expect(screen(page)).toBeVisible(saved);
@@ -65,8 +67,9 @@ async function open(page: Page, at?: string) {
 async function spot(page: Page, text: string) {
   // The view moves to the new size first.
   await page.waitForTimeout(400);
-  const r = await phone(page)
-    .getByText(text, { exact: true })
+  const framed = await page.locator("iframe[data-pe-frame]").count();
+  const r = await (framed ? phone(page).getByText(text, { exact: true }) : page.locator("main").getByText(text, { exact: true }))
+    .first()
     .evaluate((el) => {
       const o = document.body.getBoundingClientRect();
       const m = document.querySelector("main")!.getBoundingClientRect();
@@ -229,4 +232,211 @@ test("an app that opens somewhere else at that size says where", async ({ page }
   });
   await open(page, "Phone");
   await expect(status(page).filter({ hasText: "opened /login instead of /" })).toBeVisible(saved);
+});
+
+// ── One size only ─────────────────────────────────────────────────────────────
+
+const layer = (page: Page, name: string | RegExp) => page.getByRole("region", { name: "Layers" }).getByRole("treeitem", { name });
+const panel = (page: Page) => page.getByRole("region", { name: "Screen sizes" });
+/** How wide something of the app is in a real window of each width, and whether it shows. */
+async function widths(page: Page, text: string, at: number[]) {
+  const other = await page.context().newPage();
+  await other.goto("/");
+  const out: Record<number, number> = {};
+  for (const width of at) {
+    await other.setViewportSize({ width, height: 800 });
+    const el = other.getByText(text, { exact: true });
+    await expect(el).toBeAttached(saved);
+    out[width] = Math.round((await el.boundingBox())?.width ?? 0);
+  }
+  await other.close();
+  return out;
+}
+const EDGES = [390, 767, 768, 1023, 1024, 1400];
+/** Whether the picture has the dark button just where the page has it now: tests can't look inside the picture, but its pixels show. */
+async function drawnRight(page: Page) {
+  const { x, y, w, h } = await spot(page, "Buy now");
+  const shot = (await page.screenshot({ scale: "css" })).toString("base64");
+  const dark = await page.evaluate(
+    async ([shot, points]) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+      const paper = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+      paper.drawImage(image, 0, 0);
+      return points.map(([x, y]) => paper.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3).every((c) => c < 90));
+    },
+    [shot, [[x + 7, y + 8], [x + w - 8, y + 8], [x + w - 8, y + h - 8], [x + 7, y - 8], [x + 7, y + h + 8]]] as const,
+  );
+  return dark.join();
+}
+const RIGHT = "true,true,true,false,false";
+/** Drags its right edge, and sees that it was the edge. */
+async function drag(page: Page, by: number) {
+  const edge = page.locator("[data-resize=width]");
+  // The picture and its edges follow the page a moment after a change, so not the old ones.
+  await expect
+    .poll(async () => {
+      const [{ x, w }, at] = [await spot(page, "Buy now"), await edge.boundingBox()];
+      return at ? Math.abs(at.x + at.width / 2 - x - w) : Infinity;
+    }, saved)
+    .toBeLessThan(8);
+  const c = (await edge.boundingBox())!;
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(c.x + c.width / 2 + by, c.y + c.height / 2, { steps: 6 });
+  await expect(edge.locator("xpath=..")).toContainText(/px/);
+  await page.mouse.up();
+}
+async function pick(page: Page, name: string | RegExp) {
+  if (!(await page.getByRole("region", { name: "Layers" }).isVisible())) await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await layer(page, name).click();
+  await expect(panel(page)).toBeVisible(saved);
+}
+const code = (text: string) => new RegExp(`className="([^"]*)"[^>]*>\\s*${text}`).exec(read())?.[1];
+
+test("a size is changed for the phone only, and every other width stays as it was", async ({ page }) => {
+  await open(page, "Phone");
+  const was = await widths(page, "Buy now", EDGES);
+  await pick(page, /Buy now/);
+  await panel(page).getByRole("radio", { name: "Only Phone" }).click();
+  await expect(page.getByText("390 px · resizing changes Phone only")).toBeVisible();
+  await drag(page, 60);
+  await expect.poll(() => code("Buy now"), saved).toMatch(/px-4 py-2 text-white max-md:w-\S+$/);
+  await expect(status(page).filter({ hasText: "Phone only" })).toBeVisible(saved);
+  const now = await widths(page, "Buy now", EDGES);
+  for (const w of EDGES) (w < 768 ? expect(now[w]).toBeGreaterThan(was[w] + 20) : expect(now[w]).toBe(was[w]));
+  // The picture has it as well, not only the page behind it.
+  await expect.poll(() => drawnRight(page), saved).toBe(RIGHT);
+  // It says what differs, and a second change goes to the same class.
+  await expect(panel(page).getByRole("list", { name: "Its size on each screen" })).toContainText("Phone");
+  await expect(panel(page).getByRole("radio", { name: "Only Phone" })).toBeChecked();
+  await drag(page, 60);
+  await expect.poll(async () => (await widths(page, "Buy now", [390]))[390], saved).toBeGreaterThan(now[390]);
+  expect(code("Buy now")!.match(/max-md:w-/g)).toHaveLength(1);
+  await panel(page).getByRole("button", { name: "Same as Desktop on Phone" }).click();
+  await expect.poll(() => code("Buy now"), saved).not.toMatch(/max-md:w-\d/);
+  await expect.poll(() => widths(page, "Buy now", EDGES), saved).toEqual(was);
+  for (let i = 0; i < 3; i++) {
+    await page.locator("body").press("ControlOrMeta+z");
+    await page.waitForTimeout(500);
+  }
+  await expect.poll(read, saved).toBe(app);
+});
+
+test("resizing changes the class that counts at this size, not one that's overruled", async ({ page }) => {
+  const own = app.replace('className="rounded bg-slate-900', 'className="w-40 md:w-64 rounded bg-slate-900');
+  fs.writeFileSync(APP, own);
+  await open(page);
+  await pick(page, /Buy now/);
+  // It differs by size already, so that's where a change goes.
+  await expect(panel(page).getByRole("radio", { name: "Only Desktop" })).toBeChecked(saved);
+  await drag(page, 70);
+  await expect.poll(() => code("Buy now"), saved).toMatch(/^w-40 md:w-64 .* lg:w-/);
+  const now = await widths(page, "Buy now", EDGES);
+  expect([now[390], now[767], now[768], now[1023]]).toEqual([160, 160, 256, 256]);
+  expect(now[1024]).toBeGreaterThan(300);
+  await panel(page).getByRole("radio", { name: "All sizes" }).click();
+  await drag(page, -70);
+  await expect.poll(() => code("Buy now"), saved).toMatch(/^rounded [^:]* w-\d+$/);
+  expect(new Set(Object.values(await widths(page, "Buy now", EDGES))).size).toBe(1);
+});
+
+test("a part is hidden on a phone, stays in Layers, and comes back as it was", async ({ page }) => {
+  await open(page, "Phone");
+  await pick(page, /^nav/);
+  await panel(page).getByRole("button", { name: "Phone" }).click();
+  await expect.poll(read, saved).toContain('<nav className="flex gap-4 max-md:hidden">');
+  await expect(phone(page).locator("nav")).toBeHidden(saved);
+  await expect(page.locator("#root nav")).toBeVisible();
+  // What's under it moved up, in the picture too.
+  await expect.poll(() => drawnRight(page), saved).toBe(RIGHT);
+  await expect(layer(page, /^nav/).getByRole("img", { name: "Hidden on Phone" })).toBeVisible(saved);
+  // Picked in Layers, though the picture doesn't have it.
+  await layer(page, /Buy now/).click();
+  await layer(page, /^nav/).click();
+  const on = panel(page).getByRole("button", { name: "Phone" });
+  await expect(on).toHaveAttribute("aria-pressed", "false");
+  await on.click();
+  await expect.poll(read, saved).toBe(app);
+  await expect(phone(page).locator("nav")).toBeVisible(saved);
+  await expect.poll(() => drawnRight(page), saved).toBe(RIGHT);
+  await expect(layer(page, /^nav/).getByRole("img", { name: /^Hidden/ })).toHaveCount(0);
+
+  for (const name of ["Phone", "Tablet", "Desktop"]) {
+    await panel(page).getByRole("button", { name }).click();
+    await expect(panel(page).getByRole("button", { name })).toHaveAttribute("aria-pressed", "false", saved);
+  }
+  await expect(panel(page).getByRole("alert")).toContainText("hidden on every size");
+  for (const name of ["Desktop", "Tablet", "Phone"]) {
+    await panel(page).getByRole("button", { name }).click();
+    await expect(panel(page).getByRole("button", { name })).toHaveAttribute("aria-pressed", "true", saved);
+  }
+  await expect.poll(read, saved).toBe(app);
+});
+
+test("what the app hides itself is shown the way it looks elsewhere", async ({ page }) => {
+  await open(page, "Phone");
+  await pick(page, /Only on wide screens/);
+  await expect(panel(page).getByRole("button", { name: "Phone" })).toHaveAttribute("aria-pressed", "false");
+  await panel(page).getByRole("button", { name: "Phone" }).click();
+  await expect(phone(page).getByText("Only on wide screens")).toBeVisible(saved);
+  await undo(page);
+});
+
+test("a class that's worked out in code isn't touched, and it says what to do", async ({ page }) => {
+  const own = app.replace('className="rounded bg-slate-900', 'className={narrow ? "p-1" : "p-2"} title="rounded bg-slate-900');
+  fs.writeFileSync(APP, own);
+  await open(page, "Phone");
+  await pick(page, /Buy now/);
+  await panel(page).getByRole("button", { name: "Phone" }).click();
+  await expect(status(page).filter({ hasText: /className is computed.*ask with \/code/ })).toBeVisible(saved);
+  expect(read()).toBe(own);
+  await expect(panel(page).getByRole("button", { name: "Phone" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a draft's part is changed for the size the draft is drawn at", async ({ page }) => {
+  const name = `E2eSizes${Date.now() % 100000}`;
+  await open(page, "Phone");
+  const post = (body: object) =>
+    page.evaluate(async (body) => {
+      const r = await fetch("/__point-edit/compose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return r.json();
+    }, body);
+  const { draft } = (await post({ action: "blank", name })) as { draft: { id: string } };
+  const draftCode = async () => ((await post({ action: "list" })) as { drafts: { id: string; code: string }[] }).drafts.find((d) => d.id === draft.id)!.code;
+  try {
+    await post({ action: "element", element: { kind: "heading", className: "text-2xl" }, target: { draftId: draft.id }, position: "inside-end" });
+    await page.reload();
+    await page.getByRole("button", { name: `Open ${name} full size` }).click();
+    const heading = page.getByRole("region", { name: `Draft ${name}, full size` }).locator("[data-frame] h2").first();
+    await expect(heading).toBeVisible(saved);
+    const handle = page.locator("[data-resize=width]");
+    // It's still moving into place as it opens, so until the heading is what's selected.
+    await expect(async () => {
+      const b = (await heading.boundingBox())!;
+      await page.mouse.click(b.x + 10, b.y + b.height / 2);
+      await expect(panel(page)).toBeVisible({ timeout: 1_000 });
+      await page.waitForTimeout(400);
+      const [now, grip] = [(await heading.boundingBox())!, (await handle.boundingBox())!];
+      expect(Math.abs(grip.height - now.height)).toBeLessThan(4);
+      expect(Math.abs(grip.x + grip.width / 2 - now.x - now.width)).toBeLessThan(8);
+    }).toPass(saved);
+    // The page is shown as on a phone, but the draft isn't.
+    await panel(page).getByRole("radio", { name: "Only Desktop" }).click();
+    const box = (await heading.boundingBox())!;
+    const edge = (await handle.boundingBox())!;
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(edge.x - 90, edge.y + edge.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(draftCode, saved).toMatch(/text-2xl[^"]* lg:w-/);
+    await expect.poll(async () => (await heading.boundingBox())!.width, saved).toBeLessThan(box.width - 40);
+    // Once the draft is redrawn with it.
+    await expect(panel(page).getByRole("list", { name: "Its size on each screen" })).toBeVisible(saved);
+    await panel(page).getByRole("button", { name: "Show on Phone" }).click();
+    await expect.poll(draftCode, saved).toContain("max-md:hidden");
+    await expect(heading).toBeVisible();
+    expect(read()).toBe(app);
+  } finally {
+    await post({ action: "discard", draftId: draft.id });
+  }
 });

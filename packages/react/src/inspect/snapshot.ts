@@ -8,7 +8,7 @@
  * copy their current pixels. No screenshots and no extra libraries.
  */
 
-import { isElement, isFramed, isKind, pageDocument, pageWindow } from "./page";
+import { isElement, isFramed, isKind, pageDocument, pageWindow, sheetsKey } from "./page";
 
 const MAX_NODES = 2500;
 /** Text styles a component gets from what's around it, pinned as the page computed them. */
@@ -247,15 +247,7 @@ export function pageSheet(): CSSStyleSheet {
   const page = pageDocument();
   const sheets = [...page.styleSheets];
   const { innerWidth, innerHeight } = pageWindow();
-  const key = (isFramed() ? `${innerWidth}x${innerHeight}|` : "") + sheets
-    .map((s) => {
-      try {
-        return `${s.href ?? "inline"}:${s.cssRules.length}`;
-      } catch {
-        return "x";
-      }
-    })
-    .join("|");
+  const key = (isFramed() ? `${innerWidth}x${innerHeight}|` : "") + sheetsKey(page);
   if (cache?.key === key && cache.page === page) return cache.sheet;
 
   const properties: string[] = [];

@@ -1,6 +1,6 @@
 import { isElement, pageDocument } from "../../inspect/page";
 import { useEffect, useRef, useState } from "react";
-import type { ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
+import type { AppScreens, ComposeEnd, ComposeResponse, Draft, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { awaitWrite, lastWrite, redoLastWrite, redraw, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
@@ -12,6 +12,7 @@ import { nameOf, taggedAt, usagesOf } from "./elements";
 import { freeHolder } from "./free";
 import { groupLayout } from "./layers";
 import { sizedOf, type Resize } from "./resize";
+import { between, ownClasses, sameAs, showAt, sizesOf, typical, valueAt, type Size } from "./sizes";
 import type { Deletion } from "./DeleteDialog";
 
 /**
@@ -528,7 +529,30 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       const n = parts.length;
       run(first, { do: "repeat" }, n > 1 ? `make a list of ${n} parts` : `repeat the ${label(first)}`, () => (n > 1 ? `The ${n} parts are one list now. Its items are in the code above the component.` : `Repeated the ${label(first)} 3 times, as a list. Change each one here, or add and delete items.`), { more });
     },
-    resize: (part: Element, { add, remove, label: size }: Resize) => {
+    showOn: (part: Element, size: Size, shown: boolean, screens: AppScreens) => {
+      const name = label(part);
+      const before = ownClasses(part);
+      const done = showAt(before, size, shown, screens);
+      if ("why" in done) return say(`${done.why}.`);
+      const verb = shown ? "Shown" : "Hidden";
+      const nowhere = sizesOf(screens).every((s) => valueAt(done.classes, "display", typical(s), screens) === "hidden");
+      run(part, { do: "size", ...between(before, done.classes) }, `${shown ? "show" : "hide"} the ${name} on ${size.name}`, (n) =>
+        nowhere
+          ? `The ${name} is hidden on every size now. It's still in Layers.${everywhere(n, "it's hidden")}`
+          : `${verb} on ${size.name}: the ${name}.${shown ? "" : " It's still in Layers."}${everywhere(n, `it's ${verb.toLowerCase()}`)}`,
+      );
+    },
+    /** One size gets the width and height another has. */
+    sameSize: (part: Element, size: Size, as: Size, screens: AppScreens) => {
+      const target = sizedOf(part);
+      const before = ownClasses(target);
+      const done = sameAs(before, size, as, screens);
+      if ("why" in done) return say(`${done.why}.`);
+      const name = label(part);
+      run(target, { do: "size", ...between(before, done.classes) }, `give the ${name} one size on ${size.name} and ${as.name}`, (n) => `The ${name} is as big on ${size.name} as on ${as.name} now.${everywhere(n, "it changed")}`);
+    },
+    resize: (part: Element, { add, remove, label: size, why }: Resize) => {
+      if (why) return say(`${why}.`);
       if (!add.length && !remove.length) return;
       const name = label(part);
       run(

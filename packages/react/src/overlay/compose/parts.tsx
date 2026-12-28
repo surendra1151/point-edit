@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, Component, Copy, CopyPlus, Group, Loader2, Move, Ro
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
 import { freeHolder } from "./free";
-import type { Resize } from "./resize";
+import type { For, Resize } from "./resize";
 
 /**
  * Working with the parts of a component at full size, on the page or in a
@@ -165,6 +165,8 @@ export type PartTools = {
   whole: string | null;
   onText: (el: Element, from: string, to: string) => void;
   onResize: (el: Element, size: Resize) => void;
+  /** Which screens a dragged size is for. */
+  sizing: For;
   say: (message: string) => void;
   tidying: boolean;
 };

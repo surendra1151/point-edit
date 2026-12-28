@@ -60,3 +60,25 @@ export function inPreviewFrame(): boolean {
 export const isElement = (n: unknown): n is Element => (n as Node | null)?.nodeType === 1;
 export const isHtml = (n: unknown): n is HTMLElement => isElement(n) && "offsetWidth" in n;
 export const isKind = (thing: unknown, name: string) => Object.prototype.toString.call(thing) === `[object ${name}]`;
+
+const sheetIds = new WeakMap<CSSStyleSheet, number>();
+let sheetCount = 0;
+/**
+ * Changes when the page's stylesheets do. A dev server replaces the whole
+ * sheet, so each one is told apart: Tailwind keeps all its classes in one
+ * layer, and counting the outer rules would miss a new one.
+ */
+export function sheetsKey(page: Document = pageDocument()): string {
+  return [...page.styleSheets]
+    .map((sheet) => {
+      if (!sheetIds.has(sheet)) sheetIds.set(sheet, ++sheetCount);
+      let rules = "x";
+      try {
+        rules = String(sheet.cssRules.length);
+      } catch {
+        // Another site's can't be read.
+      }
+      return `${sheetIds.get(sheet)}:${rules}`;
+    })
+    .join("|");
+}

@@ -9,6 +9,7 @@ Point-and-Edit works with plain CSS, CSS Modules, styled-components, Emotion and
 | Code editor, `/code`, agents | Works |
 | Style changes | Written to a styled component in the same file, or by the AI through [a library part's own options](/guides/review-and-undo#style-a-library-s-part). Others go to your editor or agent |
 | Resize by dragging | Not available |
+| Change or hide a part on one screen size | Not available |
 | Add elements | Works. New elements start without classes |
 | Design system | Lists what you use. Adding and swapping named values needs a Tailwind v4 theme |
 

@@ -230,9 +230,11 @@ export default function FocusView(props: Props) {
           {count > 1 && (
             <span className="shrink-0 font-mono text-[11px] text-white/50">{`${node.elements.indexOf(el) + 1} of ${count}`}</span>
           )}
-          {isFramed() && (
-            <span title="A change here is made for every screen size" className="shrink-0 rounded bg-sky-400/15 px-1.5 py-0.5 text-[11px] text-sky-200">
-              {pageWindow().innerWidth} px · edits apply to all sizes
+          {(isFramed() || tools?.sizing.only) && (
+            <span
+              title={tools?.sizing.only ? "Its width and height change on that size only. Everything else you change is made for every size" : "A change here is made for every screen size"}
+              className="shrink-0 rounded bg-sky-400/15 px-1.5 py-0.5 text-[11px] text-sky-200">
+              {pageWindow().innerWidth} px · {tools?.sizing.only ? `resizing changes ${tools.sizing.only.name} only` : "edits apply to all sizes"}
             </span>
           )}
           <span className="flex-1" />
@@ -345,7 +347,8 @@ export default function FocusView(props: Props) {
                       height: selectedBox.h * scale,
                     }}
                     scale={scale}
-                    onResize={tools.onResize}
+                    sizing={tools.sizing}
+                  onResize={tools.onResize}
                   />
                 )}
                 {words && tools && (

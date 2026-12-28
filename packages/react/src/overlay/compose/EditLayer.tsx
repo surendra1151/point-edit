@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { taggedAt, type Rect } from "./elements";
 import { layoutSize } from "./free";
-import { edgesOf, resizeTo, type Resize } from "./resize";
+import { edgesOf, resizeTo, type For, type Resize } from "./resize";
 
 /** Edits drawn over a full-size preview: edges to drag, and text to type over. */
 
-type HandlesProps = { el: Element; box: Rect; scale: number; onResize: (el: Element, size: Resize) => void };
+type HandlesProps = { el: Element; box: Rect; scale: number; sizing: For; onResize: (el: Element, size: Resize) => void };
 
 /** The selected part's edges. Dragging shows the size it will get; letting go writes it. */
-export function ResizeHandles({ el, box, scale, onResize }: HandlesProps) {
+export function ResizeHandles({ el, box, scale, sizing, onResize }: HandlesProps) {
   const [drag, setDrag] = useState<{ x: boolean; y: boolean; sx: number; sy: number; size: Resize | null } | null>(null);
   const edges = edgesOf(el);
   const sign = { x: edges.x === "left" ? -1 : 1, y: edges.y === "top" ? -1 : 1 };
@@ -17,7 +17,7 @@ export function ResizeHandles({ el, box, scale, onResize }: HandlesProps) {
     const dy = (e.clientY - d.sy) * sign.y;
     if (!d.size && Math.hypot(d.x ? dx : 0, d.y ? dy : 0) < 3) return null;
     const now = layoutSize(el);
-    return resizeTo(el, { w: d.x ? now.w + dx / scale : undefined, h: d.y ? now.h + dy / scale : undefined });
+    return resizeTo(el, { w: d.x ? now.w + dx / scale : undefined, h: d.y ? now.h + dy / scale : undefined }, sizing);
   };
   const handle = (x: boolean, y: boolean, name: string, cursor: string, style: React.CSSProperties) => (
     <div
