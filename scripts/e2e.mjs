@@ -21,6 +21,11 @@ try {
   fs.cpSync(path.join(root, "e2e/kit/tiny-kit"), path.join(fixture, "node_modules/tiny-kit"), { recursive: true });
   // A small router, for pages.spec.ts.
   fs.cpSync(path.join(root, "e2e/kit/tiny-router"), path.join(fixture, "node_modules/tiny-router"), { recursive: true });
+  // Listed as a real app lists its router, so a page may import it.
+  const manifest = path.join(fixture, "package.json");
+  const listed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+  listed.dependencies = { ...listed.dependencies, "tiny-router": "1.0.0" };
+  fs.writeFileSync(manifest, JSON.stringify(listed, null, 2));
   const run = spawnSync(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)], {
     cwd: root,
     stdio: "inherit",

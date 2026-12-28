@@ -147,6 +147,80 @@ test("a new page is reviewed, opened, ready to edit, and taken back as one", asy
   await expect(real(page).getByRole("heading", { name: "About us" })).toBeVisible(saved);
 });
 
+const LAMPS = `export const lamps = [
+  { id: 3, name: "Moon", note: "Soft and round", cost: 40 },
+  { id: 4, name: "Sun", note: "Bright", cost: 60 },
+];
+`;
+const LIST = `import { lamps } from "../lamps";
+
+export default function Lamps() {
+  return (
+    <div className="space-y-4 py-6">
+      <h1 className="text-2xl font-bold">Lamps</h1>
+      <ul>
+        {lamps.map((lamp) => (
+          <li key={lamp.id}>
+            <strong>{lamp.name}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+`;
+
+test("a page for each item shows the one in its address, is linked from the list, and says when there's none", async ({ page }) => {
+  const routed = app.replace('import Item from', 'import Lamps from "./pages/Lamps";\nimport Item from').replace("        <Route path=\"items", '        <Route path="lamps" element={<Lamps />} />\n        <Route path="items');
+  fs.writeFileSync(file("lamps.ts"), LAMPS);
+  fs.writeFileSync(file("pages/Lamps.tsx"), LIST);
+  fs.writeFileSync(file("App.tsx"), routed);
+  try {
+    await served(page, ["App.tsx", "lamps.ts", "pages/Lamps.tsx", "pages/Home.tsx"]);
+    await page.goto("/?pointedit");
+    await expect(real(page)).toContainText("Welcome home");
+    await page.getByRole("button", { name: "Pages", exact: true }).click();
+    await page.getByRole("button", { name: "New page" }).click();
+    const form = dialog(page, "New page");
+    await form.getByLabel("Start with").selectOption("item");
+    const data = form.getByLabel(/^Data/);
+    await expect(data).toBeVisible(saved);
+    await data.selectOption((await data.locator("option", { hasText: /^lamps:/ }).getAttribute("value"))!);
+    // What it's called, where it goes and what it shows are filled in.
+    await expect(form.getByRole("textbox", { name: "Name" })).toHaveValue("Lamp");
+    await expect(form.getByLabel("Address", { exact: true })).toHaveValue("/lamps/:id");
+    await expect(form.getByLabel(/^Title/)).toHaveValue("name");
+    await expect(form.getByLabel(/^Open it with/)).toHaveValue("3");
+    await form.getByLabel(/^Text/).selectOption("note");
+    const links = form.getByLabel(/^Link each lamp/);
+    await expect(links).toBeVisible(saved);
+    await links.selectOption({ label: "Lamps: the whole item" });
+    // The button that goes on is above the bar at the bottom.
+    await form.getByRole("button", { name: "See the change" }).click();
+    await page.getByRole("button", { name: /^Write/ }).click(saved);
+    await expect(page).toHaveURL(/\/lamps\/3$/, saved);
+    await expect(real(page).getByRole("heading", { name: "Moon" })).toBeVisible(saved);
+    await expect(real(page)).toContainText("Soft and round");
+    await expect(page.getByRole("status").filter({ hasText: "This is /lamps/3." })).toBeVisible(saved);
+
+    const other = await page.context().newPage();
+    await other.goto("/lamps/99");
+    await expect(real(other).getByRole("heading", { name: "Lamp not found" })).toBeVisible();
+    await real(other).getByRole("link", { name: "Back to lamps" }).click();
+    await real(other).getByRole("link", { name: "Sun" }).click();
+    await expect(other).toHaveURL(/\/lamps\/4$/);
+    await expect(real(other).getByRole("heading", { name: "Sun" })).toBeVisible();
+    await other.close();
+
+    await page.locator("body").press("ControlOrMeta+z");
+    await expect.poll(() => there("pages/Lamp.tsx"), saved).toBe(false);
+    expect([read("App.tsx"), read("pages/Lamps.tsx")]).toEqual([routed, LIST]);
+  } finally {
+    fs.writeFileSync(file("App.tsx"), app);
+    for (const name of ["lamps.ts", "pages/Lamps.tsx", "pages/Lamp.tsx"]) fs.rmSync(file(name), { force: true });
+  }
+});
+
 test("an app that loads itself anew when its routes change still goes on to the new page, with Dev Mode open", async ({ page }) => {
   await open(page);
   // As it is when the reload comes right after the write.

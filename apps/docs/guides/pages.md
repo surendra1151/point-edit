@@ -20,13 +20,38 @@ The page is loaded anew, as when you type its address. If you have changes that 
 
 1. Click **Pages**, then **New page**.
 2. Give it a **name** and an **address**, such as "About us" and `/about-us`.
-3. Pick what to **start with**: a heading, text and a button; an empty page; or a copy of a page you have.
+3. Pick what to **start with**: a heading, text and a button; an empty page; a copy of a page you have; or [a page for each item](#add-a-page-for-each-item).
 4. If your app has more than one place for pages, pick what it's **shown inside**, such as your layout or your login.
 5. Pick a menu to **link to it from**, or leave that for later.
 6. Give it a **browser tab title**, if you want one.
 7. Click **See the change**, and write it when it looks right.
 
 The page then opens on the canvas, so you can [add elements](/guides/add-elements) and [edit parts](/guides/edit-parts) right away. One undo takes back the page, its route and its link together.
+
+## Add a page for each item
+
+One page can show any of your products, posts or people. Its address says which one: `/products/7`.
+
+1. In **New page**, set **Start with** to **A page for each item**.
+2. Pick the **data**. The list has what your app exports: something that gets one item by its id, or a list to find it in.
+3. If items have more than one thing to tell them apart, pick what's **in the address**, such as `id` or `slug`.
+4. Check **what it shows**. The picture, title, text and price are matched by name.
+5. If your app shows a list of these items, you can **link each one** to its page: the whole item, or one of its texts.
+6. Give it an id you have to **open it with**, then click **See the change**.
+
+| When | The page |
+| --- | --- |
+| The data is still coming | Says it's loading |
+| It couldn't be loaded | Says so, with a link back |
+| No item has that id | Says it isn't found, with a link back |
+
+Loading and errors are only shown when your data says so, as with a query hook or a request. A function that fails for an unknown id gives the "couldn't be loaded" message, which says the item may not exist.
+
+Items that already have a link or a button in them can't be made a link as a whole. Link one of their texts, or add the link in your code.
+
+::: tip
+Data has to be exported from a file of your app, with an `id`, `slug` or similar for each item. If a store loads its data only when another page asks for it, the review tells you.
+:::
 
 ## How it's written
 
@@ -83,5 +108,6 @@ You can undo this only until the dev server restarts. After that, it can't be un
 - **Install a router.** An app without routes is told so.
 - **Guess.** When routes are worked out by code, nothing is written, and you're told to add the page in the code.
 - **Next.js pages** are listed when they can be found, but new ones aren't added yet.
-- **Addresses with a part that changes**, such as `/products/:id`, can be opened but not added yet.
+- **Addresses with two parts that change**, such as `/:shop/:id`, can be opened but not added.
+- **Forms to add, change or delete an item**, and a backend to keep them in.
 - **Login rules and redirects.** Set those in your code.

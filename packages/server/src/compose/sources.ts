@@ -3,7 +3,7 @@ import type { DataSource, Given } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
 import { usesNextApp } from "../code/context.js";
 import { projectGraph, type ProjectGraph } from "../graph/graph.js";
-import { cantKeep, free, isClient, quotes, squash, type Change, type Fail, type Here } from "./actions.js";
+import { cantKeep, free, RESERVED, isClient, quotes, squash, type Change, type Fail, type Here } from "./actions.js";
 import { bare, written } from "./literals.js";
 import { importLine, importPath } from "./place.js";
 import { bodyOf, reachOf } from "./scope.js";
@@ -34,6 +34,14 @@ const kept = new WeakMap<ProjectGraph, Found[]>();
 const CALLED = /^[a-z_$][\w$]*$/;
 const TOOLING = /(?:^|\/)(?:[\w.-]+\.config|setupTests|vite-env\.d|next-env\.d|middleware)\.[cm]?[jt]s$|\.d\.ts$/;
 
+/** What to call a default export without a name of its own: as its file, or the folder of an `index`. */
+const calledAs = (file: string) => {
+  const parts = file.replace(/\.\w+$/, "").split("/");
+  const word = parts.at(-1) === "index" ? (parts.at(-2) ?? "data") : parts.at(-1)!;
+  const name = word.replace(/[^A-Za-z\d]+(.)?/g, (_, c?: string) => c?.toUpperCase() ?? "").replace(/^[^A-Za-z]+/, "");
+  const small = name && name[0].toLowerCase() + name.slice(1);
+  return CALLED.test(small) && !RESERVED.test(small) ? small : `${small || "the"}Data`;
+};
 /** What the project's own files export that gives or takes data. */
 export function exported(root: string): Found[] {
   const graph = projectGraph(root);
@@ -47,7 +55,7 @@ export function exported(root: string): Found[] {
       : [...facts.exports].flatMap(([as, e]) => {
           const local = "local" in e ? e.local : undefined;
           if (!local || facts.defines.get(local)?.kind === "component" || !(CALLED.test(local) || /^[A-Z][A-Z\d_]*$/.test(local))) return [];
-          return [{ id: `${file}#${local}`, file, name: local, as: as === "default" ? ("default" as const) : ("named" as const), exported: as, uses: uses.get(`${file}#${as}`) ?? 0 }];
+          return [{ id: `${file}#${local}`, file, name: local === "default" ? calledAs(file) : local, as: as === "default" ? ("default" as const) : ("named" as const), exported: as, uses: uses.get(`${file}#${as}`) ?? 0 }];
         }),
   )
     .sort((a, b) => b.uses - a.uses || (a.id < b.id ? -1 : 1))
@@ -141,7 +149,7 @@ type Way = (change: Change) => Brought | Fail;
 
 const nameFor = (wanted: string, code: string) => (/^[a-z_$][\w$]*$/.test(wanted) ? free(wanted, code) : free("data", code));
 
-type Wants = { loading: boolean; failed: boolean };
+type Wants = { loading: boolean; failed: boolean; /** That it found nothing is told from not having looked yet. */ missing?: boolean };
 /** What's asked for of what a source says about itself. Without a word that it's loading, that it failed says when it isn't. */
 const only = (flags: ReturnType<typeof flagsOf>, w: Wants): ReturnType<typeof flagsOf> => ({
   ...(w.loading && flags.loading && { loading: flags.loading }),
@@ -157,7 +165,7 @@ export function waysToBring(here: Here, source: Found, at: string, given: string
     return [() => ({ base: source.name, shape: source.shape, loading: own(flags.loading), failed: flags.failed && `${flags.failed.test.startsWith("!!") ? "!!" : ""}${own(flags.failed.name)}` })];
   }
   const origin = projectGraph(root).files.get(source.file!)!;
-  const as = [...origin.facts.exports].find(([, e]) => "local" in e && e.local === source.name)![0];
+  const as = [...origin.facts.exports].find(([, e]) => "local" in e && `${source.file}#${e.local}` === source.id)![0];
   const bring = (change: Change) => {
     if (source.file !== file) change.imports.push({ name: source.name, line: importLine(as === "default" ? source.name : as, as === "default" ? "default" : "named", importPath(file, source.file!)).replace(`{ ${as} }`, as === source.name ? `{ ${as} }` : `{ ${as} as ${source.name} }`) });
   };
@@ -241,8 +249,9 @@ export function waysToBring(here: Here, source: Found, at: string, given: string
     if (!long) for (const n of ["useEffect", "useState"]) change.imports.push({ name: n, line: `import { ${n} } from "react";` });
     const onlyValue = given && !/^[a-z_$][\w$]*$/i.test(given) ? "" : given;
     const from = /^(?:true|false)$/.test(onlyValue) ? "" : onlyValue;
+    const missing = Boolean(wants.missing && source.shape.maybe);
     change.lines.push(
-      `const [${held}, ${setter}] = ${long}useState${ts ? `<Awaited<ReturnType<typeof ${source.name}>> | null>` : ""}(null);`,
+      `const [${held}, ${setter}] = ${long}useState${ts ? `<Awaited<ReturnType<typeof ${source.name}>> | null${missing ? " | undefined" : ""}>` : ""}(${missing ? "undefined" : "null"});`,
       `const [${failed}, ${setFailed}] = ${long}useState(false);`,
       `${long}useEffect(() => {`,
       `  // An answer that comes too late is left out.`,
@@ -250,7 +259,7 @@ export function waysToBring(here: Here, source: Found, at: string, given: string
       `  ${source.name}(${given}).then(`,
       `    (found) => {`,
       `      if (!current) return;`,
-      `      ${setter}(found);`,
+      `      ${setter}(found${missing ? " ?? null" : ""});`,
       `      ${setFailed}(false);`,
       `    },`,
       `    () => {`,
@@ -262,7 +271,7 @@ export function waysToBring(here: Here, source: Found, at: string, given: string
       `  };`,
       `}, [${from}]);`,
     );
-    return { base: held, shape: { ...source.shape, maybe: true, nul: true }, loading: `!${held} && !${failed}`, failed };
+    return { base: held, shape: { ...source.shape, maybe: true, nul: true }, loading: `${missing ? `${held} === undefined` : `!${held}`} && !${failed}`, failed };
   };
   const like = asElsewhere(here, source, given, noun, at, wants);
   return like ? [(change) => (bring(change), like(change)), plain] : [plain];

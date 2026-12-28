@@ -1,5 +1,5 @@
 import type { ComposeEnd, Draft, PlacePosition } from "./compose.js";
-import type { AppPages, PageFacts } from "./pages.js";
+import type { AppPages, ItemList, ItemSource, PageFacts } from "./pages.js";
 import type { CodeCheck } from "./source.js";
 
 /** Dev only: the code panel's editor reads, checks, saves and undoes whole files here. */
@@ -243,6 +243,10 @@ export type EditRequest =
   | { action: "pages" }
   /** What changing or deleting one of them comes to. */
   | { action: "page-facts"; address: string }
+  /** What a page for one item could show. */
+  | { action: "items" }
+  /** The lists that show the same items. */
+  | { action: "item-lists"; source: string; at: string }
   /** What of the app could fill the part, and how. */
   | { action: "data"; target: ComposeEnd }
   /** The fields of a form, or of a box that could be one, and what it could be sent to. */
@@ -316,6 +320,8 @@ export type EditResponse =
   | { ok: true; action: "redraw" }
   | ({ ok: true; action: "pages" } & AppPages)
   | ({ ok: true; action: "page-facts" } & PageFacts)
+  | { ok: true; action: "items"; sources: ItemSource[] }
+  | { ok: true; action: "item-lists"; lists: ItemList[] }
   | ({ ok: true; action: "data" } & PartData)
   | ({ ok: true; action: "form" } & PartForm)
   | { ok: true; action: "undo" | "redo"; file: string; revision: string; updated?: Draft; /** Undoing it can't be taken back. */ final?: true }

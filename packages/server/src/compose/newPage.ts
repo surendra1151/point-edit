@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import type * as t from "@babel/types";
-import type { ElementKind, NewPage } from "@point-edit/core";
+import type { ElementKind, NewPage, PageItem } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
 import { usesTailwind } from "../code/context.js";
 import { projectGraph } from "../graph/graph.js";
+import { appLink, fillItem, itemMarks, itemOf, linkItems } from "./itemPage.js";
 import { ELEMENT_TEMPLATES, elementJsx, elementText } from "./elements.js";
+import { RESERVED } from "./actions.js";
 import { tagName, written } from "./literals.js";
 import { ownPart } from "./ownPart.js";
 import { addImport, exportKind, importLine, importPath, insertAll, type Insertion } from "./place.js";
@@ -100,7 +102,7 @@ function container(root: string, group: Group, tailwind: boolean): { tag: string
 }
 
 /** What goes in the page, as lines, with the imports it needs. `own` uses the app's components where it has them. */
-function content(root: string, file: string, title: string, start: NewPage["start"], group: Group, own: boolean, samples: Map<string, string>) {
+function content(root: string, file: string, title: string, start: NewPage["start"], group: Group, own: boolean, samples: Map<string, string>, item?: PageItem) {
   const tailwind = usesTailwind(root);
   const box = container(root, group, tailwind);
   const imports: string[] = [];
@@ -117,8 +119,16 @@ function content(root: string, file: string, title: string, start: NewPage["star
     if (mine.importText) imports.push(mine.importText);
     return mine.jsx[0];
   };
+  /** The item's own values go where these say. */
+  const itemParts = (chosen: PageItem) =>
+    itemMarks(chosen).map(([p, at]) =>
+      p === "picture"
+        ? `<img src="${at}" alt="PEALTPE"${tailwind ? ' className="w-full max-w-md rounded-lg object-cover"' : ' style={{ width: "100%", maxWidth: 448, borderRadius: 8 }}'} />`
+        : p === "title" ? plain("heading", at, "h1") : part("text", at),
+    );
   const lines =
-    start === "empty"
+    item ? itemParts(item)
+    : start === "empty"
       ? []
       : [
           section,
@@ -132,7 +142,7 @@ function content(root: string, file: string, title: string, start: NewPage["star
           `  ${part("text", "New text. Say what this part is about.")}`,
           "</section>",
         ];
-  return { imports: [...new Set(imports)], jsx: [`<${box.tag}${box.attrs}>`, ...lines.map((l) => `  ${l}`), `</${box.tag}>`] };
+  return { imports: [...new Set(imports)], box, plain, jsx: [`<${box.tag}${box.attrs}>`, ...lines.map((l) => `  ${l}`), `</${box.tag}>`] };
 }
 
 /** The new file's imports that lead to other files, seen from where it is now. */
@@ -168,9 +178,21 @@ export function newPage(root: string, page: NewPage, /** What the app's own head
   if (routes.base && routes.base !== "vite" && address.startsWith(`${routes.base}/`)) address = address.slice(routes.base.length);
   const start = group.address === "/" ? "/" : `${group.address}/`;
   if (address !== group.address && !address.startsWith(start)) return { error: `Pages there start with ${group.address}. Pick another address, or show the page somewhere else.` };
-  const own = address.slice(start.length);
-  if (/[:$*?]/.test(own)) return { error: "An address with a part that changes, such as :id, has to be added in the code." };
-  if (own && !/^[\w.~-]+(?:\/[\w.~-]+)*$/.test(own)) return { error: "An address can have letters, numbers and dashes, such as /about-us." };
+  let own = address.slice(start.length);
+  const item = page.start === "item" ? itemOf(page.item) : undefined;
+  if (page.start === "item" && !item) return { error: "Pick the data this page shows one of." };
+  const files_ = group.holds === "files";
+  let param = "";
+  if (item) {
+    const parts = own.split("/").filter((p) => /^[:$]/.test(p));
+    if (parts.length !== 1 || !/^[:$][A-Za-z_]\w*$/.test(parts[0]) || /[:$*]/.test(group.address)) return { error: "The address needs one part that says which item, such as /products/:id." };
+    param = parts[0].slice(1);
+    if (RESERVED.test(param)) return { error: `${param} can't be used in code. Call that part something else, such as :id.` };
+    // As the app's own routes write it.
+    own = own.replace(/[:$](?=\w+)/, files_ ? "$" : ":");
+    address = `${start}${own}`;
+  } else if (/[:$*?]/.test(own)) return { error: "An address with a part that changes, such as :id, is for a page that shows one of many. Pick “A page for each item”." };
+  if (own && !/^[\w.~-]+(?:\/[\w.~-]+)*$/.test(item ? own.replace(/[:$]/, "") : own)) return { error: "An address can have letters, numbers and dashes, such as /about-us." };
   const taken = routes.groups.flatMap((g) => g.routes).find((r) => (r.kind === "page" || r.kind === "redirect") && samePlace(r.address, address) && !/\?/.test(r.address));
   if (taken) return { error: taken.kind === "redirect" ? `${address} sends people to another page already. Pick another address.` : `${address} is a page already. Pick another address.` };
 
@@ -272,7 +294,7 @@ export function newPage(root: string, page: NewPage, /** What the app's own head
   const written_ = (jsx: string[], head: string) => tidy(`${head}function ${name}() {\n  return (\n${jsx.map((l) => `    ${l}`).join("\n")}\n  );\n}\n`);
   const pageCode = (own: boolean): string | { error: string } => {
     if (source) return madeCopy(file);
-    const { imports, jsx } = content(root, file, title, page.start, group, own, samples);
+    const { imports, jsx } = content(root, file, title, page.start, group, own, samples, item);
     const body = written_(jsx, offers === "default" ? "export default " : "export ");
     return tidy([...imports, ...(imports.length ? [""] : [])].join("\n") + (imports.length ? "\n" : "")) + body + (offers === "Component" ? tidy(`\nexport { ${name} as Component };\n`) : "");
   };
@@ -301,7 +323,7 @@ export function newPage(root: string, page: NewPage, /** What the app's own head
           });
           return out;
         });
-      const { imports, jsx } = content(root, file, title, page.start, group, own, samples);
+      const { imports, jsx } = content(root, file, title, page.start, group, own, samples, item);
       const from = theirs.facts.imports.get(call)?.from ?? "@tanstack/react-router";
       return tidy(`${[`import { ${call} } from "${from}";`, ...imports].join("\n")}\n\nexport const Route = ${call}(${quoted(id, theirs.code)})({\n  component: ${name},\n});\n\n`) + written_(jsx, "");
     };
@@ -413,7 +435,7 @@ export function newPage(root: string, page: NewPage, /** What the app's own head
 
   return waysOf(pageCode, (menu) => {
     const edits = new Map<string, Insertion[]>([[group.file, [...extra]]]);
-    if (menu) edits.set(menu.file, [...(edits.get(menu.file) ?? []), menu.insertion]);
+    if (menu) edits.set(menu.file, [...(edits.get(menu.file) ?? []), ...menu.insertions]);
     return Object.fromEntries(
       [...edits].map(([f, changes]) => {
         let after = insertAll(files.get(f)!.code, changes);
@@ -430,23 +452,45 @@ export function newPage(root: string, page: NewPage, /** What the app's own head
   }, group.file, code);
 
   /** With the app's own parts and the link first; without them when that wouldn't pass. */
-  function waysOf(made: (own: boolean) => string | { error: string }, rest: (menu?: { file: string; insertion: Insertion }) => Record<string, string>, main: string, before: string): PageWay[] | { error: string } {
-    const link = page.menu ? menuLink() : undefined;
+  function waysOf(made: (own: boolean) => string | { error: string }, rest: (menu?: { file: string; insertions: Insertion[] }) => Record<string, string>, main: string, before: string): PageWay[] | { error: string } {
+    const link: { file: string; insertions: Insertion[]; bring?: { name: string; line: string }; note?: string } | { error: string } | undefined = item?.link
+      ? linkItems(root, item, address, usesTailwind(root), (f) => appLink(root, f, routes))
+      : page.menu && !item ? menuLink() : undefined;
     if (link && "error" in link) return { error: link.error };
     const out: PageWay[] = [];
     for (const menu of link ? [link, undefined] : [undefined])
       for (const own of source || page.start === "empty" ? [true] : [true, false]) {
-        const after = made(own);
-        if (typeof after !== "string") return after;
-        const changed = rest(menu);
-        if (menu && !changed[menu.file]) changed[menu.file] = insertAll(files.get(menu.file)!.code, [menu.insertion]);
-        const notes = [menu?.note, link && !menu ? "The link in the menu couldn't be added. Add it yourself after this." : undefined, wrapped ? `Like the pages next to it, it's shown inside ${wrapped.replace(/>/g, ", ")}.` : undefined].filter(Boolean);
-        out.push({ files: [{ file, after, create: true, check: true, ...(source && { like: unexported }) }, ...Object.entries(changed).map(([f, after]) => ({ file: f, after }))], main, before, ...(notes.length && { note: notes.join(" ") }), ...(loaded && loaded.kind !== "import" && main !== file && like?.file === main && { loads: true as const }) });
+        const skeleton = made(own);
+        if (typeof skeleton !== "string") return skeleton;
+        const codes = item ? filled(skeleton) : [{ code: skeleton }];
+        if ("error" in codes) return codes;
+        for (const { code: after, note: said } of codes) {
+          const changed = rest(menu);
+          if (menu && !changed[menu.file]) changed[menu.file] = insertAll(files.get(menu.file)!.code, menu.insertions);
+          if (menu && link && "bring" in link && link.bring) {
+            const added = addImport(changed[menu.file], menu.file, link.bring.name, tidy(link.bring.line));
+            if ("error" in added) continue;
+            changed[menu.file] = added.code;
+          }
+          const notes = [said, menu?.note, link && !menu ? (item ? "The links to it couldn't be added. Add them yourself after this." : "The link in the menu couldn't be added. Add it yourself after this.") : undefined, wrapped ? `Like the pages next to it, it's shown inside ${wrapped.replace(/>/g, ", ")}.` : undefined].filter(Boolean);
+          out.push({ files: [{ file, after, create: true, check: true, ...(source && { like: unexported }) }, ...Object.entries(changed).map(([f, after]) => ({ file: f, after }))], main, before, ...(notes.length && { note: notes.join(" ") }), ...(loaded && loaded.kind !== "import" && main !== file && like?.file === main && { loads: true as const }) });
+        }
       }
     return out;
   }
 
-  function menuLink(): { file: string; insertion: Insertion; note?: string } | { error: string } {
+  /** The page with its item in it. */
+  function filled(skeleton: string) {
+    const { box, plain } = content(root, file, title, "empty", group!, false, samples);
+    const above = address.slice(0, address.search(/\/[:$]/)) || "/";
+    const list = now.pages.find((p) => p.address === above && above !== "/");
+    const home = now.pages.find((p) => p.address === "/");
+    const back = list ? { address: above, label: `Back to ${words(above.split("/").at(-1)!).join(" ").toLowerCase()}` } : home && { address: "/", label: "Back to the start" };
+    const done = fillItem({ root, file, code: skeleton, name, item: item!, param, routesFile: group!.file, own: files_, box, heading: (x) => plain("heading", x, "h1"), text: (x) => plain("text", x), ...(back && { back }), link: appLink(root, file, routes) });
+    return "error" in done ? done : done.map((d) => ({ ...d, code: tidy(d.code) }));
+  }
+
+  function menuLink(): { file: string; insertions: Insertion[]; note?: string } | { error: string } {
     const menu = readMenus(root, now.pages.map((p) => p.address)).find((m) => m.id === page.menu);
     if (!menu) return { error: "That menu changed meanwhile. Open New page again." };
     const { code } = files.get(menu.file)!;
@@ -493,6 +537,6 @@ export function newPage(root: string, page: NewPage, /** What the app's own head
     const text = rewritten(code, item.node, changes);
     const comma = item.node.type === "ObjectExpression" ? "," : "";
     const gap = startsLine(code, last.node.start!) ? `\n${indentOf(code, last.node.start!)}` : comma ? " " : "";
-    return { file: menu.file, insertion: { at: last.node.end!, text: `${comma}${gap}${text}` }, ...(icon && { note: `Its link in ${menu.name} has the icon of “${item.says}”: change it if you like.` }) };
+    return { file: menu.file, insertions: [{ at: last.node.end!, text: `${comma}${gap}${text}` }], ...(icon && { note: `Its link in ${menu.name} has the icon of “${item.says}”: change it if you like.` }) };
   }
 }

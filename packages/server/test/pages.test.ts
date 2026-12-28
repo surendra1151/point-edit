@@ -61,7 +61,7 @@ describe("a new page", () => {
     const p = app({ ...pages, "src/App.tsx": routes(`${FLAT}\n        <Route path="/old" element={<Navigate to="/" />} />`) });
     expect((await p.add({ address: "/Pricing" })).error).toContain("is a page already");
     expect((await p.add({ address: "/old" })).error).toContain("sends people to another page");
-    expect((await p.add({ address: "/about/:id" })).error).toContain("added in the code");
+    expect((await p.add({ address: "/about/:id" })).error).toContain("Pick “A page for each item”");
     expect((await p.add({ address: "/a b" })).error).toContain("letters, numbers and dashes");
     expect((await p.add({ name: "  " })).error).toContain("needs a name");
     expect((await p.add({ place: "gone#1" })).error).toContain("changed meanwhile");

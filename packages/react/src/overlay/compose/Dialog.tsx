@@ -32,7 +32,8 @@ export function Dialog({ title, role = "dialog", border, step, onClose, children
   return (
     <div
       {...{ [POINT_EDIT.overlayAttr]: "" }}
-      className="fixed inset-0 grid place-items-center bg-black/60 p-4"
+      // Above the bar at the bottom, which stays on top.
+      className="fixed inset-0 grid place-items-center bg-black/60 px-4 pb-32 pt-4"
       style={{ zIndex: POINT_EDIT.zIndex + 3 }}
       onClick={onClose}
     >

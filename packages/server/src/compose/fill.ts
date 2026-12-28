@@ -115,7 +115,7 @@ const slotsOf = (leaves: Leaf[]): DataSlot[] => leaves.flatMap((l, i) => (usable
 const liveSlots = (live: Live): DataSlot[] => [...new Set(live.reads.filter((r) => !r.key).map((r) => r.id))].map((id) => ({ id, name: id, sample: "", needed: true as const }));
 
 const shows = (s: Shape) => isPlain(s);
-const fieldsIn = (s: Shape | undefined): DataField[] => inside(s, shows, 2).map((f) => ({ path: f.path, kind: f.shape.kind }));
+export const fieldsIn = (s: Shape | undefined): DataField[] => inside(s, shows, 2).map((f) => ({ path: f.path, kind: f.shape.kind }));
 const guess = (slots: DataSlot[], fields: DataField[]) => {
   // A list of plain texts has one thing to show.
   if (fields.length === 1 && !fields[0].path && slots.length) return { [slots[0].id]: "" };
@@ -170,13 +170,14 @@ export function readData(root: string, spot: Spot): PartData | Fail {
   };
 }
 
-const ID = [/^id$/, /^_id$/, /^(?:uuid|key|slug|sku|code)$/i, /Id$/];
+/** Names of what tells one item from another. */
+export const ID = [/^id$/, /^_id$/, /^(?:uuid|key|slug|sku|code)$/i, /Id$/];
 /** What tells one item from another. */
 const keyIn = (item: Shape): string | undefined => {
   const fields = (item.fields ?? []).filter((f) => /^(?:text|number)$/.test(f.kind) && !f.maybe);
   return ID.map((r) => fields.find((f) => r.test(f.name))?.name).find(Boolean);
 };
-const singular = (word: string) => (/ies$/.test(word) ? `${word.slice(0, -3)}y` : /(?:sses|shes|ches|xes)$/.test(word) ? word.slice(0, -2) : /[^s]s$/.test(word) ? word.slice(0, -1) : "item");
+export const singular = (word: string) => (/ies$/.test(word) ? `${word.slice(0, -3)}y` : /(?:sses|shes|ches|xes)$/.test(word) ? word.slice(0, -2) : /[^s]s$/.test(word) ? word.slice(0, -1) : "item");
 const SAID: Record<DataView, string> = { loading: "Loading…", error: "This couldn't be loaded. Try again later.", empty: "There's nothing here yet." };
 
 /** The views beside a list, each a part of its own that shows on its own condition. */
@@ -368,7 +369,7 @@ function asList(edit: Change, repeat: Repeat, source: Found, got: Brought, chang
   return;
 }
 const cellsIn = (e: t.JSXElement | undefined) => (e ? childrenOf(e).filter((c) => /^t[dh]$/.test(tagName(c.openingElement.name))).length : 0);
-const itemName = (source: Found, path: string) => {
+export const itemName = (source: Found, path: string) => {
   const last = path.split(".").at(-1)!;
   const word = !last || /^(?:data|items|results?|list|rows|records|entries)$/.test(last) ? nounOf(source.name) : last;
   return singular(word);

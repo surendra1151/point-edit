@@ -1,3 +1,5 @@
+import type { DataField } from "./edit.js";
+
 /** The app's pages as its routes set them up, and a new one to add to them. */
 
 export type AppPage = {
@@ -47,11 +49,46 @@ export type NewPage = {
   /** The browser tab's. */
   title?: string;
   address: string;
-  start: "empty" | "sections" | "copy";
+  /** `item`: it shows one of many, the one its address says. */
+  start: "empty" | "sections" | "copy" | "item";
   /** The address of the page to copy. */
   copy?: string;
   place: string;
   menu?: string;
+  /** For `start: "item"`. */
+  item?: PageItem;
+};
+
+/** What a page for one item can show, by what it's for. */
+export const ITEM_PARTS = ["picture", "title", "text", "detail"] as const;
+export type ItemPart = (typeof ITEM_PARTS)[number];
+/** Something of the app that gives the item a page is for. */
+export type ItemSource = {
+  id: string;
+  name: string;
+  file?: string;
+  /** `one`: it gives the item it's asked for. `list`: the item is looked up in the list it gives. */
+  gives: "one" | "list";
+  /** Where the item or the list is in what it gives; empty when that's it. */
+  at: string;
+  /** What to call one of them: `product`. */
+  noun: string;
+  /** What tells one from another, so it can be in the address. `values` are ones there are. */
+  keys: { name: string; values?: string[] }[];
+  fields: DataField[];
+  /** A first guess at what shows where. */
+  fits: Partial<Record<ItemPart, string>>;
+};
+/** A list the app shows of the same items, and what of each could link to its page. */
+export type ItemList = { id: string; name: string; file: string; /** The whole item can. */ whole?: true; /** Or one of the texts in it. */ texts: string[]; /** Why nothing can. */ why?: string };
+export type PageItem = {
+  source: string;
+  at: string;
+  /** What of the item is in the address. */
+  key: string;
+  shows: Partial<Record<ItemPart, string>>;
+  /** Links each item of a list to its page. Without `text` the whole item is the link. */
+  link?: { list: string; text?: string };
 };
 
 /** A place in the code with a page's address in it. */
