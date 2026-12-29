@@ -20,6 +20,8 @@ const toolbar = (page: Page) => page.getByRole("toolbar", { name: "Layout" });
 const undo = async (page: Page) => {
   await page.locator("body").press("ControlOrMeta+z");
   await expect.poll(welcome, saved).toBe(original);
+  // The layers follow the page a moment later. Until then their rows are in the old order.
+  await expect(tree(page).getByRole("treeitem").nth(1)).toHaveAttribute("aria-label", /^h2/, saved);
 };
 
 async function openLayers(page: Page) {
@@ -110,7 +112,6 @@ test("several are picked on the picture with Shift, moved together, and deleted 
   await expect(status(page)).toContainText("Moved 2 parts", saved);
   expect(before("New project", "Read the docs") && before("Read the docs", "<h2")).toBe(true);
   await undo(page);
-  await expect(tree(page).getByRole("treeitem").nth(1)).toHaveAttribute("aria-label", /^h2/);
 
   await layer(page, /New project/).click();
   await layer(page, /Read the docs/).click({ modifiers: ["Shift"] });

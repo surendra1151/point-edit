@@ -25,9 +25,15 @@ A blue line shows the spot. The element joins the layout there, and it's saved t
 - **Beside a part:** point at its left or right side. The line turns upright, and both go in a new row. In a row, its top or bottom puts one above the other. One **Undo** takes it all back.
 - **On small screens,** a new row wraps. Two things that need the whole width go under each other there, unless you're editing at a [phone's width](/guides/screen-sizes).
 - **Beside a whole box,** point at its very edge. A little further in is beside, or in, what the box holds.
-- **Where it can't go,** the line moves to the nearest place that works and says why. Text can't go straight into a list, for example.
 - **In a list,** the line says how many places will change. Before the first item or after the last, it goes beside the whole list.
 - **Exactly where you drop it:** hold <kbd>Alt</kbd>/<kbd>Option</kbd>. The distances are shown. These positions don't adjust on small screens, so use this only for things that really stand apart.
+
+### What you see while dragging
+
+- **The box it goes in,** with its size, and its space in color: green for padding, purple for the gap, yellow for the margin of the part next to it. The numbers are in the corner.
+- **The space it will take,** as a blue dashed box, measured in your real layout.
+- **Orange means it won't fit:** it would overlap something, stick out or be cut off. The corner says which. You can still drop it; a review opens first.
+- **Striped areas can't take it.** Point at one and it turns red and says why: a button can't go straight into a list, the area is locked, or the part uses data that doesn't exist there. A drop there does nothing.
 
 Press <kbd>Esc</kbd> while dragging to give up. Near the edge, the view scrolls on. **Undo**, or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>Z</kbd>, takes a drop back; add <kbd>Shift</kbd> to put it back again.
 
@@ -39,7 +45,7 @@ If your project has a component for it, such as its own Button, that's what you 
 
 ## The fit check
 
-Before writing, the element is measured in your real layout. You're warned if it overlaps something, sticks out, is cut off, or pushes other parts together. Tick **Place it anyway** if that's what you want.
+Before writing, the element is measured in your real layout. You're warned, in orange while you drag and again in the review, if it overlaps something, sticks out, is cut off, or pushes other parts together. Tick **Place it anyway** if that's what you want.
 
 ## Without dragging
 

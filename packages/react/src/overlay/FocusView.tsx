@@ -9,6 +9,7 @@ import { useEdgePan, useZoom, ZoomControls } from "./zoom";
 import type { Insertion } from "./compose/elements";
 import { dropAt, type DropOptions } from "./compose/free";
 import { InsertionMark } from "./compose/Palette";
+import { Blocked, boxModel, BoxGuides, BoxNumbers, useFit, useKept, type DropCheck } from "./compose/guides";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./compose/EditLayer";
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./compose/parts";
 import { emptyIn, unlocked } from "./compose/layers";
@@ -46,6 +47,8 @@ type Props = {
   /** Moving parts and tidying the layout, when the dev server can change the code. */
   tools?: PartTools;
   onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
+  /** Tells during a drag where things can go, and how they fit. */
+  check?: DropCheck;
 };
 
 const HEADER = 44;
@@ -100,6 +103,7 @@ export default function FocusView(props: Props) {
     landing,
     tools,
     onMove,
+    check,
   } = props;
   const screen = useRef<HTMLDivElement | null>(null);
   const host = useRef<HTMLDivElement | null>(null);
@@ -151,6 +155,7 @@ export default function FocusView(props: Props) {
       height: r.height * scale,
     };
   };
+  /** The same from the preview's own corner. */
   const inLayer = (r: DOMRect) => {
     const s = screen.current?.getBoundingClientRect();
     const at = onScreen(r);
@@ -194,6 +199,8 @@ export default function FocusView(props: Props) {
     const found = unlocked(whole && el.contains(whole) ? whole : at);
     return found && el.contains(found) ? found : null;
   };
+  /** What the code keeps out of where, for the parts being moved. */
+  const kept = useRef(new Map<Element, string>());
   const parts = usePartDrag({
     id: node.key,
     root: () => el,
@@ -201,13 +208,18 @@ export default function FocusView(props: Props) {
     more: tools?.more,
     // Measured now: right after an edit, `boxes` still holds elements the page has replaced.
     hit: (x, y) => hit(x, y, boxesIn(el)),
-    resolve,
+    resolve: (x, y, options) => resolve(x, y, { ...options, barred: (holder) => kept.current.get(holder) }),
     onSelect: onSelectElement,
     onMove: tools && onMove,
     onPan: zoom.pan,
     onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
+  useKept(() => el, parts.parts, kept, check);
+  const fit = useFit(insertion, parts.drag?.el ?? null, parts.count > 1, check);
+  const model = insertion && !insertion.refused ? boxModel(insertion) : null;
+  const pointer = dragging ?? parts.drag;
+  const corner = screen.current?.getBoundingClientRect();
   useEdgePan(zoom, { width: size.w, height: size.h }, dragging ?? parts.drag, parts.shift);
   // Places are measured while rendering: once more when the view has moved.
   const [, redraw] = useState(0);
@@ -364,10 +376,18 @@ export default function FocusView(props: Props) {
                     }}
                   />
                 )}
-                {(insertion ?? landing) && screen.current && (
-                  <InsertionMark insertion={(insertion ?? landing)!} landing={!insertion} origin={screen.current.getBoundingClientRect()} />
+                {pointer && insertion && <Blocked root={el} dragged={{ parts: parts.parts, carry: dragging?.carry }} kept={kept.current} place={inLayer} />}
+                {model && <BoxGuides model={model} place={inLayer} />}
+                {(insertion ?? landing) && corner && (
+                  <InsertionMark
+                    insertion={(insertion ?? landing)!}
+                    landing={!insertion}
+                    origin={corner}
+                    pointer={pointer}
+                    fit={fit && { ...fit, place: fit.place && inLayer(fit.place as DOMRect) }}
+                  />
                 )}
-                {hoverBox && hover && !parts.drag && !words && (
+                {hoverBox && hover && !insertion && !words && (
                   <Outline
                     box={hoverBox}
                     scale={scale}
@@ -385,6 +405,7 @@ export default function FocusView(props: Props) {
               {result === "hidden" ? "Not visible on the page right now" : "Too large to preview"}
             </span>
           )}
+          <BoxNumbers insertion={insertion} model={model} fit={fit} />
           {result === "ok" && <ZoomControls zoom={zoom} />}
         </div>
       </section>

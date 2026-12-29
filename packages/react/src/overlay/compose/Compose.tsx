@@ -20,6 +20,7 @@ import { dropAt, type DropOptions } from "./free";
 import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
 import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
+import { Blocked, boxModel, BoxGuides, BoxNumbers, useFit, useKept, type DropCheck } from "./guides";
 import { emptyIn, unlocked } from "./layers";
 import { useEdgePan, useZoom, ZoomControls } from "../zoom";
 
@@ -403,6 +404,7 @@ type DraftFocusProps = {
   landing?: Insertion | null;
   tools?: PartTools;
   onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
+  check?: DropCheck;
 };
 
 /**
@@ -411,7 +413,7 @@ type DraftFocusProps = {
  * usable instead (type in it, open its menus).
  */
 export function DraftFocus(props: DraftFocusProps) {
-  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, landing, tools, onMove } = props;
+  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, landing, tools, onMove, check } = props;
   const HEADER = 44;
   const PAD = 24;
   const [trying, setTrying] = useState(false);
@@ -442,7 +444,7 @@ export function DraftFocus(props: DraftFocusProps) {
       const ins = dropAt(root, x, y, (t) => t.getBoundingClientRect(), options);
       // Around the draft itself but over its frame: inside it, since nothing can go next to it yet.
       const hit =
-        ins && (ins.anchor !== root || ins.free)
+        ins && (ins.anchor !== root || ins.free || ins.refused)
           ? ins
           : sourceOf(root)
             ? { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect() }
@@ -482,19 +484,24 @@ export function DraftFocus(props: DraftFocusProps) {
     const at = root && unlocked(partAt(root, x, y));
     return at && root.contains(at) ? at : null;
   };
+  const kept = useRef(new Map<Element, string>());
   const parts = usePartDrag({
     id: draft.id,
     root: draftRoot,
     selected: isMine ? selected : null,
     more: isMine ? tools?.more : undefined,
     hit,
-    resolve,
+    resolve: (x, y, options) => resolve(x, y, { ...options, barred: (holder) => kept.current.get(holder) }),
     onSelect: onSelectElement,
     onMove: tools && onMove,
     onPan: zoom.pan,
     onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
+  useKept(draftRoot, parts.parts, kept, check);
+  const fit = useFit(insertion, parts.drag?.el ?? null, parts.count > 1, check);
+  const model = insertion && !insertion.refused ? boxModel(insertion) : null;
+  const top = draftRoot();
   useEdgePan(zoom, { width: FRAME_W, height }, dragging ?? parts.drag, parts.shift);
   const origin = layer.current?.getBoundingClientRect();
   const outline = (el: Element | null, border: string) => {
@@ -596,7 +603,7 @@ export function DraftFocus(props: DraftFocusProps) {
               {!trying && isMine && outline(selected, "2px solid #fbbf24")}
               {!trying && isMine && tools?.more.map((e, i) => <Fragment key={i}>{outline(e, "2px solid #fbbf24")}</Fragment>)}
               {!trying && tools && emptyIn(draftRoot() ?? document.createElement("i")).map((e, i) => <Fragment key={i}>{outline(e, "1px dashed #38bdf8")}</Fragment>)}
-              {!trying && !words && !parts.drag && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {!trying && !words && !insertion && hover !== selected && outline(hover, "2px solid #fde68a")}
               {tools && !tools.locked && !tools.more.length && !trying && isMine && selected?.isConnected && !parts.drag && !words && (
                 <ResizeHandles
                   el={selected}
@@ -619,9 +626,20 @@ export function DraftFocus(props: DraftFocusProps) {
                   }}
                 />
               )}
-              {(insertion ?? landing) && origin && <InsertionMark insertion={(insertion ?? landing)!} landing={!insertion} origin={origin} />}
+              {insertion && top && <Blocked root={top} dragged={{ parts: parts.parts, carry: dragging?.carry }} kept={kept.current} place={inLayer} />}
+              {model && <BoxGuides model={model} place={inLayer} />}
+              {(insertion ?? landing) && origin && (
+                <InsertionMark
+                  insertion={(insertion ?? landing)!}
+                  landing={!insertion}
+                  origin={origin}
+                  pointer={dragging ?? parts.drag}
+                  fit={fit && { ...fit, place: fit.place && inLayer(fit.place as DOMRect) }}
+                />
+              )}
             </div>
           </div>
+          <BoxNumbers insertion={insertion} model={model} fit={fit} />
           <ZoomControls zoom={zoom} />
         </div>
       </section>

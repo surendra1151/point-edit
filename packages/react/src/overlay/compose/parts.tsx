@@ -63,6 +63,7 @@ export function usePartDrag({ id, root, selected, more = [], hit, resolve, onSel
     drag,
     /** How many parts the drag moves. */
     count: drag ? others(drag.el).length + 1 : 0,
+    parts: drag ? [drag.el, ...others(drag.el)] : [],
     panning,
     /** The view moved under the pointer: where the part was grabbed moves along. */
     shift: (dx: number, dy: number) => {

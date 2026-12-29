@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { moveJsx } from "../src/index";
+import { keptOut } from "../src/compose/move";
 
 const CARD = `import { Star } from "lucide-react";
 import Badge from "./ui/Badge";
@@ -45,6 +46,21 @@ const ok = (r: ReturnType<typeof moveJsx>) => {
   if ("error" in r) throw new Error(r.error);
   return r;
 };
+
+describe("keptOut", () => {
+  it("says what keeps a part out of a container, before it's dropped", () => {
+    expect(keptOut(card("<p>"), card("<div"))).toBeNull();
+    expect(keptOut(card("<p>"), card("<section"))).toBeNull();
+    // Already the last one there: that's no reason it can't be there.
+    expect(keptOut(card("<Badge"), card("<div"))).toBeNull();
+    expect(keptOut(card("{plan && <em"), other("<main"))).toBeNull();
+    expect(keptOut(card("<em>"), other("<main"))).toBe("It uses plan, which doesn't exist there.");
+    expect(keptOut(card("<li"), card("<div"))).toContain("made from a list");
+    // Nothing to say about what isn't there anymore.
+    expect(keptOut({ ...card("<p>"), at: { line: 999, column: 1 } }, card("<div"))).toBeNull();
+    expect(keptOut(card("<p>"), { ...other("<main"), code: "const" })).toBeNull();
+  });
+});
 
 describe("moveJsx", () => {
   it("reorders within a file, up and down, leaving no gaps", () => {

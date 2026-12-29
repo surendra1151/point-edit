@@ -61,11 +61,18 @@ describe("where a drop may go", () => {
       </ul>
     </div>`;
 
-  it("moves out to the nearest place HTML allows, and says why", () => {
+  it("stays where the pointer is and says why where HTML doesn't allow it", () => {
     document.body.innerHTML = list("a:4:1:A");
     const p = { top: "p", within: [] };
-    expect(insertionAt(at("#root"), 200, 60, rectOf, undefined, p)).toMatchObject({ anchor: at("#list"), position: "before", why: expect.stringContaining("list items") });
-    expect(insertionAt(at("#root"), 200, 190, rectOf, undefined, p)).toMatchObject({ anchor: at("#list"), position: "after" });
+    for (const y of [60, 100, 190]) {
+      const drop = insertionAt(at("#root"), 200, y, rectOf, undefined, p)!;
+      expect(drop).toMatchObject({ refused: true, why: "A list holds only list items" });
+      expect(drop.anchor.id).toMatch(/^i/);
+    }
+    // At its very edge it's beside the list, where a paragraph is fine.
+    const above = insertionAt(at("#root"), 200, 52, rectOf, undefined, p)!;
+    expect(above.anchor).toBe(at("#list"));
+    expect(above.refused).toBeUndefined();
   });
 
   it("says so when it can't go anywhere there", () => {

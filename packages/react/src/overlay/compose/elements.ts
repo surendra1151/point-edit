@@ -204,8 +204,8 @@ export type Insertion = {
   /** How many places on the page show the code it goes into. */
   copies?: number;
 };
-/** What's being dragged, as tags: its outer one and those inside it. */
-export type Carry = { top: string; within: string[] };
+/** What's being dragged, as tags: its outer one and those inside it. `own`: the component it is, which can't hold itself. */
+export type Carry = { top: string; within: string[]; own?: Element };
 export const carryOf = (what: Element | ElementKind): Carry =>
   typeof what === "string"
     ? { top: DEFAULTS[what].tag, within: [] }
@@ -293,9 +293,9 @@ export const tagsUp = (el: Element | null) => {
 };
 
 /**
- * Where a drop at x,y inside `root` goes: the nearest gap, or the nearest one
- * further out when HTML doesn't allow it there, with the reason. Beside the
- * first or last thing a list makes it goes outside the list.
+ * Where a drop at x,y inside `root` goes: the nearest gap, or why it can't go
+ * there when HTML doesn't allow it. Beside the first or last thing a list
+ * makes it goes outside the list.
  */
 export function insertionAt(
   root: Element,
@@ -312,25 +312,13 @@ export function insertionAt(
     const fits = !cantGo(around, "div", []) && !cantGo(["div", ...around], tagName(edge.anchor), []) && !(carry && cantGo(["div", ...around], carry.top, carry.within));
     if (fits) return { ...edge, copies: copiesOf(edge) };
   }
-  let at = edge && !edge.aside ? edge : gapAt(root, x, y, rectOf, skip);
-  let why: string | undefined;
-  while (at && carry) {
-    const holder = holderOf(at);
-    const problem = holder && cantGo(tagsUp(holder), carry.top, carry.within);
-    if (!problem) break;
-    why ??= problem;
-    // Beside what holds it instead, on the nearer side.
-    const up = taggedAt(holder);
-    const parent = up && up !== root && root.contains(up) ? up.parentElement : null;
-    const r = parent && rectOf(up!);
-    if (!r || !(fileOf(taggedAt(parent)) === fileOf(up) || usagesOf(up!))) return { ...at, why, refused: true };
-    const flow = flowOf(parent!, rectOf);
-    const before = isBefore(r, flow, x, y);
-    at = { anchor: up!, position: before ? "before" : "after", line: side(r, flow, !before) };
-  }
+  const at = edge && !edge.aside ? edge : gapAt(root, x, y, rectOf, skip);
   if (!at) return null;
-  at = besideList(at, x, y, rectOf, skip);
-  return { ...at, why: why ?? at.why, copies: copiesOf(at) };
+  const holder = holderOf(at);
+  const why = carry && holder && cantGo(tagsUp(holder), carry.top, carry.within);
+  if (why) return { ...at, why, refused: true };
+  const beside = besideList(at, x, y, rectOf, skip);
+  return { ...beside, copies: copiesOf(beside) };
 }
 
 /** How many places on the page show the code something dropped there goes into. */
@@ -443,7 +431,9 @@ function edgeAt(root: Element, x: number, y: number, rectOf: (el: Element) => Re
   let hit = hitAt(root, x, y, rectOf, skip);
   // An icon in a button, or a word in a heading: the whole of it.
   for (let up = hit?.parentElement; hit && hit !== root && up; up = up.parentElement) if (up !== root && tagged(up) && LEAF.has(up.tagName.toUpperCase())) hit = up;
-  hit = hit && hit !== root ? outermostAt(hit, root, x, y, rectOf) : hit;
+  // An item is put in order by its list's first and last ones too.
+  const same = skip && hit?.parentElement === skip.parentElement && hit?.getAttribute(POINT_EDIT.attr) === skip.getAttribute(POINT_EDIT.attr);
+  hit = hit && hit !== root && !same ? outermostAt(hit, root, x, y, rectOf) : hit;
   const parent = hit?.parentElement;
   if (!hit || hit === root || !parent || !root.contains(parent) || !sourceOf(hit)) return null;
   const used = usagesOf(hit);
@@ -653,6 +643,7 @@ export async function checkFit(
   scope: Element,
   free?: FreePosition,
   aside?: GroupLayout,
+  took?: (place: Rect) => void,
 ): Promise<string[]> {
   if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
   const root = anchor.getRootNode();
@@ -673,7 +664,8 @@ export async function checkFit(
   }
   const el = standIn(spec);
   try {
-    return measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`, free, aside);
+    // While it's dragged this comes again and again.
+    return (took ? tryOut : (measure: () => string[]) => measure())(() => measureAt(el, anchor, position, scope, `The new ${kindLabel(spec.kind).toLowerCase()}`, free, aside, took));
   } finally {
     if (extra && root instanceof ShadowRoot) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== extra);
   }
@@ -753,6 +745,41 @@ export function asideLayout(aside: "row" | "column", anchor: Element, position: 
   return fits ? layout : { flow: "row", gap: 16, align: layout.align, stack };
 }
 
+/** Whether the page changes only for a moment, to measure it while something is dragged. */
+let trying = false;
+export const isTrying = () => trying;
+/** Measures without the canvas taking it for a change of the page. */
+export function tryOut<T>(measure: () => T): T {
+  trying = true;
+  try {
+    return measure();
+  } finally {
+    // Those who watch the page hear of it first.
+    queueMicrotask(() => (trying = false));
+  }
+}
+
+/**
+ * Where a box measured at its new place shows on the page as it is now, where
+ * nothing has made room yet: from where its new neighbour starts, or after where that ends.
+ */
+function placeNow(box: Box, position: PlacePosition, was: Box, is: Box): Rect {
+  let [dx, dy] = [was.left - is.left, was.top - is.top];
+  if (position === "before") {
+    if (box.bottom <= is.top + 1) dy = was.top - box.top;
+    else if (box.right <= is.left + 1) dx = was.left - box.left;
+    else if (box.left >= is.right - 1) dx = was.right - box.right;
+  }
+  return { left: box.left + dx, top: box.top + dy, width: box.right - box.left, height: box.bottom - box.top };
+}
+
+/** In a full row the others get narrower for it. They haven't yet, but it doesn't stick out for that. */
+function keepIn(place: Rect, box: Box, was: Box, is: Box): Rect {
+  const same = Math.abs(was.right - was.left - (is.right - is.left)) < 1;
+  if (!same || box.left < is.left - 1 || box.right > is.right + 1) return place;
+  return { ...place, left: Math.max(was.left, Math.min(place.left, was.right - place.width)) };
+}
+
 /** Puts an element (a stand-in, or one that moves) at its new place for a moment and returns what would go wrong there. */
 function measureAt(
   el: Element,
@@ -762,8 +789,12 @@ function measureAt(
   name: string,
   free?: FreePosition,
   aside?: GroupLayout,
+  took?: (place: Rect) => void,
 ): string[] {
   const before = layoutIssues(scope, el);
+  const was = boxOf(anchor);
+  const holder = position === "before" || position === "after" ? anchor.parentElement! : anchor;
+  const room = boxOf(holder);
   // Where it was, for an element that only moves here to be measured.
   const home = el.parentNode && { parent: el.parentNode, next: el.nextSibling };
   const restore = free ? freeStyles(el, anchor, free) : aside && giveRow(anchor, aside);
@@ -771,6 +802,7 @@ function measureAt(
   const problems: string[] = [];
   try {
     const box = boxOf(el);
+    took?.(keepIn(placeNow(box, position, was, boxOf(anchor)), box, room, boxOf(holder)));
     if (!visible(box)) problems.push(`${name} would have no size, so nobody would see it.`);
     else {
       const parent = el.parentElement!;
@@ -808,7 +840,7 @@ export function checkMove(
   anchor: Element,
   position: PlacePosition,
   scope: Element,
-  options: { copy?: boolean; spacing?: string; free?: FreePosition; aside?: GroupLayout } = {},
+  options: { copy?: boolean; spacing?: string; free?: FreePosition; aside?: GroupLayout; took?: (place: Rect) => void } = {},
 ): string[] {
   if (!anchor.isConnected || !el.isConnected) return ["That element is gone. Try again."];
   const moving = options.copy ? (el.cloneNode(true) as Element) : el;
@@ -819,20 +851,26 @@ export function checkMove(
   else if (classes) moving.setAttribute("class", inFlow(classes));
   const name = nameOf(el);
   try {
-    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1), free, options.aside);
+    return measureAt(moving, anchor, position, scope, name[0].toUpperCase() + name.slice(1), free, options.aside, options.took);
   } finally {
     if (classes === null) moving.removeAttribute("class");
     else moving.setAttribute("class", classes);
   }
 }
 
-/** A component placed freely: a box of its size, since its own code may not run here yet. */
-export function checkBox(anchor: Element, free: FreePosition, size: { w: number; h: number }, scope: Element, name: string) {
+/** A component whose code may not run here yet: a box of its size. */
+export function checkBox(
+  anchor: Element,
+  position: PlacePosition,
+  size: { w: number; h: number },
+  scope: Element,
+  name: string,
+  { free, aside, took }: { free?: FreePosition; aside?: GroupLayout; took?: (place: Rect) => void },
+) {
   if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
   const box = document.createElement("div");
-  box.style.width = `${size.w}px`;
-  box.style.height = `${size.h}px`;
-  return measureAt(box, anchor, "inside-end", scope, name, free);
+  Object.assign(box.style, { width: `${size.w}px`, height: `${size.h}px`, ...(!free && { maxWidth: "100%" }) });
+  return measureAt(box, anchor, position, scope, name, free, aside, took);
 }
 
 // ── Spacing ───────────────────────────────────────────────────────────────────

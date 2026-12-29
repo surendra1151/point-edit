@@ -1,7 +1,7 @@
 import { cleanPosition, type ElementKind } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
-import { LEAF, TEXT, contains, flowsAcross, inkOf, insertionAt, layoutSize, tagged, usagesOf, type Carry, type Gaps, type Insertion, type Rect } from "./elements";
+import { LEAF, TEXT, carryOf, contains, flowsAcross, holderOf, inkOf, insertionAt, layoutSize, tagged, taggedAt, usagesOf, type Carry, type Gaps, type Insertion, type Rect } from "./elements";
 import { allowed } from "./layers";
 
 /**
@@ -25,6 +25,8 @@ export type DropOptions = {
   size?: DropSize;
   /** What something new is made of, for what HTML allows. */
   carry?: Carry;
+  /** Why the code keeps what's moving out of a container, when it does. */
+  barred?: (holder: Element) => string | null | undefined;
   /** Alt/Option: place it freely where it would join the layout, and the other way round. */
   flip?: boolean;
 };
@@ -175,8 +177,26 @@ const gapsOf = (box: Rect, within: Rect, scale: number): Gaps => {
 export function dropAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null, options: DropOptions = {}): Insertion | null {
   const several = options.along && options.along.length > 1 ? options.along : undefined;
   const at = spotAt(root, x, y, rectOf, several ? options : { ...options, along: undefined });
-  return at && allowed(at, several);
+  if (!at) return null;
+  const { moving, carry, barred } = options;
+  let ok = allowed(at, several, several ? undefined : (carry ?? (moving && carryOf(moving))));
+  const holder = holderOf(at);
+  const why = !ok.refused && holder && barred && writtenIn(at, holder) && !(moving && inOwnList(at, moving)) && barred(holder);
+  if (why) ok = { ...ok, free: undefined, refused: true, why };
+  if (!ok.refused) return ok;
+  // All of what can't take it, not a place in it.
+  return { ...ok, line: (holder && rectOf(holder)) ?? ok.line, within: undefined, gaps: undefined };
 }
+
+const fileAt = (el: Element) => sourceOf(el)?.file;
+/** Whether a place is in the holder's own code. What a component is given to show is written elsewhere. */
+const writtenIn = ({ anchor, position }: Insertion, holder: Element) =>
+  position !== "before" && position !== "after" ? true : (usagesOf(anchor)?.[0]?.file ?? fileAt(anchor)) === fileAt(taggedAt(holder) ?? holder);
+/** Another place in the list that makes it, which changes the list's order and not where its code is. */
+const inOwnList = ({ anchor, position }: Insertion, moving: Element) =>
+  (position === "before" || position === "after") &&
+  anchor.parentElement === moving.parentElement &&
+  anchor.getAttribute(POINT_EDIT.attr) === moving.getAttribute(POINT_EDIT.attr);
 
 /** Into the layout, or at a free position, with its distance from the container's borders. */
 function spotAt(

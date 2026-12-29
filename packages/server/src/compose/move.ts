@@ -208,6 +208,30 @@ function ownNames(jsx: string, file: string, taken: string): string {
   return out.slice(1, -1);
 }
 
+/** The last few files read, kept because a drag asks about every container in them at once. Only ever read from. */
+const recent = new Map<string, ReturnType<typeof parseCode>>();
+function parsed(code: string, file: string) {
+  const key = `${file}\n${code}`;
+  const ast = recent.get(key) ?? parseCode(code, file);
+  recent.delete(key);
+  recent.set(key, ast);
+  if (recent.size > 8) recent.delete(recent.keys().next().value!);
+  return ast;
+}
+
+const ALREADY = "It's already there.";
+/** Why an element can't move into a container, or null when it can, or when that can't be told right now. */
+export function keptOut(from: Spot, to: Spot): string | null {
+  try {
+    if ("error" in locate(parsed(from.code, from.file), from)) return null;
+    if (to.at !== "root" && "error" in locate(parsed(to.code, to.file), to)) return null;
+  } catch {
+    return null;
+  }
+  const moved = moveJsx(from, to, "inside-end", false);
+  return "error" in moved && moved.error !== ALREADY ? moved.error : null;
+}
+
 export function moveJsx(
   from: Spot,
   to: Spot,
@@ -220,8 +244,8 @@ export function moveJsx(
   let ast: t.File;
   let toAst: t.File;
   try {
-    ast = parseCode(from.code, from.file);
-    toAst = same ? ast : parseCode(to.code, to.file);
+    ast = parsed(from.code, from.file);
+    toAst = same ? ast : parsed(to.code, to.file);
   } catch {
     return { error: "That file doesn't parse right now. Fix it, then try again." };
   }
@@ -299,7 +323,7 @@ export function moveJsx(
     );
     const code = withFragment(fill(head + tail), from.file, placed);
     if ("error" in code) return code;
-    return code.code === from.code ? { error: "It's already there." } : { to: code.code };
+    return code.code === from.code ? { error: ALREADY } : { to: code.code };
   }
   const wrapped = withFragment(fill(insertAll(to.code, insertions)), to.file, placed);
   if ("error" in wrapped) return wrapped;

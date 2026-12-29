@@ -48,7 +48,7 @@ import { classCandidates, compileUtilities } from "../tailwind.js";
 import { converse } from "./chat.js";
 import { blankComponent, ELEMENT_TEMPLATES, elementJsx, elementLabel, elementText, isElementSpec } from "./elements.js";
 import { giveRow } from "./aside.js";
-import { jsxAt, moveJsx, type Spot } from "./move.js";
+import { jsxAt, keptOut, moveJsx, type Spot } from "./move.js";
 import { createPageContext } from "./pageContext.js";
 import { exportKind, findUsage, importLine, importPath, placeJsx, repeats, replaceJsx } from "./place.js";
 import { showPart, type Ways } from "./actions.js";
@@ -1235,6 +1235,30 @@ export function createComposeService(root: string, config: ProviderConfig, apply
     return { file: draft.file, code: draft.code, at, line: end.line ?? 1, draft };
   }
 
+  const APART = "Several parts can only move together inside one file. Group them first, then move the group";
+  /** Which containers parts can't move into, and why. What can't be told now is left to the drop. */
+  function reach(sources: ComposeEnd[], targets: ComposeEnd[]): ComposeResponse {
+    const from = sources.slice(0, 20).flatMap((end) => {
+      const at = spotIn(throughDraft(end, "replace"), "replace");
+      return "error" in at ? [] : [at];
+    });
+    const known = new Map<string, string | null>();
+    const why = targets.slice(0, 200).map((end) => {
+      const key = JSON.stringify(end);
+      if (known.has(key)) return known.get(key)!;
+      const to = spotIn(throughDraft(end, "inside-end"), "inside-end");
+      let answer: string | null = null;
+      if (!("error" in to))
+        for (const f of from) {
+          answer = f.draft?.id !== to.draft?.id ? "Between a draft and a page it can only be copied" : from.length > 1 && f.file !== to.file ? APART : keptOut(f, to);
+          if (answer) break;
+        }
+      known.set(key, answer);
+      return answer;
+    });
+    return { ok: true, action: "reach", why };
+  }
+
   async function move(request: Extract<ComposeRequest, { action: "move" }>): Promise<ComposeResponse> {
     const copy = Boolean(request.copy);
     if (request.free && !usesTailwind(root)) return { ok: false, error: NEEDS_TAILWIND };
@@ -1601,6 +1625,8 @@ export function createComposeService(root: string, config: ProviderConfig, apply
             source: throughDraft(request.source, "replace"),
             target: throughDraft(request.target, request.position),
           });
+        case "reach":
+          return Array.isArray(request.sources) && Array.isArray(request.targets) ? reach(request.sources, request.targets) : { ok: false, error: "Malformed request." };
         case "undo":
         case "redo":
           return await backTo(request.action, String(request.applyId));
