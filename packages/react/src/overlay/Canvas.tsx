@@ -8,6 +8,7 @@ import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard }
 import { flattenUi } from "../inspect/markers";
 import { later } from "./later";
 import FocusView, { type DropResolver } from "./FocusView";
+import type { DropCheck } from "./compose/guides";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
 import { layoutAt } from "./compose/layout";
 import { ELEMENT_SIZE, componentSize, isPlacedFreely, sizeOf, type DropSize } from "./compose/free";
@@ -21,17 +22,20 @@ import {
   copiesOf,
   type Carry,
   type Insertion,
+  isTrying,
   kindLabel,
   layoutIssues,
   LEAF,
   layoutSize,
   matchStyle,
   nameOf,
+  type Rect,
   respace,
   sideOf,
   spacingAt,
   stepFrom,
   taggedAt,
+  tryOut,
   usagesOf,
 } from "./compose/elements";
 import { Layers } from "./compose/LayersPanel";
@@ -203,7 +207,8 @@ function usePageVersion(page: Document): number {
         setVersion((v) => v + 1);
       }, REFRESH_MS);
     };
-    const observer = new MutationObserver(changed);
+    // Something dragged is measured in the page for a moment; that's no change.
+    const observer = new MutationObserver(() => isTrying() || changed());
     const win = page.defaultView;
     win?.addEventListener("resize", changed);
     observer.observe(page.body, {
@@ -774,17 +779,12 @@ export default function Canvas({
     });
   };
 
-  const addElement = async (kind: ElementKind, drop: Drop) => {
-    setElementMenu(null);
-    if (drop.refused) return setNote(`${drop.why}. Try another place.`);
-    const end = endOf(drop.anchor);
-    if (!end) return setNote("That spot has no source tag, so there's nowhere to write the element.");
-    const request = elementRequest.trim() || undefined;
-    const near = [
-      ...(drop.position === "before" || drop.position === "after"
+  /** A new element for a place: its look, and the row it goes in. */
+  const elementFor = (kind: ElementKind, drop: Drop) => {
+    const near =
+      drop.position === "before" || drop.position === "after"
         ? [drop.anchor, ...Array.from(drop.anchor.parentElement?.children ?? [])]
-        : Array.from(drop.anchor.children)),
-    ];
+        : Array.from(drop.anchor.children);
     const { matched, ...spec } = matchStyle(kind, near, [drop.scope, pageDocument()]);
     // Vertical spacing follows the new neighbours, not the element whose look it copies.
     const { free } = drop;
@@ -792,6 +792,36 @@ export default function Canvas({
     const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position);
     if (free) spec.className = atPosition(classesOf(spec).join(" "), free.classes);
     else if (spacing !== undefined) spec.className = respace(classesOf(spec).join(" "), spacing);
+    return { spec, matched, free, aside };
+  };
+  /** A part for a new place: its row, its spacing, and what would go wrong. Null problems: they can't be told. */
+  const partFor = (el: Element, drop: Drop, copy?: boolean, took?: (place: Rect) => void) => {
+    const { free } = drop;
+    const aside = rowFor(drop, sizeOf(el), !LEAF.has(el.tagName.toUpperCase()));
+    const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position, el);
+    const sameTree = el.getRootNode() === drop.anchor.getRootNode();
+    const problems = sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scopeFor(drop), { copy, spacing, free, aside, took }) : null;
+    return { free, aside, spacing, problems };
+  };
+  /** A component from the palette: measured as it is on the page, else as a box of its size. */
+  const componentAt = (el: Element | null, label: string, drop: Drop, size: DropSize, took?: (place: Rect) => void) => {
+    const { free } = drop;
+    const aside = rowFor(drop, size, true);
+    const known = el && el.getRootNode() === drop.anchor.getRootNode();
+    const problems =
+      free || !known
+        ? checkBox(drop.anchor, drop.position, size, scopeFor(drop), label, { free, aside, took })
+        : checkMove(el, drop.anchor, drop.position, scopeFor(drop), { copy: true, aside, took });
+    // A box says where it goes, but not how what's in it adapts to the width there.
+    return { aside, problems: free || known ? problems : null };
+  };
+  const addElement = async (kind: ElementKind, drop: Drop) => {
+    setElementMenu(null);
+    if (drop.refused) return setNote(`${drop.why}. Try another place.`);
+    const end = endOf(drop.anchor);
+    if (!end) return setNote("That spot has no source tag, so there's nowhere to write the element.");
+    const request = elementRequest.trim() || undefined;
+    const { spec, matched, free, aside } = elementFor(kind, drop);
     const where = free
       ? "in"
       : drop.aside
@@ -848,8 +878,10 @@ export default function Canvas({
   /** What a palette item is as HTML, for where it may go. */
   const carried = (item: PaletteItem): Carry | undefined => {
     if ("kind" in item) return carryOf(item.kind);
-    const el = paletteSource(item.key)?.el;
-    return el ? carryOf(el) : undefined;
+    const from = paletteSource(item.key);
+    if (!from?.el) return undefined;
+    // It would render itself, forever. A draft can be put on the page it's shown over.
+    return { ...carryOf(from.el), own: "draftId" in from.source ? undefined : from.el };
   };
   /** A component or draft dropped into a full-size view. */
   const [already, setAlready] = useState<{ label: string; move: () => void; copy: () => void } | null>(null);
@@ -871,9 +903,7 @@ export default function Canvas({
         move: () => void moveElement(el, drop, { label: source.label }),
         copy: () => placeComponent(key, drop, size, true),
       });
-    const scope = scopeFor(drop);
-    const problems = free ? checkBox(drop.anchor, free, size, scope, source.label) : null;
-    const aside = rowFor(drop, size, true);
+    const { aside, problems } = componentAt(el, source.label, drop, size);
     const what = `Added ${source.label} ${drop.aside ? sideOf(drop).toLowerCase() : "to"} ${target.label}`;
     const go = (problems: string[] | null) =>
       put(drop, {
@@ -947,9 +977,7 @@ export default function Canvas({
     const source = endOf(el);
     const target = endOf(drop.anchor);
     if (!source || !target) return setNote("That part has no source tag, so its code can't be moved.");
-    const { free } = drop;
-    const aside = rowFor(drop, sizeOf(el), !LEAF.has(el.tagName.toUpperCase()));
-    const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position, el);
+    const { free, aside, spacing, problems } = partFor(el, drop, copy);
     const label = options.label ?? nameOf(el).replace(/^the /, "");
     const find = refind(el);
     const run = (to: ComposeEnd = targetOf(drop)!): ReturnType<typeof compose> => {
@@ -983,9 +1011,6 @@ export default function Canvas({
     const done = `${what}.${empties ? ` The ${nameOf(left).replace(/^the /, "")} it was in is empty now.` : ""}`;
     const go = (problems: string[] | null) => put(drop, { plan: run, what, done, problems });
     const scope = scopeFor(drop);
-    const sameTree = el.getRootNode() === drop.anchor.getRootNode();
-    const problems =
-      sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scope, { copy, spacing, free, aside }) : null;
     if (changesDraft(target, drop.position)) {
       if (request) {
         setNote(`The AI is adapting the ${label}…`);
@@ -1001,6 +1026,40 @@ export default function Canvas({
     go(problems);
   };
 
+  /** What a drag asks while it's over a screen. */
+  const check: DropCheck = {
+    reach: async (parts, holders) => {
+      const end = (el: Element) => {
+        const at = endOf(el);
+        return at && strip(at);
+      };
+      const [sources, targets] = [parts.map(end), holders.map(end)];
+      // A place whose code isn't known is left out, and its answer with it.
+      const known = targets.flatMap((t, i) => (t ? [{ t, i }] : []));
+      if (sources.some((s) => !s) || !known.length) return [];
+      const r = await compose({ action: "reach", sources: sources as ComposeEnd[], targets: known.map((k) => k.t) });
+      const out: (string | null)[] = holders.map(() => null);
+      if (r.ok && r.action === "reach") known.forEach(({ i }, n) => (out[i] = r.why[n]?.replace(/\.$/, "") ?? null));
+      return out;
+    },
+    fit: async (at, moving) => {
+      let place: Rect | null = null;
+      const took = (p: Rect) => (place = p);
+      let problems: string[] | null = null;
+      const item = elementDrag?.item;
+      if (moving) problems = tryOut(() => partFor(moving, at, false, took)).problems;
+      else if (item && "kind" in item) {
+        const { spec, free, aside } = tryOut(() => elementFor(item.kind, at));
+        problems = await checkFit(at.anchor, at.position, spec, scopeFor(at), free, aside, took);
+      } else if (item && elementDrag) {
+        const from = paletteSource(item.key);
+        if (from) problems = tryOut(() => componentAt(from.el, from.source.label, at, elementDrag.size, took)).problems;
+      }
+      // Another place in its own list is only another order.
+      const reorder = moving && withinList(moving, at.anchor, at.position) !== null;
+      return { place, problems: reorder ? [] : (problems ?? []) };
+    },
+  };
   /** Several parts to one place, in one change. */
   const moveParts = (parts: Element[], drop: Drop) => {
     if (parts.length < 2) return void moveElement(parts[0], drop);
@@ -2069,6 +2128,7 @@ export default function Canvas({
           dragging={elementDrag}
           registerDrop={registerDrop}
           landing={landing}
+          check={composeOn ? check : undefined}
           onShowPage={onShowPage}
           onClose={() => setFocus(null)}
           tools={sourceOf(focusEl) ? openTools : undefined}
@@ -2087,6 +2147,7 @@ export default function Canvas({
           dragging={elementDrag}
           registerDrop={registerDrop}
           landing={landing}
+          check={check}
           tools={openTools}
           onMove={(el, drop, also) => moveParts([el, ...also], drop)}
         />

@@ -3,7 +3,7 @@ import { POINT_EDIT } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
 import { drawnBy, isMore } from "../../inspect/notes";
 import { readSaved, save } from "../../inspect/storage";
-import { carryOf, copiesOf, flowsAcross, holderOf, LEAF, nameOf, tagged, taggedAt, tagsUp, type Insertion } from "./elements";
+import { carryOf, copiesOf, flowsAcross, holderOf, LEAF, nameOf, tagged, taggedAt, tagsUp, type Carry, type Insertion } from "./elements";
 
 /**
  * The layers of what's open: its elements as the code nests them, for
@@ -133,19 +133,24 @@ export const unlocked = (el: Element | null): Element | null => {
 
 const LOCKED = "That's locked. Unlock it in Layers first";
 
+/** Why these can't go in a container, or null when nothing here says so. */
+export function barred(holder: Element, carried: Carry[], parts: Element[] = []): string | null {
+  if (lockedAt(holder)) return LOCKED;
+  if (parts.some((p) => p.contains(holder))) return "They can't go inside themselves";
+  for (const { top, within, own } of carried) {
+    if (own?.contains(holder)) return `${sourceOf(own)?.component ?? "It"} can't go inside itself`;
+    const why = cantGo(tagsUp(holder), top, within);
+    if (why) return why;
+  }
+  return null;
+}
+
 /** A place for several parts, or in something locked: the same place, or why not. */
-export function allowed(at: Insertion, parts: Element[] = []): Insertion {
+export function allowed(at: Insertion, parts: Element[] = [], carry?: Carry): Insertion {
   if (at.refused) return at;
   const holder = holderOf(at);
-  const no = (why: string) => ({ ...at, free: undefined, refused: true, why });
-  if (lockedAt(holder)) return no(LOCKED);
-  if (parts.some((p) => holder && p.contains(holder))) return no("They can't go inside themselves");
-  for (const part of parts) {
-    const { top, within } = carryOf(part);
-    const why = holder && cantGo(tagsUp(holder), top, within);
-    if (why) return no(why);
-  }
-  return at;
+  const why = holder && barred(holder, carry ? [carry] : parts.map(carryOf), parts);
+  return why ? { ...at, free: undefined, refused: true, why } : at;
 }
 
 /** Whether something can be dropped into it in the tree. */

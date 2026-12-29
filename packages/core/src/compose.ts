@@ -214,6 +214,8 @@ export type ComposeRequest =
       label?: string;
       near?: string;
     }
+  /** What keeps parts from moving into each of these containers, asked when a drag starts. Nothing is written. */
+  | { action: "reach"; sources: ComposeEnd[]; targets: ComposeEnd[] }
   /** The AI suggests a better layout for a component: classes and order only, reviewed like any change. */
   | { action: "tidy"; target: ComposeEnd; problems?: string[] }
   /** One setting of a component in every place that uses it. */
@@ -245,6 +247,8 @@ export type ComposeResponse =
   | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }
+  /** One for each target: why not, or null when they can go there. */
+  | { ok: true; action: "reach"; why: (string | null)[] }
   | { ok: true; action: "share"; share: ShareInfo; draft: Draft }
   /** Placing a draft inside another draft changes the draft, not your files. */
   | { ok: true; action: "draft-updated"; draft: Draft; applyId?: string; used?: string }

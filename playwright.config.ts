@@ -26,7 +26,7 @@ export default defineConfig({
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside|guides)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -139,6 +139,14 @@ export default defineConfig({
       name: "beside",
       testMatch: /beside\.spec\.ts/,
       dependencies: ["layout"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // What a drag shows on the way.
+      name: "guides",
+      testMatch: /guides\.spec\.ts/,
+      dependencies: ["beside"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

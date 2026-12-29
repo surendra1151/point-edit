@@ -21,6 +21,7 @@ import {
 import { runtimeConfig } from "../../config";
 import type { ElementKind, PlacePosition } from "@point-edit/core";
 import { LAYOUT_PALETTE, PALETTE, kindLabel, sideOf, type Insertion, type Rect } from "./elements";
+import type { Fit } from "./guides";
 
 /**
  * The element palette: drag a heading, button, field… onto a card on the
@@ -228,9 +229,20 @@ function Distances({ insertion, origin }: { insertion: Insertion; origin: Rect }
 }
 
 /** Where a drop will land, drawn over a full-size view: a line between elements, or a box when going inside. */
-export function InsertionMark({ insertion, origin, landing }: { insertion: Insertion; origin: Rect; /** Dropped, and on its way into the code. */ landing?: boolean }) {
+type MarkProps = {
+  insertion: Insertion;
+  origin: Rect;
+  /** Dropped, and on its way into the code. */
+  landing?: boolean;
+  /** How it fits there, once that's measured, with its place in this view. */
+  fit?: Fit | null;
+  /** Where the pointer is, for why it can't go there. */
+  pointer?: { x: number; y: number } | null;
+};
+export function InsertionMark({ insertion, origin, landing, fit, pointer }: MarkProps) {
   const { line, position, free, why, refused, copies = 1 } = insertion;
-  const color = refused ? "#ef4444" : "#0ea5e9";
+  const problem = fit?.problems[0];
+  const color = refused ? "#ef4444" : problem ? "#f97316" : "#0ea5e9";
   const place = free
     ? free.classes.replace(/^absolute | max-w-full$/g, "")
     : `${insertion.aside ? sideOf(insertion) : WHERE[position]} ${insertion.anchor.tagName.toLowerCase()}`;
@@ -260,12 +272,13 @@ export function InsertionMark({ insertion, origin, landing }: { insertion: Inser
               height: line.height,
               outline: `2px dashed ${color}`,
               outlineOffset: -2,
-              background: free && "rgba(14,165,233,.18)",
+              background: refused ? "rgba(239,68,68,.16)" : free && (problem ? "rgba(249,115,22,.25)" : "rgba(14,165,233,.18)"),
             }
       }
     >
       <span
-        className={`absolute -top-5 left-0 whitespace-nowrap rounded-sm px-1 font-mono text-[10px] leading-[14px] text-white ${refused ? "bg-red-500" : "bg-sky-500"}`}
+        className={`absolute w-max rounded-sm px-1 ${refused ? "max-w-56" : "whitespace-nowrap"} font-mono text-[10px] leading-[14px] text-white ${refused ? "bg-red-500" : problem ? "bg-orange-500" : "bg-sky-500"}`}
+        style={refused && pointer ? { left: pointer.x - line.left + 12, top: pointer.y - line.top - 22 } : { left: 0, top: -20 }}
       >
         {landing ? "Adding…" : refused ? why : place}
         {!landing && !refused && copies > 1 && <b>{` · in all ${copies} places`}</b>}
@@ -275,7 +288,14 @@ export function InsertionMark({ insertion, origin, landing }: { insertion: Inser
   );
   return (
     <>
-      <Distances insertion={insertion} origin={origin} />
+      {free && <Distances insertion={insertion} origin={origin} />}
+      {!landing && !refused && !free && fit?.place && (
+        <div
+          data-ghost={problem ? "bad" : "ok"}
+          className="pointer-events-none absolute rounded-sm"
+          style={{ ...fit.place, outline: `1.5px dashed ${color}`, background: problem ? "rgba(249,115,22,.25)" : "rgba(14,165,233,.18)" }}
+        />
+      )}
       {mark}
     </>
   );

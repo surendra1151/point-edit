@@ -429,7 +429,8 @@ test("a draft's part is changed for the size the draft is drawn at", async ({ pa
     await page.mouse.move(edge.x - 90, edge.y + edge.height / 2, { steps: 6 });
     await page.mouse.up();
     await expect.poll(draftCode, saved).toMatch(/text-2xl[^"]* lg:w-/);
-    await expect.poll(async () => (await heading.boundingBox())!.width, saved).toBeLessThan(box.width - 40);
+    // There's no heading for a moment while the draft is redrawn.
+    await expect.poll(async () => (await heading.boundingBox())?.width ?? Infinity, saved).toBeLessThan(box.width - 40);
     // Once the draft is redrawn with it.
     await expect(panel(page).getByRole("list", { name: "Its size on each screen" })).toBeVisible(saved);
     await panel(page).getByRole("button", { name: "Show on Phone" }).click();

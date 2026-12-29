@@ -7,8 +7,10 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 ### Drag and drop
 
 - Dropping or moving something on the canvas is checked and saved at once. The review still opens when it changes several files, shows in several places, or doesn't fit.
-- A place HTML doesn't allow, such as text straight in a list, a button in a button or a box in a paragraph, isn't offered: the line moves to the nearest place that works and says why. The dev server refuses it too.
+- A place HTML doesn't allow, such as text straight in a list, a button in a button or a box in a paragraph, can't be dropped on. The dev server refuses it too.
 - **Drop on any side:** at the left or right of a part, both go in a new row; at the top or bottom of a part in a row, in a new column. The row wraps or stacks on small screens.
+- **Guides while dragging:** the size of the box something goes in, with its padding, gap and margins in color, and the space it will take. It turns orange before the drop if it would overlap something, stick out or be cut off.
+- **Places that can't take it are striped:** a list for a button, a locked layer, a component inside itself, or where the data a part uses doesn't exist. Point at one to read why. A drop there does nothing.
 - Dropped next to something a list makes, a part goes beside the whole list or into every item, and the line says which. Next to something shown on a condition, it goes outside the condition.
 - New buttons, fields, headings and so on use your project's own component when it has one.
 - **Redo:** Cmd/Ctrl+Shift+Z, or Ctrl+Y.
