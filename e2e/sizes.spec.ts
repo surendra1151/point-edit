@@ -129,6 +129,8 @@ test("words, sizes and places change at a phone's width, and undo", async ({ pag
   await expect.poll(read, saved).toMatch(/className="[^"]*\bw-\S+[^"]*"[^>]*>\s*Buy now/);
   await expect(status(page).first()).toBeVisible();
   await undo(page);
+  // What's under it is back in its place once it has its size again.
+  await expect.poll(async () => Math.abs((await spot(page, "Buy now")).h - buy.h), saved).toBeLessThan(1);
 
   // Stacked on a phone, so it goes by above and below.
   const [one, three] = [await spot(page, "One"), await spot(page, "Three")];
