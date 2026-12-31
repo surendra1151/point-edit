@@ -31,6 +31,11 @@ export async function interact(page: Page) {
     await field.fill((await field.getAttribute("type")) === "email" ? "demo@example.test" : "test");
     await settle();
     actions.push("input");
+    // One for a code or an amount takes digits only, and letters are rightly left out.
+    if (await field.count() && !(await field.inputValue())) {
+      await field.fill("1");
+      await settle();
+    }
     if (await field.count() && !(await field.inputValue())) problems.push("Editable text field discards input. Check controlled state.");
   }
   const select = frame.locator("select:enabled:visible").first();

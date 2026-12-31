@@ -14,7 +14,7 @@ Dev Mode can change your files, so by default only the computer running the dev 
 For a shared dev machine or a remote container:
 
 ```ts
-pointEdit({ network: true })
+pointEdit({ enabled: true, network: true })
 ```
 
 The dev server prints an **unlock link**. Open it once in each browser. The link carries an access token, which is kept in a cookie and removed from the address bar.
@@ -28,7 +28,7 @@ Anyone with it can read and change your project's files.
 
 ## Turn it off
 
-For one team, use [`teams`](/teams/roles#change-a-team-or-add-one). For everyone:
+For one team, use [`teams`](/teams/roles#change-a-team-or-add-one). For everyone, take `enabled: true` out, or set:
 
 ```ts
 pointEdit({ enabled: false })

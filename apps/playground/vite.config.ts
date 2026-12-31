@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import pointEdit from "@point-edit/vite-plugin";
 
 export default defineConfig(({ command }) => ({
-  plugins: [pointEdit(), react(), tailwindcss()],
+  plugins: [pointEdit({ enabled: true }), react(), tailwindcss()],
   resolve: {
     alias: command === "serve" ? {
       // Develop against the overlay's source so edits hot-reload without a package build.

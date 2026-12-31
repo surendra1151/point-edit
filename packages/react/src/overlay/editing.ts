@@ -1,6 +1,7 @@
 import { pageDocument } from "../inspect/page";
 import type { EditFailure, EditRequest, EditResponse } from "@point-edit/core";
 import { runtimeConfig } from "../config";
+import { asSent } from "../inspect/versions";
 import { isGoing } from "./compose/pageMoves";
 import { queryTagged, type SourceLocation } from "../inspect/componentInfo";
 
@@ -33,12 +34,10 @@ export function keepUnsaved(edit: Unsaved | null) {
 
 /** Set while Dev Mode is open. The Vite plugin's loading note reads it too. */
 const OPEN = "pe:open";
-const reloaded = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
-
-/** Dev Mode opens again by itself after a reload (the dev server makes some) when it was open, on a page it went to itself, and wherever it has unsaved edits. */
+/** Dev Mode opens again by itself on a page it went to, and wherever it has unsaved edits. After a reload the address says so. */
 export const reopensForEdit = () => {
   try {
-    if ((reloaded() || isGoing()) && sessionStorage.getItem(OPEN) === "1") return true;
+    if (isGoing() && sessionStorage.getItem(OPEN) === "1") return true;
     return unsavedEdit() !== null && sessionStorage.getItem(PAUSED) === null;
   } catch {
     return false;
@@ -71,7 +70,7 @@ export async function ask(request: EditRequest): Promise<EditResponse> {
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
+      body: asSent(request),
     });
     return ((await res.json().catch(() => null)) as EditResponse | null) ?? failed(`The dev server answered ${res.status}.`);
   } catch {

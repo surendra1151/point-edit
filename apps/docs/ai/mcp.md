@@ -31,7 +31,7 @@ Keep the page open while the agent works, so the result can be checked.
 
 ## Let it read your design system
 
-Turn on `pointEdit({ mcpDesign: true })` and restart. Agents then get two more tools, without waiting for you to send something:
+Turn on `pointEdit({ enabled: true, mcpDesign: true })` and restart. Agents then get two more tools, without waiting for you to send something:
 
 | Tool | Input | What it does |
 | --- | --- | --- |

@@ -101,7 +101,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
               Your own copy is as it was.
             </p>
             {stage.url && (
-              <a href={stage.url} target="_blank" rel="noreferrer" data-first className="inline-flex items-center gap-1 text-sky-300 underline">
+              <a href={stage.url} target="_blank" rel="noreferrer" data-first className="inline-flex items-center gap-1 text-white/80 underline">
                 {stage.opened ? `Open the ${stage.kind === "pr" ? "pull request" : "issue"}` : `Finish opening the ${stage.kind === "pr" ? "pull request" : "issue"} on GitHub`}
                 <ExternalLink size={11} />
               </a>
@@ -117,7 +117,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
                 <legend className="mb-1 text-white/55">
                   Changed by Point-and-Edit, for {ready.base}:
                 </legend>
-                <ul className="max-h-48 space-y-1 overflow-auto">
+                <ul className="max-h-48 space-y-1 overflow-auto [scrollbar-color:#ffffff40_transparent]">
                   {ready.files.map((f) => (
                     <li key={f.file}>
                       <label className="flex items-center gap-2">
@@ -135,7 +135,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
                         <span className="text-white/55">{f.status}</span>
                       </label>
                       {f.mixed && (
-                        <p className="ml-5 text-amber-300">Also has edits made outside Point-and-Edit, or already sent. They go too, so check the diff.</p>
+                        <p className="ml-5 text-white">Also has edits made outside Point-and-Edit, or already sent. They go too, so check the diff.</p>
                       )}
                       <details className="ml-5" open={again?.files.includes(f.file) || undefined}>
                         <summary className="cursor-pointer text-white/55 hover:text-white/70">Diff</summary>
@@ -183,7 +183,7 @@ export default function ReviewDialog({ requests, onClose }: { requests: ReviewNo
             type="button"
             onClick={() => void send()}
             disabled={none || !title.trim()}
-            className={`${dialogButton} inline-flex items-center gap-1.5 bg-amber-400 text-black hover:bg-amber-300 disabled:opacity-40`}
+            className={`${dialogButton} inline-flex items-center gap-1.5 bg-white text-black hover:bg-neutral-200 disabled:opacity-40`}
           >
             <GitPullRequest size={12} /> Open {what}
           </button>

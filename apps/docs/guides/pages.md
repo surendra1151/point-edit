@@ -1,6 +1,6 @@
 # Pages
 
-Click **Pages** in the canvas toolbar to see your app's pages, open one, add one, or change one you have. No AI is needed.
+Click **Pages** on the left to see your app's pages, open one, add one, or change one you have. No AI is needed.
 
 The list is read from your routes, in whichever of these ways your app sets them up:
 
@@ -10,7 +10,7 @@ The list is read from your routes, in whichever of these ways your app sets them
 
 ## Open a page
 
-Type to find a page, then click it. It opens on the canvas, ready to edit.
+Type to find a page, then click it. It opens, ready to edit.
 
 A page that shows one of many, such as `/products/:id`, asks which one. The ones your current page links to are suggested.
 
@@ -26,7 +26,7 @@ The page is loaded anew, as when you type its address. If you have changes that 
 6. Give it a **browser tab title**, if you want one.
 7. Click **See the change**, and write it when it looks right.
 
-The page then opens on the canvas, so you can [add elements](/guides/add-elements) and [edit parts](/guides/edit-parts) right away. One undo takes back the page, its route and its link together.
+The page then opens, so you can [add elements](/guides/add-elements) and [edit parts](/guides/edit-parts) right away. One undo takes back the page, its route and its link together.
 
 ## Add a page for each item
 

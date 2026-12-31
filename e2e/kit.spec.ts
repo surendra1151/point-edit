@@ -38,7 +38,7 @@ const fire = (page: Page, event: string) => page.evaluate((e) => window.dispatch
 async function open(page: Page, view: "page" | "canvas") {
   await page.addInitScript((v) => localStorage.setItem("pe:view", v), view);
   await page.goto("/kit.html?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
 }
 
 test("a click selects the library's component, with the line it's written on", async ({ page }) => {
@@ -179,7 +179,7 @@ test("a style change is written with the component's own options, measured on th
 
 test("a library's parts are marked at a phone's width too, and the selection goes along", async ({ page }) => {
   await open(page, "canvas");
-  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("tab", { name: "Page", exact: true }).click();
   await page.getByRole("button", { name: "Phone", exact: true }).click();
   await expect(page.getByText("390 px · edits apply to all sizes")).toBeVisible();
   const at = `[data-pe-id*="Invite.tsx:${lineOf("Send invite")}:"]`;

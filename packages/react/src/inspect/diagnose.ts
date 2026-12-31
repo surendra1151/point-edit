@@ -130,8 +130,8 @@ function missing(utilities: Utility[], index: CssIndex): Finding[] {
       severity: "warning",
       title: names.length === 1 ? `No CSS for ${names[0]}` : `${names.length} classes have no CSS`,
       detail:
-        "These look like Tailwind classes, but the page has no CSS for them, so they do nothing. Check the spelling, or " +
-        "whether the class name is built at runtime (like `bg-${color}-500`): Tailwind only generates classes it finds written out in full in your source.",
+        "These look like Tailwind classes, but the page has no CSS for them. Check the spelling. " +
+        "Tailwind also skips names put together while the app runs, like `bg-${color}-500`.",
       classes: names,
     },
   ];

@@ -23,7 +23,7 @@ async function open(page: Page) {
     .poll(async () => (await page.request.get("/src/components/Settings.tsx")).text(), { timeout: 10_000 })
     .toContain("bg-slate-900 p-2 p-6 font-semibold");
   await page.goto("/?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
 }
 
 async function pick(target: Locator) {
@@ -367,6 +367,7 @@ test("a picked editor is opened by the dev server, and says when it isn't instal
   });
   await open(page);
   await pick(page.getByRole("article").nth(1));
+  await dock(page).getByRole("tab", { name: "Code", exact: true }).click();
   await dock(page).getByRole("combobox", { name: /^Editor/ }).selectOption("cursor");
   await dock(page).getByRole("button", { name: "Open in editor" }).click();
   await expect.poll(() => asked).toEqual([

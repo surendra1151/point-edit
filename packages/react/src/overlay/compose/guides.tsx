@@ -1,4 +1,6 @@
+import { inkBox } from "../ink";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import type { AppScreens } from "@point-edit/core";
 import { POINT_EDIT } from "../../config";
 import { sourceOf } from "../../inspect/componentInfo";
 import { carryOf, holderOf, layoutSize, LEAF, tagged, usagesOf, type Carry, type Insertion, type Rect } from "./elements";
@@ -13,6 +15,8 @@ import { barred } from "./layers";
 export type Fit = { /** Where it will be, on the page as it is now. */ place: Rect | null; problems: string[] };
 type Spot = Insertion & { scope: Element };
 export type DropCheck = {
+  /** The app's names for screen widths. */
+  screens?: AppScreens;
   /** What in the code keeps parts out of each container. */
   reach: (parts: Element[], holders: Element[]) => Promise<(string | null)[]>;
   /** Measures what's dragged at a place. */
@@ -111,7 +115,7 @@ const REST_MS = 90;
 const ids = new WeakMap<Element, number>();
 let last = 0;
 const idOf = (el: Element) => ids.get(el) ?? (ids.set(el, ++last), last);
-const keyOf = (at: Insertion) => [idOf(at.anchor), at.position, at.aside, at.outside, at.free?.classes].join("|");
+const keyOf = (at: Insertion) => [idOf(at.anchor), at.position, at.aside, at.outside, at.free?.classes, at.loose?.classes].join("|");
 
 /** Measures each place a drag rests on, once. */
 export function useFit(at: Spot | null, moving: Element | null, several: boolean, check?: DropCheck): Fit | null {
@@ -219,7 +223,12 @@ export function boxModel(at: Insertion): BoxModel | null {
   return model;
 }
 
-const COLOR = { padding: "34,197,94", margin: "234,179,8", gap: "168,85,247" };
+/** Told apart by pattern, not color: gray, so they show on light and dark pages alike. */
+const FILL = {
+  padding: "rgba(128,128,128,.32)",
+  margin: "repeating-linear-gradient(45deg, rgba(128,128,128,.6) 0 2px, transparent 2px 6px)",
+  gap: "rgba(90,90,90,.6)",
+};
 const short = ({ top, right, bottom, left }: Sides) =>
   top === bottom && left === right ? (top === left ? `${top}` : `${top} ${left}`) : `${top} ${right} ${bottom} ${left}`;
 
@@ -227,7 +236,7 @@ const short = ({ top, right, bottom, left }: Sides) =>
 export function BoxGuides({ model, place }: { model: BoxModel; place: Place }) {
   const { holder, near } = model;
   const at = (r: Rect) => place(new DOMRect(r.left, r.top, r.width, r.height));
-  const bands = (kind: keyof typeof COLOR, all: Band[] = []) =>
+  const bands = (kind: keyof typeof FILL, all: Band[] = []) =>
     all.map((b, i) => {
       const r = at(b);
       return (
@@ -235,7 +244,7 @@ export function BoxGuides({ model, place }: { model: BoxModel; place: Place }) {
           key={`${kind}${i}`}
           data-band={kind}
           className="absolute flex items-center justify-center overflow-hidden font-mono text-[10px] font-bold leading-none"
-          style={{ ...r, background: `rgba(${COLOR[kind]},.28)`, color: "#0f172a" }}
+          style={{ ...r, background: FILL[kind], color: "#0f172a" }}
         >
           {Math.min(r.width, r.height) >= 11 && r.width >= 14 && <span className="rounded-sm bg-white/80 px-0.5">{b.px}</span>}
         </div>
@@ -243,11 +252,11 @@ export function BoxGuides({ model, place }: { model: BoxModel; place: Place }) {
     });
   return (
     <div data-box-guides="" aria-hidden="true" className="pointer-events-none absolute inset-0">
-      <div className="absolute" style={{ ...at(holder.rect), outline: "1px solid rgba(14,165,233,.8)" }} />
+      <div className="absolute" style={{ ...at(holder.rect), ...inkBox(1) }} />
       {bands("padding", holder.pads)}
       {bands("gap", holder.gaps)}
       {bands("margin", near?.margins)}
-      {near && <div className="absolute" style={{ ...at(near.rect), outline: "1px dashed rgba(14,165,233,.8)" }} />}
+      {near && <div className="absolute" style={{ ...at(near.rect), ...inkBox(1, "dashed") }} />}
     </div>
   );
 }
@@ -256,11 +265,11 @@ export function BoxGuides({ model, place }: { model: BoxModel; place: Place }) {
 export function BoxNumbers({ insertion, model, fit }: { insertion: Insertion | null; model: BoxModel | null; fit: Fit | null }) {
   const problem = insertion?.refused ? insertion.why : fit?.problems[0];
   if (!model && !problem) return null;
-  const row = (name: string, b: Boxed, more: [keyof typeof COLOR, string][]) => (
+  const row = (name: string, b: Boxed, more: [keyof typeof FILL, string][]) => (
     <p>
       <span className="text-white/55">{name}</span> {b.el.tagName.toLowerCase()} <b>{`${b.w} × ${b.h}`}</b>
       {more.map(([kind, value]) => (
-        <span key={kind} style={{ color: `rgb(${COLOR[kind]})` }}>{` · ${kind} ${value}`}</span>
+        <span key={kind} className="text-white/75">{` · ${kind} ${value}`}</span>
       ))}
     </p>
   );
@@ -269,7 +278,7 @@ export function BoxNumbers({ insertion, model, fit }: { insertion: Insertion | n
   return (
     <div
       data-box-numbers=""
-      className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[calc(100%-10rem)] rounded-md border border-white/15 bg-neutral-950/90 px-2 py-1.5 font-mono text-[11px] leading-4 text-white shadow-lg"
+      className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[calc(100%-10rem)] rounded-lg pe-panel px-2.5 py-1.5 font-mono text-[11px] leading-4 text-white"
     >
       {problem && <p className={`font-sans font-semibold ${insertion?.refused ? "text-red-400" : "text-orange-400"}`}>{problem}</p>}
       {holder && gap && row("In", holder, [["padding", short(holder.padding)], ...(gap.row || gap.column ? [["gap", gap.row === gap.column ? `${gap.row}` : `${gap.row} ${gap.column}`] as ["gap", string]] : [])])}

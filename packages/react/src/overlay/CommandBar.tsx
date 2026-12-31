@@ -4,7 +4,7 @@ import { POINT_EDIT, runtimeConfig } from "../config";
 import { teamLabel } from "@point-edit/core";
 import { isTyping } from "../inspect/events";
 import { useSpeech } from "./useSpeech";
-import { creates } from "./creates";
+import { creates, element } from "./creates";
 
 export type BarCommand = {
   /** Typed after the slash, e.g. "diagnose". */
@@ -39,9 +39,8 @@ type Props = {
   /** An AI request is in flight. */
   busy: boolean;
   onExit: () => void;
-  /** Which view Dev Mode shows: the canvas of cards or the live page. */
-  onCanvas: boolean;
-  onView: (canvas: boolean) => void;
+  /** "@" in an empty field: the list of what can be added. */
+  onAdd?: () => void;
   /** Answers and preview summaries are read aloud. */
   voiceOut: boolean;
   onToggleVoice: () => void;
@@ -76,8 +75,7 @@ export default function CommandBar({
   messageAction,
   busy,
   onExit,
-  onCanvas,
-  onView,
+  onAdd,
   voiceOut,
   onToggleVoice,
 }: Props) {
@@ -149,7 +147,7 @@ export default function CommandBar({
         setError("Still working on the last request.");
         return;
       }
-      const isNew = chatting || creates(text, target !== null);
+      const isNew = chatting || creates(text, target !== null) || element.asked(text);
       if (!target && !isNew) {
         setError("Select what to change first, or ask for something new.");
         return;
@@ -208,7 +206,7 @@ export default function CommandBar({
 
   const { team, ai } = runtimeConfig();
   const status = error ?? speech.error ?? (busy ? "Thinking…" : message);
-  const placeholder = chatting ? "Answer the AI" : target ? `Describe a change, or type / for commands` : "Select something, or say what to add";
+  const placeholder = chatting ? "Answer the AI" : target ? "Describe a change, / for commands, @ to add" : "Select something, or say what to add";
 
   return (
     <div
@@ -221,7 +219,7 @@ export default function CommandBar({
           role="listbox"
           id="pe-command-suggestions"
           aria-label="Commands"
-          className="absolute bottom-full mb-2 max-h-64 w-full overflow-y-auto rounded-xl border border-white/15 bg-neutral-950/95 p-1 text-xs text-white shadow-2xl backdrop-blur"
+          className="absolute bottom-full mb-2 max-h-64 w-full overflow-y-auto [scrollbar-color:#ffffff40_transparent] rounded-2xl pe-panel p-1 text-xs text-white"
         >
           {suggestions.map((s, i) => (
             <li
@@ -237,7 +235,7 @@ export default function CommandBar({
               onMouseEnter={() => setActive(i)}
               className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 ${i === active ? "bg-white/10" : ""} ${s.disabled ? "opacity-40" : ""}`}
             >
-              <span className="font-mono text-amber-200">{s.label}</span>
+              <span className="font-mono text-white">{s.label}</span>
               <span className="truncate text-white/50">{s.hint}</span>
             </li>
           ))}
@@ -245,7 +243,7 @@ export default function CommandBar({
       )}
 
       <div
-        className="rounded-xl border border-amber-400/40 bg-neutral-950/95 px-3 py-2 text-white shadow-2xl backdrop-blur"
+        className="rounded-2xl pe-panel px-3 py-2 text-white"
         // Anywhere on the bar that isn't a control of its own is the field.
         onMouseDown={(e) => {
           if ((e.target as Element).closest("button, input, textarea, a, select, [role=log]")) return;
@@ -255,28 +253,9 @@ export default function CommandBar({
       >
         <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
           <span className="inline-flex min-w-0 items-center gap-1.5">
-            <MousePointerClick size={12} className="shrink-0 text-amber-300" />
-            <span className="shrink-0 font-semibold text-amber-300">
-              Dev Mode{team !== "developer" && <span className="font-normal text-amber-200/80"> · {teamLabel(team)} team</span>}
-            </span>
-            <span role="group" aria-label="View" className="inline-flex shrink-0 rounded-md bg-white/10 p-0.5">
-              {(
-                [
-                  [true, "Canvas", "Show the page as cards (C)"],
-                  [false, "Live page", "Back to the live page (C)"],
-                ] as const
-              ).map(([canvas, label, title]) => (
-                <button
-                  key={label}
-                  type="button"
-                  aria-pressed={onCanvas === canvas}
-                  title={title}
-                  onClick={() => onView(canvas)}
-                  className={`rounded px-1.5 py-px font-semibold ${onCanvas === canvas ? "bg-amber-400 text-black" : "text-white/60 hover:text-white"}`}
-                >
-                  {label}
-                </button>
-              ))}
+            <MousePointerClick size={12} className="shrink-0 text-white" />
+            <span className="shrink-0 font-semibold text-white">
+              Dev Mode{team !== "developer" && <span className="font-normal text-white/70"> · {teamLabel(team)} team</span>}
             </span>
             <span className="truncate text-white/50">{chatting ? "New component" : target ? `Editing: ${target}` : "Nothing selected"}</span>
           </span>
@@ -296,13 +275,13 @@ export default function CommandBar({
                 aria-pressed={voiceOut}
                 aria-label={voiceOut ? "Stop reading answers aloud" : "Read answers aloud"}
                 title={voiceOut ? "Voice on (/voice)" : "Voice off (/voice)"}
-                className={`rounded p-0.5 hover:bg-white/10 ${voiceOut ? "text-amber-300" : "text-white/50 hover:text-white"}`}
+                className={`rounded p-0.5 hover:bg-white/10 ${voiceOut ? "text-white" : "text-white/50 hover:text-white"}`}
               >
                 {voiceOut ? <Volume2 size={13} /> : <VolumeX size={13} />}
               </button>
             )}
             {frozen && (
-              <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-200">
+              <span className="inline-flex items-center gap-1 rounded bg-white/20 px-1.5 py-0.5 text-white/80">
                 <Snowflake size={11} /> Frozen
               </span>
             )}
@@ -325,8 +304,9 @@ export default function CommandBar({
             ref={input}
             value={value}
             onChange={(e) => {
-              setValue(e.target.value);
               setError(null);
+              if (e.target.value === "@" && onAdd) return onAdd();
+              setValue(e.target.value);
             }}
             onKeyDown={onKeyDown}
             onFocus={() => setFocused(true)}
@@ -368,7 +348,7 @@ export default function CommandBar({
                 <button
                   type="button"
                   onClick={messageAction.run}
-                  className="ml-2 rounded bg-amber-400 px-1.5 py-px font-semibold text-black hover:bg-amber-300"
+                  className="ml-2 rounded bg-white px-1.5 py-px font-semibold text-black hover:bg-neutral-200"
                 >
                   {messageAction.label}
                 </button>

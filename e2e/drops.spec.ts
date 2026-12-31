@@ -97,6 +97,29 @@ test("drops made faster than they're saved all land where they were dropped", as
   await expect.poll(welcome, saved).toBe(original);
 });
 
+test("a page that's slow to show a change loses no drop and no edit made meanwhile", async ({ page }) => {
+  await openFull(page, "Welcome");
+  // Longer than an edit waits for the page before the next one goes.
+  await page.route("**/Welcome.tsx*", async (route) => {
+    await new Promise((r) => setTimeout(r, 3500));
+    await route.continue();
+  });
+  const title = await spot(page, SECTION, "h2");
+  const docs = await spot(page, SECTION, "button", "Read the docs");
+  await grab(page, tile(page, "Divider"), title.x + 40, title.y + 4);
+  await page.mouse.up();
+  await grab(page, tile(page, "Button"), docs.x + docs.w - 4, docs.y + docs.h / 2);
+  await page.mouse.up();
+  await expect.poll(welcome, saved).toMatch(/<hr[\s\S]*Welcome back, Sam/);
+  await expect.poll(welcome, saved).toMatch(/Read the docs[\s\S]*New button/);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await expect(page.getByRole("button", { name: "New button" }).first()).toBeAttached(saved);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(welcome, saved).not.toContain("New button");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(welcome, saved).toBe(original);
+});
+
 test("a part is moved in one go, and Escape gives up a drag without closing anything", async ({ page }) => {
   const full = await openFull(page, "Welcome");
   const docs = await spot(page, SECTION, "button", "Read the docs");
@@ -166,7 +189,7 @@ test("the whole page opens readable from the top, and scrolls on while something
   await page.setViewportSize({ width: 1280, height: 620 });
   await page.goto("/?pointedit");
   await page.getByRole("button", { name: "Add element" }).click();
-  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("tab", { name: "Page", exact: true }).click();
   const full = page.getByRole("region", { name: "App, full size" });
   const screen = full.locator("[data-screen]");
   await expect(screen).toBeVisible();
@@ -179,8 +202,79 @@ test("the whole page opens readable from the top, and scrolls on while something
   await grab(page, tile(page, "Button"), frame.x + frame.width / 2, frame.y + frame.height - 24);
   await expect.poll(async () => (await screen.boundingBox())!.y).toBeLessThan(before.y - 40);
   await page.keyboard.press("Escape");
+  // The step it was on may still show.
+  await page.waitForTimeout(100);
   const stopped = (await screen.boundingBox())!.y;
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(300);
   expect((await screen.boundingBox())!.y).toBeCloseTo(stopped, 0);
   await page.mouse.up();
+});
+
+const words = (page: Page) => page.getByRole("textbox", { name: "Text", exact: true });
+
+test("a new element's words are there to type over as soon as it's added", async ({ page }) => {
+  await openFull(page, "Welcome");
+  const title = await spot(page, SECTION, "h2");
+  await grab(page, tile(page, "Heading"), title.x + 40, title.y + 4);
+  await page.mouse.up();
+  await expect(words(page)).toHaveValue("New heading", saved);
+  await expect(words(page)).toBeFocused();
+  await page.keyboard.type("Your week");
+  await page.keyboard.press("Enter");
+  await expect.poll(welcome, saved).toMatch(/<h2[^>]*>Your week<\/h2>/);
+  expect(welcome()).not.toContain("New heading");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(welcome, saved).toContain("New heading");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(welcome, saved).toBe(original);
+
+  // Left as they are, undo is for the element itself.
+  await grab(page, tile(page, "Heading"), title.x + 40, title.y + 4);
+  await page.mouse.up();
+  await expect(words(page)).toBeFocused(saved);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(welcome, saved).toBe(original);
+});
+
+test("a new element that's looked at first can be given its words there", async ({ page }) => {
+  const STATS = at("components/Stats.tsx");
+  const before = fs.readFileSync(STATS, "utf8");
+  try {
+    await openFull(page, "StatCard");
+    const card = (await page.locator("[data-screen]").boundingBox())!;
+    await grab(page, tile(page, "Heading"), card.x + 40, card.y + card.height / 2 + 12);
+    await page.mouse.up();
+    const text = review(page).getByRole("textbox", { name: "Text" });
+    await expect(text).toHaveValue("New heading", saved);
+    await text.fill("Last 30 days");
+    await expect(review(page)).toContainText("Last 30 days</h", saved);
+    // Typed right before writing counts too.
+    await text.fill("Last 7 days");
+    await review(page).getByRole("button", { name: /^Write to/ }).click();
+    await expect.poll(() => fs.readFileSync(STATS, "utf8"), saved).toContain(">Last 7 days</h");
+    expect(fs.readFileSync(STATS, "utf8")).not.toContain("New heading");
+  } finally {
+    fs.writeFileSync(STATS, before);
+  }
+});
+
+test("a page that missed a file's update gets it by itself, and nothing goes to the wrong place meanwhile", async ({ page }) => {
+  let lost = 0;
+  // Updates the page never hears of, as when one is sent while it's still loading.
+  await page.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (lost === 0 && String(message).includes("Welcome.tsx")) lost++;
+      else ws.send(message);
+    });
+  });
+  await openFull(page, "Welcome");
+  // Two lines more above everything, on disk only.
+  const moved = original.replace(/^/, "// One\n// Two\n");
+  fs.writeFileSync(WELCOME, moved);
+  await expect.poll(() => lost, saved).toBe(1);
+  const docs = await spot(page, SECTION, "button", "Read the docs");
+  await grab(page, tile(page, "Button"), docs.x + docs.w - 4, docs.y + docs.h / 2);
+  await page.mouse.up();
+  await expect.poll(welcome, saved).toMatch(/^\/\/ One\n\/\/ Two\n[\s\S]*Read the docs\s*<\/button>\s*<button[^>]*>\s*New button/);
 });

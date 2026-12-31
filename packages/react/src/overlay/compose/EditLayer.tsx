@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { INK_TAG, inkBox } from "../ink";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { layoutSize, taggedAt, type Rect } from "./elements";
 import { edgesOf, resizeTo, type For, type Resize } from "./resize";
 
@@ -56,7 +57,7 @@ export function ResizeHandles({ el, box, scale, sizing, onResize }: HandlesProps
   return (
     <div
       className="pointer-events-none absolute"
-      style={{ left, top, width, height, outline: drag?.size ? "2px solid #38bdf8" : undefined }}
+      style={{ left, top, width, height, ...(drag?.size && inkBox(2)) }}
     >
       {handle(true, false, "width", "cursor-ew-resize", { ...atX, top: 0, bottom: 0, width: 8 })}
       {edges.y && handle(false, true, "height", "cursor-ns-resize", { ...atY, left: 0, right: 0, height: 8 })}
@@ -65,7 +66,7 @@ export function ResizeHandles({ el, box, scale, sizing, onResize }: HandlesProps
           true,
           true,
           "size",
-          `${sign.x === sign.y ? "cursor-nwse-resize" : "cursor-nesw-resize"} rounded-sm border border-amber-400 bg-white`,
+          `${sign.x === sign.y ? "cursor-nwse-resize" : "cursor-nesw-resize"} rounded-full border-2 border-neutral-950 bg-white ring-1 ring-white`,
           {
             ...atX,
             ...atY,
@@ -74,7 +75,7 @@ export function ResizeHandles({ el, box, scale, sizing, onResize }: HandlesProps
           },
         )}
       {drag?.size && (
-        <span className="absolute -bottom-6 right-0 whitespace-nowrap rounded bg-sky-500 px-1.5 py-0.5 font-mono text-[10px] text-white">
+        <span className={`absolute -bottom-6 right-0 whitespace-nowrap rounded-md ${INK_TAG} px-1.5 py-0.5 font-mono text-[10px]`}>
           {drag.size.label}
         </span>
       )}
@@ -116,6 +117,19 @@ export function wordsAt(part: Element, x: number, y: number, toScreen: (r: DOMRe
   if (!best || !look || !el) return null;
   const node = best;
   return { el, look, from: squash(node.data), rect: () => rangeOf(node).getBoundingClientRect(), node };
+}
+
+/** Opens a new element's words for typing, once it's drawn. */
+export function useFresh(fresh: Element | null | undefined, root: Element | null, open: (words: Words) => void, done?: () => void) {
+  useEffect(() => {
+    if (!fresh || !root?.contains(fresh)) return;
+    const box = fresh.getBoundingClientRect();
+    const words = wordsAt(fresh, box.left, box.top, (r) => r);
+    if (!words) return;
+    done?.();
+    open(words);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fresh, root]);
 }
 
 type TextProps = {
@@ -178,13 +192,19 @@ export function TextEdit({ words, place, scale, background, onDone }: TextProps)
           e.preventDefault();
           e.stopPropagation();
           finish(false);
+        } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && squash(value) === words.from) {
+          // Nothing typed to take back: it's the change before this one that's meant.
+          e.preventDefault();
+          e.stopPropagation();
+          finish(false);
+          document.body.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true }));
         }
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerMove={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="absolute z-10 cursor-text select-text resize-none overflow-hidden rounded-sm p-0 outline outline-2 outline-offset-2 outline-sky-400"
+      className="absolute z-10 cursor-text select-text resize-none overflow-hidden rounded-sm p-0 outline outline-2 outline-offset-2 outline-neutral-950 ring-4 ring-white"
       style={{
         left: box.left,
         top: box.top,

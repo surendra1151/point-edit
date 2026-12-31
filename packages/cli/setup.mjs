@@ -8,6 +8,8 @@ const traverse = traversal.default ?? traversal;
 export const version = createRequire(import.meta.url)("./package.json").version;
 const plugin = "@point-edit/vite-plugin";
 const overlay = "@point-edit/react";
+/** What setting it up writes: running init is asking for it, and the line shows where it is switched off again. */
+const ON = "({ enabled: true })";
 const fail = (message) => {
   throw new Error(message);
 };
@@ -51,12 +53,12 @@ function transform(text, file, pkg) {
     if (node?.type !== "ObjectExpression" || node.properties.some((p) => p.computed || p.type === "SpreadElement"))
       fail("Expected a static default Vite config object in " + file);
     const keys = node.properties.filter((p) => (p.key.name ?? p.key.value) === "plugins");
-    if (!keys.length) insert(node.start + 1, nl + unit + "plugins: [" + name + "()]," + nl);
+    if (!keys.length) insert(node.start + 1, nl + unit + "plugins: [" + name + ON + "]," + nl);
     else {
       const list = keys[0].value;
       if (keys.length !== 1 || list?.type !== "ArrayExpression") fail("Expected a literal plugins array in " + file);
       if (binding && list.elements.some((e) => e?.type === "CallExpression" && e.callee.name === name)) return text;
-      insert(list.start + 1, name + "()" + (list.elements.length ? ", " : ""));
+      insert(list.start + 1, name + ON + (list.elements.length ? ", " : ""));
     }
   } else {
     const roots = imports.filter((s) => s.source.value === "react-dom/client").flatMap((s) => s.specifiers);
@@ -216,4 +218,25 @@ export function apply(plan, install) {
     }
     throw error;
   }
+}
+
+/** Whether the app's Vite config switches it on. True when that can't be told, such as with a variable. */
+export function isOn(root) {
+  const file = ["js", "mjs", "ts", "mts"].map((e) => path.join(root, "vite.config." + e)).find((f) => fs.existsSync(f));
+  if (!file) return false;
+  let on = true;
+  const ast = parse(fs.readFileSync(file, "utf8"), { sourceType: "module", plugins: ["typescript", "jsx"] });
+  const name = ast.program.body.find((s) => s.type === "ImportDeclaration" && s.source.value === plugin)?.specifiers.find((s) => s.type === "ImportDefaultSpecifier")?.local.name;
+  traverse(ast, {
+    CallExpression({ node }) {
+      if (!name || node.callee.name !== name) return;
+      const [options] = node.arguments;
+      if (!options) on = false;
+      else if (options.type === "ObjectExpression" && !options.properties.some((p) => p.type === "SpreadElement")) {
+        const value = options.properties.find((p) => (p.key.name ?? p.key.value) === "enabled")?.value;
+        on = Boolean(value) && value.value !== false;
+      }
+    },
+  });
+  return on;
 }

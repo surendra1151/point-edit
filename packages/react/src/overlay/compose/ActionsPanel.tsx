@@ -25,7 +25,7 @@ type Props = {
   onShow: (event: string, show: Show, name: string, target: ComposeEnd, owner?: ComposeEnd) => void;
 };
 
-export const button = "rounded-md bg-amber-400 px-2.5 py-1 text-xs font-semibold text-neutral-950 hover:bg-amber-300 disabled:opacity-40";
+export const button = "rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-neutral-950 hover:bg-neutral-200 disabled:opacity-40";
 export const quiet = "rounded-md px-2 py-1 text-xs text-white/70 hover:bg-white/10";
 export const add = "flex items-center gap-1 rounded-md border border-white/15 px-2 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-40";
 const EVENTS: Record<string, string> = { onClick: "When clicked", onChange: "When changed", onSubmit: "When submitted" };
@@ -155,7 +155,7 @@ function NewAction({ found, onAdd, onShow, onClose }: { found: PartActions; onAd
           </datalist>
           {outside && (
             <label className="flex items-center gap-2 text-xs text-white/70">
-              <input type="checkbox" checked={newTab} onChange={(e) => setNewTab(e.target.checked)} className="size-4 accent-amber-400" /> In a new tab
+              <input type="checkbox" checked={newTab} onChange={(e) => setNewTab(e.target.checked)} className="size-4 accent-white" /> In a new tab
             </label>
           )}
         </>
@@ -171,7 +171,7 @@ function NewAction({ found, onAdd, onShow, onClose }: { found: PartActions; onAd
           />
           {how === "open" && at && !at.opens && !at.when && (
             <label className="flex items-center gap-2 text-xs text-white/70">
-              <input type="checkbox" checked={dialog} onChange={(e) => setDialog(e.target.checked)} className="size-4 accent-amber-400" /> In a dialog over the page
+              <input type="checkbox" checked={dialog} onChange={(e) => setDialog(e.target.checked)} className="size-4 accent-white" /> In a dialog over the page
             </label>
           )}
           {at && how !== "close" && !at.when && <p className="text-[11px] text-white/50">It will be hidden until it's opened. Under Values you can have it start open.</p>}

@@ -1,6 +1,6 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import type { PartEdit } from "@point-edit/core";
+import { MOVED_ON, type PartEdit } from "@point-edit/core";
 import { parseCode } from "../code/checks.js";
 import { editSource } from "../sourceEdit.js";
 import { locate, moveJsx, type Spot } from "./move.js";
@@ -14,7 +14,7 @@ import { classNameOf, removeImportIfUnused } from "./place.js";
 type Done = { code: string } | { error: string };
 
 /** What a part's size and showing are written as, with the screens it's for: `max-md:w-40`, `lg:hidden`. */
-const SIZE = /^(?:(?:max-)?[a-z\d][\w-]*:){0,2}(?:(?:size|[wh]|(?:min|max)-[wh])-[\w./[\]%()+*,-]{1,40}|flex-(?:1|auto|initial|none)|grow|basis-[\w./[\]%()+*,-]{1,40}|hidden|block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|table|flow-root|list-item)$/;
+const SIZE = /^(?:(?:max-)?[a-z\d][\w-]*:){0,2}(?:(?:size|[wh]|(?:min|max)-[wh])-[\w./[\]%()+*,-]{1,40}|flex-(?:1|auto|initial|none)|grow|basis-[\w./[\]%()+*,-]{1,40}|!?hidden|block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|table|flow-root|list-item)$/;
 /** Spacing, text size and alignment, and how a box arranges what's in it, on all screens or some. */
 const LOOK = /^!?(?:(?:max-)?[a-z\d][\w-]*:){0,2}!?(?:-?[pm][xytrbl]?-[\w./[\]%()+*,-]{1,40}|gap-(?:[xy]-)?[\w./[\]%()+*,-]{1,40}|text-[\w./[\]%()+*,:-]{1,60}|leading-[\w./[\]%()-]{1,40}|flex-(?:row|col)(?:-reverse)?|grid-cols-[\w./[\]%()+*,-]{1,80}|items-[a-z-]{1,20})$/;
 
@@ -199,7 +199,7 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
   const element = hit.path.node as t.JSXElement;
   const { name } = element.openingElement;
   if (tag && !sameTag(spot.code, name, hit.path.scope, tag))
-    return { error: "The file changed since the page showed it. Try again in a moment." };
+    return { error: MOVED_ON };
 
   switch (edit.do) {
     case "delete":

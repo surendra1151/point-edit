@@ -1,20 +1,15 @@
+import type { CSSProperties } from "react";
+import { INK_TAG, inkBox } from "./ink";
 import { POINT_EDIT } from "../config";
 import { useTrackedRects } from "./useTrackedRects";
 
 type Variant = "hover" | "selected" | "instance" | "thinking";
 
-const STYLES: Record<Variant, string> = {
-  hover: "border-sky-400 bg-sky-400/10",
-  selected: "border-amber-400 bg-amber-400/10 border-2",
-  instance: "border-fuchsia-400 border-dashed bg-fuchsia-400/5",
-  thinking: "border-amber-300 border-2 bg-amber-300/25 animate-pulse",
-};
-
-const LABEL_STYLES: Record<Variant, string> = {
-  hover: "bg-sky-500 text-white",
-  selected: "bg-amber-400 text-black",
-  instance: "bg-fuchsia-500 text-white",
-  thinking: "bg-amber-300 text-black",
+const LOOK: Record<Variant, { box: CSSProperties; more?: string }> = {
+  hover: { box: inkBox(1), more: "bg-neutral-500/10" },
+  selected: { box: inkBox(2) },
+  instance: { box: inkBox(1, "dashed") },
+  thinking: { box: inkBox(2), more: "bg-neutral-500/25 animate-pulse" },
 };
 
 type Props = {
@@ -36,12 +31,12 @@ export default function Highlighter({ elements, variant, label }: Props) {
         return (
           <div
             key={i}
-            className={`fixed pointer-events-none border rounded-[3px] ${STYLES[variant]}`}
-            style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: POINT_EDIT.zIndex }}
+            className={`fixed pointer-events-none rounded-[3px] ${LOOK[variant].more ?? ""}`}
+            style={{ ...LOOK[variant].box, left: b.x, top: b.y, width: b.w, height: b.h, zIndex: POINT_EDIT.zIndex }}
           >
             {i === 0 && label && (
               <span
-                className={`absolute whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] leading-4 shadow ${LABEL_STYLES[variant]}`}
+                className={`absolute whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[11px] leading-4 ${INK_TAG}`}
                 style={{
                   ...(labelAbove ? { bottom: "100%", marginBottom: 2 } : { top: 2 }),
                   // Near the right edge it grows to the left.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { onEscape } from "../../inspect/events";
-import { ArrowDown, ArrowUp, Component, Copy, CopyPlus, Group, Loader2, Move, Rows3, Trash2, Ungroup, WandSparkles } from "lucide-react";
+import { Component, Copy, CopyPlus, Group, Loader2, Move, Rows3, Trash2, Ungroup, WandSparkles } from "lucide-react";
 import type { DropResolver } from "../FocusView";
 import { nameOf, taggedAt, type Insertion } from "./elements";
 import { freeHolder } from "./free";
@@ -8,8 +8,9 @@ import type { For, Resize } from "./resize";
 
 /**
  * Working with the parts of a component at full size, on the page or in a
- * draft: click to select, or use the buttons. Dragging only moves a part while
- * Move is on, so a slip of the hand while selecting never changes the code.
+ * draft: click to select, then drag what's selected to move it. Dragging
+ * anything else moves the view, so a slip of the hand never changes the code;
+ * with Move on, any part can be dragged.
  */
 
 export type PartDrop = Insertion & { scope: Element };
@@ -26,22 +27,22 @@ type DragOptions = {
   /** Selected as well: dragging one of them moves them all. */
   more?: Element[];
   onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
-  /** A drag while Move is off moves the view. */
+  /** A drag of anything else moves the view. */
   onPan: (dx: number, dy: number) => void;
-  /** The selected part was dragged while Move is off. */
-  onStill?: () => void;
+  /** Nothing in here can be moved: what's open is shown by itself. */
+  alone?: boolean;
+  /** Someone tries to move the whole of what's open, which has no other place in this view. */
+  onWhole?: () => void;
 };
 
 const THRESHOLD = 5;
 
-/** Pointer handlers for a layer over the component: a click selects; a drag moves the view or, with Move on, the part (or the selected one around it). */
-export function usePartDrag({ id, root, selected, more = [], hit, resolve, onSelect, onMove, onPan, onStill }: DragOptions) {
-  const start = useRef<{ x: number; y: number; part: Element | null; el: Element | null } | null>(null);
+/** Pointer handlers for a layer over the component: a click selects; a drag moves the selected part (with Move on, any part), or else the view. */
+export function usePartDrag({ id, root, selected, more = [], hit, resolve, onSelect, onMove, onPan, alone, onWhole }: DragOptions) {
+  const start = useRef<{ x: number; y: number; part: Element | null; el: Element | null; own: boolean; whole: boolean } | null>(null);
   /** Where the pointer was last, while a drag moves the view. */
   const last = useRef<{ x: number; y: number } | null>(null);
   const [panning, setPanning] = useState(false);
-  /** The view the hint about Move was given in: once each is enough. */
-  const hinted = useRef<string | null>(null);
   const [drag, setDrag] = useState<{ el: Element; x: number; y: number; flip: boolean } | null>(null);
   const [movingIn, setMovingIn] = useState<string | null>(null);
   const moving = Boolean(onMove) && movingIn === id;
@@ -78,15 +79,22 @@ export function usePartDrag({ id, root, selected, more = [], hit, resolve, onSel
         const part = hit(e.clientX, e.clientY);
         const top = root();
         // Like a design tool: dragging inside the selected part moves the whole of it.
-        const el = [selected, ...more].find((e) => e && e !== top && part && e.contains(part)) ?? (part && taggedAt(part));
-        start.current = { x: e.clientX, y: e.clientY, part, el: !el || el === top ? null : freeHolder(el) };
+        const chosen = [selected, ...more].find((e) => e && e !== top && part && e.contains(part));
+        const el = chosen ?? (part && taggedAt(part));
+        start.current = { x: e.clientX, y: e.clientY, part, el: !el || el === top ? null : freeHolder(el), own: Boolean(chosen && onMove), whole: Boolean(part && onMove && onWhole && (el === top || !el)) };
         e.currentTarget.setPointerCapture(e.pointerId);
       },
       onPointerMove(e: React.PointerEvent) {
         const s = start.current;
         if (!s) return;
-        if (!moving) {
-          // Positions are safe until Move is on, so a drag moves the view.
+        if (s.whole && (moving || alone)) {
+          // Once, and it's not a click any more.
+          if (last.current || Math.hypot(e.clientX - s.x, e.clientY - s.y) < THRESHOLD) return;
+          last.current = { x: e.clientX, y: e.clientY };
+          return onWhole?.();
+        }
+        if (!moving && !s.own) {
+          // Only what was picked first moves, so any other drag moves the view.
           if (!last.current && Math.hypot(e.clientX - s.x, e.clientY - s.y) < THRESHOLD) return;
           const from = last.current ?? s;
           last.current = { x: e.clientX, y: e.clientY };
@@ -105,15 +113,7 @@ export function usePartDrag({ id, root, selected, more = [], hit, resolve, onSel
         const drop = s && moved && resolve(e.clientX, e.clientY, options(moved.el, e.altKey));
         end();
         if (!s) return;
-        if (panned) {
-          // Dragging the selected part may have been meant to move it.
-          const own = selected && selected !== root() && s.part && selected.contains(s.part);
-          if (onMove && own && hinted.current !== id) {
-            hinted.current = id;
-            onStill?.();
-          }
-          return;
-        }
+        if (panned) return;
         if (!moved) {
           if (s.part) onSelect(s.part, e.shiftKey || e.metaKey || e.ctrlKey);
           return;
@@ -132,7 +132,7 @@ export function MoveChip({ drag, count = 1 }: { drag: { el: Element; x: number; 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed z-10 max-w-[220px] truncate rounded-md bg-sky-500 px-2 py-1 text-xs font-semibold text-white shadow-xl"
+      className="pointer-events-none fixed z-10 max-w-[220px] truncate rounded-lg pe-panel px-2.5 py-1.5 text-xs font-semibold text-white"
       style={{ left: drag.x + 12, top: drag.y + 12 }}
     >
       Move {count > 1 ? `${count} parts` : nameOf(drag.el)}
@@ -141,9 +141,8 @@ export function MoveChip({ drag, count = 1 }: { drag: { el: Element; x: number; 
 }
 
 export type PartTools = {
-  /** The selected part has somewhere to go that way. */
-  canStep: (by: -1 | 1) => boolean;
-  onStep: (by: -1 | 1) => void;
+  /** One place earlier or later, with Alt and the arrow keys; false when there's no such place. */
+  onStep: (by: -1 | 1) => boolean;
   /** Opens "Copy to… / Move to…" for the selected part; null when the whole component is selected. */
   onSend: ((e: React.MouseEvent) => void) | null;
   onTidy: () => void;
@@ -177,49 +176,26 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const tool =
   "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-35";
 
-export const MOVE_IS_OFF = "That moved the view. To move the part itself, turn on Move at the top first.";
-
-export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: boolean; toggle: () => void } }) {
+export function PartToolbar({ tools, move }: { tools: PartTools; move?: { on: boolean; toggle: () => void; /** There is nowhere to move it here. */ off?: boolean } }) {
   return (
     <div role="toolbar" aria-label="Layout" className="flex shrink-0 items-center gap-0.5">
-      {tools.more.length > 0 && <span className="rounded bg-sky-500/30 px-1.5 py-0.5 text-white">{tools.more.length + 1} selected</span>}
+      {tools.more.length > 0 && <span className="rounded bg-white/30 px-1.5 py-0.5 text-white">{tools.more.length + 1} selected</span>}
       {move && (
         <button
           type="button"
           aria-pressed={move.on}
-          title={move.on ? "Stop moving parts" : "Change positions: drag parts to a new place"}
+          disabled={move.off}
+          title={move.off ? "It's shown by itself, so there's nowhere to move it here. Move it on the page" : (move.on ? "Stop moving parts" : "Drag any part, without selecting it first. A selected part can always be dragged")}
           onClick={move.toggle}
-          className={move.on ? "inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500 px-1.5 py-1 font-semibold text-white" : tool}
+          className={move.on ? "inline-flex shrink-0 items-center gap-1 rounded-md bg-white px-1.5 py-1 font-semibold text-black" : tool}
         >
           <Move size={13} /> Move
         </button>
       )}
       {tools.onSend && (
-        <>
-          <button
-            type="button"
-            aria-label="Move earlier"
-            title="Move before the part above or left of it"
-            disabled={!tools.canStep(-1)}
-            onClick={() => tools.onStep(-1)}
-            className={tool}
-          >
-            <ArrowUp size={13} />
-          </button>
-          <button
-            type="button"
-            aria-label="Move later"
-            title="Move after the part below or right of it"
-            disabled={!tools.canStep(1)}
-            onClick={() => tools.onStep(1)}
-            className={tool}
-          >
-            <ArrowDown size={13} />
-          </button>
-          <button type="button" onClick={tools.onSend} aria-label="Copy or move…" title="Copy or move it to another component" className={tool}>
-            <CopyPlus size={13} /> <span className="hidden @4xl:inline">Copy or move…</span>
-          </button>
-        </>
+        <button type="button" onClick={tools.onSend} aria-label="Copy or move…" title="Copy or move it to another component" className={tool}>
+          <CopyPlus size={13} /> <span className="hidden @4xl:inline">Copy or move…</span>
+        </button>
       )}
       {tools.onGroup && (
         <button

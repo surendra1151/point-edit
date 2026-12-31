@@ -51,11 +51,11 @@ type Status =
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const quiet = "rounded px-2 py-1 text-[11px] font-semibold hover:bg-white/10";
-const solid = "rounded bg-amber-400 px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-amber-300 disabled:opacity-40";
+const solid = "rounded bg-white px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-40";
 
 /** A quiet square icon button for the header. */
 const icon =
-  "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/55 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/60";
+  "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/55 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
 
 export default function CodeEditor({ target, onClose, onSaved }: Props) {
   const holder = useRef<HTMLDivElement | null>(null);
@@ -395,7 +395,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
           : "right-4 top-4 bottom-32 max-w-[calc(100vw-2rem)] rounded-2xl shadow-[0_24px_64px_-16px_rgba(0,0,0,0.7)] ring-1 ring-white/10"
       }`}
       // Full screen sits above the rest of Dev Mode, command bar included.
-      style={{ zIndex: POINT_EDIT.zIndex + (full ? 3 : 1), width: full ? undefined : editorWidth() }}
+      style={{ zIndex: POINT_EDIT.zIndex + (full ? 3 : 1), width: full ? undefined : `var(--pe-right, ${editorWidth()}px)` }}
       // Esc back to the side panel. In the code, Esc first lets Tab leave the text (as always), so it takes two.
       onKeyDown={(e) => {
         if (!full || e.key !== "Escape") return;
@@ -422,12 +422,12 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
           <p className="flex items-center gap-1.5 truncate text-[13px] font-semibold tracking-tight">
             <span className="truncate">{file?.draft?.name ?? fileName(label).replace(/\.[jt]sx$/, "")}</span>
             {file?.draft && (
-              <span className="shrink-0 rounded-full bg-amber-400/15 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-amber-200">
+              <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-white">
                 Draft
               </span>
             )}
             {dirty && (
-              <span role="img" aria-label="Unsaved" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+              <span role="img" aria-label="Unsaved" title="Unsaved changes" className="h-1.5 w-1.5 shrink-0 rounded-full bg-white" />
             )}
           </p>
           <p className="truncate font-mono text-[10.5px] text-white/55" title={label}>
@@ -480,7 +480,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
           aria-label={full ? "Exit full screen" : "Full screen"}
           title={full ? "Exit full screen (Esc)" : "Full screen"}
           onClick={() => setFull(!full)}
-          className={full ? `${icon} bg-amber-400/15 text-amber-300 hover:bg-amber-400/25 hover:text-amber-200` : icon}
+          className={full ? `${icon} bg-white/15 text-white hover:bg-white/25 hover:text-white/80` : icon}
         >
           {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
         </button>
@@ -496,7 +496,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
       </header>
 
       {elsewhere && (
-        <p className="flex items-center gap-2 bg-sky-400/10 px-3 py-1.5 text-[11px] text-sky-100">
+        <p className="flex items-center gap-2 bg-white/10 px-3 py-1.5 text-[11px] text-white/80">
           <span className="flex-1">
             You selected {component} in {fileName(path)}. Save or discard these edits to open it.
           </span>
@@ -521,7 +521,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
           </div>
         ) : status.is === "conflict" ? (
           <div className="flex flex-wrap items-center gap-2">
-            <TriangleAlert size={14} className="text-amber-300" />
+            <TriangleAlert size={14} className="text-white" />
             <span className="min-w-40 flex-1">This file changed since you opened it. Saving yours replaces that change.</span>
             <button type="button" className={quiet} onClick={() => void discard()}>
               Load the new one
@@ -533,7 +533,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
         ) : (
           <>
             {status.is === "problems" && (
-              <ul aria-label="Problems" className="mb-2 max-h-32 space-y-1 overflow-auto">
+              <ul aria-label="Problems" className="mb-2 max-h-32 space-y-1 overflow-auto [scrollbar-color:#ffffff40_transparent]">
                 {status.problems.map((p, i) => (
                   <li key={i}>
                     <button
@@ -560,7 +560,7 @@ export default function CodeEditor({ target, onClose, onSaved }: Props) {
                   </span>
                 )}
                 {status.is === "saved" && (
-                  <span className="text-emerald-300">
+                  <span className="text-white">
                     ✓ Saved{status.ignored ? ` with ${status.ignored} ${status.ignored === 1 ? "problem" : "problems"}` : ""}
                   </span>
                 )}

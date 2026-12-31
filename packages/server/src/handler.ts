@@ -102,6 +102,8 @@ type ChatResult = { ok: true; content: string; truncated?: boolean } | { ok: fal
 
 const exhausted = { ok: false, status: 409, error: "Component model call limit reached. No preview was approved." } as const;
 const expired = { ok: false, status: 409, error: "Component model deadline reached. No preview was approved." } as const;
+/** Payment required: the account behind the key has nothing left. */
+const NO_CREDIT = 402;
 const PASSING = new Set([500, 502, 503, 504, 529]);
 
 /**
@@ -153,8 +155,12 @@ export async function chat(
       return result;
     }
     const { status, error, retry } = result;
-    if (!retry && ![408, 429, 502, 504].includes(status)) return result;
-    recordFailure(h, status, result.retryAfter ?? 0, waits[0] ?? 500);
+    if (!retry && ![408, 429, 502, 504, NO_CREDIT].includes(status)) return result;
+    if (status === NO_CREDIT) {
+      // The next model takes over for a while. Without one, the next try asks again: credit may have been added.
+      if (!config.remaining?.length) return result;
+      recordFailure(h, status, 60_000, 0);
+    } else recordFailure(h, status, result.retryAfter ?? 0, waits[0] ?? 500);
     if (advance(config)) {
       attempt = -1;
       continue;
@@ -210,6 +216,9 @@ async function chatOnce(
       const reasoning = (body.reasoning_effort !== undefined || body.thinking !== undefined) && [400, 422].includes(res.status) && /reasoning|think|effort/i.test(json?.error?.message ?? "");
       const detail = res.status === 503 ? "Service Unavailable" : "temporarily unavailable";
       if (res.status === 401) return { ok: false, status: 401, error: "The provider rejected the API key." };
+      // Some answer 429 for this too, but waiting doesn't help.
+      if (res.status === NO_CREDIT || (res.status === 429 && /insufficient_quota|credit|billing/i.test(`${json?.error?.code ?? ""} ${json?.error?.type ?? ""} ${json?.error?.message ?? ""}`)))
+        return { ok: false, status: NO_CREDIT, error: `The AI account for ${config.model} has no credits left. Add credits with its provider, or set up another model.` };
       if (res.status === 429) return { ok: false, status: 429, retryAfter, error: "Rate limit reached. Try again in a minute." };
       if (PASSING.has(res.status))
         return { ok: false, status: res.status, retryAfter, error: `The AI provider is unavailable (${res.status}: ${detail}).`, retry: true };

@@ -26,7 +26,7 @@ export function DeleteDialog({ name, text, file, onDelete, onKeepFile, onClose }
           {file && (
             <>
               {" "}
-              <code className="break-words font-mono text-amber-200">{file}</code>
+              <code className="break-words font-mono text-white">{file}</code>
             </>
           )}
         </p>

@@ -382,7 +382,43 @@ export function drawSnapshot(host: HTMLElement, el: Element, maxWidth: number, m
     const { scrollLeft: left, scrollTop: top } = source;
     if (left || top) copies[i].scrollTo?.({ left, top, behavior: "instant" });
   });
+  matchPinned(box, scale, sources, copies, rect.height / height);
   return "ok";
+}
+
+/**
+ * What stays put while the page scrolls goes by the window there, and here by
+ * the copy, which is as long as the whole page. It's drawn where the page has
+ * it, so what's measured there is where it shows.
+ */
+function matchPinned(box: HTMLElement, scale: number, sources: Element[], copies: Element[], stretch: number) {
+  const shown = (box.getBoundingClientRect().width / box.offsetWidth) * scale;
+  if (!Number.isFinite(shown) || shown <= 0) return;
+  const [from, to] = [sources[0].getBoundingClientRect(), copies[0].getBoundingClientRect()];
+  sources.forEach((source, i) => {
+    const copy = copies[i] as HTMLElement;
+    if (!i || !copy.style) return;
+    const { position, translate } = getComputedStyle(source);
+    if (position !== "fixed" && position !== "sticky") return;
+    const there = source.getBoundingClientRect();
+    if (!there.width || !there.height) return;
+    const put = (name: string, px: number) => copy.style.setProperty(name, `${px}px`, "important");
+    if (position === "fixed") {
+      const { offsetWidth: w, offsetHeight: h } = source as HTMLElement;
+      if (w && h && (Math.abs(copy.offsetWidth - w) > 1 || Math.abs(copy.offsetHeight - h) > 1)) {
+        copy.style.setProperty("box-sizing", "border-box", "important");
+        for (const [name, px] of [["width", w], ["height", h]] as const) put(name, px);
+      }
+    }
+    const here = copy.getBoundingClientRect();
+    const dx = (there.left - from.left) / stretch - (here.left - to.left) / shown;
+    const dy = (there.top - from.top) / stretch - (here.top - to.top) / shown;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    const [x = 0, y = 0] = translate && /^-?[\d.]+px/.test(translate) ? translate.split(" ").map(parseFloat) : [];
+    // A share of its own size isn't known in pixels: leave it as drawn.
+    if (/%/.test(translate)) return;
+    copy.style.setProperty("translate", `${x + dx}px ${y + dy}px`, "important");
+  });
 }
 
 /**

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { AppScreens, Step } from "@point-edit/core";
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDown, ArrowRight, Square, SquareDashed, X } from "lucide-react";
+import { AlignCenter, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal, AlignStartVertical, ArrowDown, ArrowRight, Square, SquareDashed, StretchHorizontal, StretchVertical, X } from "lucide-react";
 import { taggedAt } from "./elements";
 import { lookAt, looksDiffer, sameLook, setLook, SLOTS, type Kind } from "./look";
 import { box, heading } from "./SettingsPanel";
@@ -103,7 +103,7 @@ export default function LayoutPanel({ el, screens, here, only, all, onLook, onSe
       <div className="flex items-start gap-2">
         <span className="w-20 shrink-0 pt-1 text-xs text-white/70">
           {name}
-          {!only && goesTo(kind) && <span className="block text-[10px] text-sky-300">{here!.name} only</span>}
+          {!only && goesTo(kind) && <span className="block text-[10px] text-white/80">{here!.name} only</span>}
         </span>
         <div className="min-w-0 flex-1">{controls}</div>
       </div>
@@ -172,6 +172,7 @@ export default function LayoutPanel({ el, screens, here, only, all, onLook, onSe
   const wide = flex ? [...el.children].filter((c) => ownClasses(c).some((w) => /(?:^|:)(?:w-(?!auto)|basis-|flex-1|grow)/.test(w))).length : 0;
   const parts = wide === 1 ? "1 part inside has" : `${wide} parts inside have`;
   const direction = now("direction")[0] ?? style.flexDirection.replace("column", "col");
+  const [Start, Center, End, Stretch] = flex && direction.startsWith("col") ? [AlignStartVertical, AlignCenterVertical, AlignEndVertical, StretchHorizontal] : [AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, StretchVertical];
   const columns = now("columns")[0];
   const count = style.gridTemplateColumns.split(" ").filter(Boolean).length;
   const align = (now("align")[0] ?? style.textAlign).replace("start", "left").replace("end", "right");
@@ -192,7 +193,10 @@ export default function LayoutPanel({ el, screens, here, only, all, onLook, onSe
                 const label = each ? SIDE[sides[0]] : across ? "Left and right" : "Top and bottom";
                 return (
                   <label key={sides.join("")} className="block text-[10px] text-white/50">
-                    {label}
+                    <span className="flex items-center gap-1">
+                      <SideIcon sides={sides} />
+                      {label}
+                    </span>
                     {select(kind, sides.map((s) => kind[0] + s), `${name}, ${label.toLowerCase()}`, drawn(kind, sides[0]), { auto: kind === "margin", off: kind === "margin" && screens.old && byParent[across ? "x" : "y"] })}
                   </label>
                 );
@@ -203,7 +207,7 @@ export default function LayoutPanel({ el, screens, here, only, all, onLook, onSe
           kind === "margin" && (byParent.x || byParent.y) && (
             <p className="mt-1 text-[11px] text-white/60">
               Some of the space around it comes from the box it's in.{" "}
-              <button type="button" onClick={() => onSelect(parent!)} className="text-sky-300 hover:underline">
+              <button type="button" onClick={() => onSelect(parent!)} className="text-white/80 hover:underline">
                 Select that box
               </button>
             </p>
@@ -240,7 +244,7 @@ export default function LayoutPanel({ el, screens, here, only, all, onLook, onSe
         row(
           "items",
           "Align items",
-          choice("items", "items", [["start", "Start"], ["center", "Center"], ["end", "End"], ["stretch", "Stretch"]], now("items")[0] ?? style.alignItems.replace("normal", "stretch").replace("flex-", "")),
+          choice("items", "items", [["start", "Start", <Start key="i" size={13} />], ["center", "Center", <Center key="i" size={13} />], ["end", "End", <End key="i" size={13} />], ["stretch", "Stretch", <Stretch key="i" size={13} />]], now("items")[0] ?? style.alignItems.replace("normal", "stretch").replace("flex-", "")),
         )}
       {(flex || grid) &&
         row(
@@ -273,6 +277,16 @@ export default function LayoutPanel({ el, screens, here, only, all, onLook, onSe
     </section>
   );
 }
+
+/** A box with the sides a value is for drawn strong. */
+const SideIcon = ({ sides }: { sides: string[] }) => (
+  <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" aria-hidden="true">
+    <rect x="1" y="1" width="9" height="9" opacity="0.3" />
+    {sides.map((s) => (
+      <path key={s} d={{ t: "M0 1h11", b: "M0 10h11", l: "M1 0v11", r: "M10 0v11" }[s]} stroke="#fff" strokeWidth="1.6" />
+    ))}
+  </svg>
+);
 
 /** Two values, or one for each side: always when they aren't in pairs. */
 function Sides({ name, uneven, children }: { name: string; uneven: boolean; children: (each: boolean, toggle: ReactNode) => ReactNode }) {

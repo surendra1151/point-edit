@@ -63,6 +63,35 @@ describe("the project's way of doing a job", () => {
   });
 });
 
+describe("more that is laborious to build", () => {
+  beforeEach(() => {
+    for (const name of ["Accordion", "Tooltip", "Dialog", "Drawer", "Breadcrumb"]) write(`src/ui/${name.toLowerCase()}.tsx`, `export function ${name}({ children }: { children: string }) {\n  return <div>{children}</div>;\n}\n`);
+  });
+  it.each([
+    ['<details><summary>A</summary></details>', "accordion", "Accordion"],
+    ['<span role="tooltip">A</span>', "tooltip", "Tooltip"],
+    ['<nav aria-label="Breadcrumb"><ol /></nav>', "breadcrumb", "Breadcrumb"],
+  ])("%s: the project has its own, though it's not used yet", (body, what, name) =>
+    expect(team(body)).toEqual([`Line 3 adds a hand-built ${what}. The project has its own \`${name}\`.`]));
+  it("names the one that was asked for first", () => {
+    expect(team('<div role="dialog">A</div>', { request: "a drawer with filters" })![0]).toContain("its own `Drawer` or `Dialog`");
+  });
+  it("is fine by hand where there's none", () => {
+    expect(team('<input type="range" /><nav aria-label="Main" /><p role="status" />')).toEqual([]);
+  });
+});
+
+describe("a loading placeholder", () => {
+  const row = '<div className="h-4 animate-pulse rounded" />';
+  beforeEach(() => write("src/ui/skeleton.tsx", `export function Skeleton({ className }: { className?: string }) {\n  return <div className={className} />;\n}\n`));
+  it("drawn by hand is noticed where the project has one", () => {
+    expect(team(`<p aria-label="Loading">${row}</p>`, { request: "a placeholder while the list loads" })?.[0]).toContain("The project has its own `Skeleton`");
+  });
+  it("isn't a dot that pulses to say it's live", () => {
+    expect(team(`<p>Live${row}</p>`, { request: "show it is live" })).toEqual([]);
+  });
+});
+
 describe("what is left alone", () => {
   it.each([
     ["what was there, however it looks now", '<button type="button" className="big">Leave</button>', { before: page("Team", PLAIN) }],

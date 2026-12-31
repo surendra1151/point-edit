@@ -19,7 +19,7 @@ export { suggestCodeChange, writeCodeChange, checkSyntax, CODE_SYSTEM_PROMPT } f
 export { runChecks, type Check } from "./code/checks.js";
 export { gatherCodeContext } from "./code/context.js";
 export { applyEdits } from "./code/edits.js";
-export { PATTERNS, patternFor } from "./code/patterns.js";
+export { PATTERNS, patternFor, patternsFor } from "./code/patterns.js";
 export { reviewChange, REVIEW_SYSTEM_PROMPT } from "./code/review.js";
 export { createComposeService, draftDir, DRAFT_SYSTEM_PROMPT } from "./compose/service.js";
 export { readTurn } from "./compose/chat.js";

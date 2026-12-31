@@ -17,12 +17,12 @@ const TOKEN =
   /(\/\/.*$|\/\*.*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(<\/?[A-Za-z][\w.]*|\/?>)|\b(import|export|default|from|function|return|const|let|var|if|else|for|while|type|interface|extends|new|async|await|true|false|null|undefined|as)\b|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w-]*)(?==)/g;
 
 const COLORS = [
-  "text-white/55 italic",
-  "text-emerald-300",
-  "text-sky-300",
-  "text-fuchsia-300",
-  "text-amber-200",
-  "text-violet-200",
+  "text-white/45 italic",
+  "text-white/65",
+  "text-white",
+  "font-semibold text-white",
+  "text-white/80",
+  "text-white/55",
 ];
 
 function colour(line: string): React.ReactNode[] {
@@ -104,7 +104,7 @@ export default function CodeView({ source, onEdit }: { source: SourceLocation; o
           <button
             type="button"
             onClick={onEdit}
-            className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-400 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-black hover:bg-amber-300"
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-1.5 py-0.5 font-sans text-[11px] font-semibold text-black hover:bg-neutral-200"
           >
             <Pencil size={11} /> Edit
           </button>
@@ -116,7 +116,7 @@ export default function CodeView({ source, onEdit }: { source: SourceLocation; o
         role="group"
         aria-label="Code"
         onDoubleClick={onEdit}
-        className="relative max-h-72 overflow-auto py-1 font-mono text-[11px] leading-[1.55] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber-400"
+        className="relative max-h-72 overflow-auto [scrollbar-color:#ffffff40_transparent] py-1 font-mono text-[11px] leading-[1.55] outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white"
       >
         {view.lines.map((text, i) => {
           const n = view.start + i;
@@ -127,7 +127,7 @@ export default function CodeView({ source, onEdit }: { source: SourceLocation; o
               key={n}
               ref={first ? marked : undefined}
               data-marked={on || undefined}
-              className={`flex w-max min-w-full pr-3 ${on ? "border-l-2 border-amber-400 bg-amber-400/10" : "border-l-2 border-transparent"}`}
+              className={`flex w-max min-w-full pr-3 ${on ? "border-l-2 border-white bg-white/10" : "border-l-2 border-transparent"}`}
             >
               <span
                 className="sticky left-0 shrink-0 select-none bg-neutral-950 px-2 text-right text-white/55"

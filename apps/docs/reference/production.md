@@ -18,7 +18,7 @@ No results means there are no marks.
 For a private staging or review site:
 
 ```ts
-pointEdit({ production: true })
+pointEdit({ enabled: true, production: true })
 ```
 
 There, people can inspect and preview changes, but nothing can be written to your files. AI is off until you add [an endpoint](/reference/ai-handler).

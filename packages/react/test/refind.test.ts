@@ -21,3 +21,15 @@ describe("finding a drop's element again", () => {
     expect(find()).toBeNull();
   });
 });
+
+it("finds a part that traded places, when its old element shows the other one now", () => {
+  document.body.innerHTML = `<button data-pe-id="A.tsx:1:1:A">One</button><button data-pe-id="A.tsx:2:1:A">Two</button>`;
+  const [a, b] = document.querySelectorAll("button");
+  const find = refind(b);
+  [a.textContent, b.textContent] = ["Two", "One"];
+  expect(find()).toBe(a);
+  // Its own words changed, and nothing else has the old ones: it's still that one.
+  const again = refind(a);
+  a.textContent = "Three";
+  expect(again()).toBe(a);
+});

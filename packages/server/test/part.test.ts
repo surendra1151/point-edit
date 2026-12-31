@@ -79,7 +79,7 @@ describe("resizing", () => {
       codeOf(run(wrap('    <p className="w-full p-2">x</p>'), "<p", { ...size, add: [...size.add], remove: [...size.remove] })),
     ).toBe(wrap('    <p className="p-2 w-60">x</p>'));
     expect(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add: ["w-60", "fixed"], remove: [] })).toMatchObject({ error: expect.stringContaining("`fixed`") });
-    for (const add of [["max-md:w-60"], ["md:max-lg:hidden"], ["max-md:max-w-none", "max-md:flex-none"], ["md:w-[calc(100%-2rem)]", "2xl:basis-1/2"]])
+    for (const add of [["!hidden"], ["max-md:w-60"], ["md:max-lg:hidden"], ["max-md:max-w-none", "max-md:flex-none"], ["md:w-[calc(100%-2rem)]", "2xl:basis-1/2"]])
       expect(codeOf(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add, remove: [] }))).toBe(wrap(`    <p className="p-2 ${add.join(" ")}">x</p>`));
     for (const odd of ['w-1" onClick="', "w-${x}", "max-md:w-1 p-9", "a:b:c:w-1", "w-{1}"]) expect(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add: [odd], remove: [] })).toHaveProperty("error");
     expect(run(wrap("    <p className={title}>x</p>"), "<p", { do: "size", add: ["w-60"], remove: [] })).toMatchObject({

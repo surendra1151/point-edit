@@ -36,7 +36,7 @@ export function StartAgent({ agent, waiting }: { agent: AgentActions; waiting: n
               type="button"
               disabled={!here}
               onClick={() => agent.onStart(name)}
-              className="inline-flex items-center gap-1.5 rounded border border-violet-300/40 px-2.5 py-1 text-xs text-violet-100 hover:bg-violet-400/10 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded border border-white/40 px-2.5 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-50"
             >
               <Bot size={12} /> {AGENT_LABELS[name]}
               {!here && " (not installed)"}
@@ -62,7 +62,7 @@ export function RunStatus({ agent, run }: { agent: AgentActions; run: AgentRun }
     return (
       <section aria-label="Agent" className="border-b border-white/10 px-4 py-3 text-xs">
         <div className="flex items-center gap-2">
-          <Loader2 size={13} className="shrink-0 animate-spin text-violet-200" />
+          <Loader2 size={13} className="shrink-0 animate-spin text-white/80" />
           <p role="status" className="min-w-0 flex-1 truncate">
             <span className="font-semibold text-white/90">{label}</span> <span className="text-white/60">{run.step}</span>
           </p>
@@ -78,7 +78,7 @@ export function RunStatus({ agent, run }: { agent: AgentActions; run: AgentRun }
   return (
     <section aria-label="Agent" className="border-b border-white/10 px-4 py-3 text-xs">
       <div className="flex items-start gap-2" role="status">
-        {good ? <CheckCircle2 size={15} className="mt-px shrink-0 text-emerald-300" /> : <CircleAlert size={15} className="mt-px shrink-0 text-amber-300" />}
+        {good ? <CheckCircle2 size={15} className="mt-px shrink-0 text-white" /> : <CircleAlert size={15} className="mt-px shrink-0 text-amber-300" />}
         <div className="min-w-0 flex-1">
           <p className="font-semibold text-white/90">
             {run.files.length ? `${label} changed ${count}` : run.state === "done" ? `${label} changed nothing` : `${label} didn't finish`}
@@ -100,9 +100,9 @@ export function RunStatus({ agent, run }: { agent: AgentActions; run: AgentRun }
                 className="flex w-full items-center gap-1.5 text-left font-mono text-[11px] text-white/80 hover:text-white"
               >
                 {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                <FileCode2 size={12} className="text-sky-300" />
+                <FileCode2 size={12} className="text-white/80" />
                 <span className="min-w-0 flex-1 truncate">{f.file}</span>
-                <span className="text-emerald-300">+{f.additions}</span>
+                <span className="text-white">+{f.additions}</span>
                 <span className="text-red-300">−{f.deletions}</span>
               </button>
               {expanded && (

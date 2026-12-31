@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronLeft, FilePlus2, MoreHorizontal, Search } from "lucide-react";
 import type { AppPage, AppPages, NewPage } from "@point-edit/core";
 import { ask } from "../editing";
 import { Dialog, dialogButton } from "./Dialog";
+import { PanelTitle } from "./LeftPanel";
 import { itemAddress, ItemFields, type ItemChoice } from "./ItemFields";
 import { field, label } from "./pageFields";
 import { filled, pageNow, pathFor, seenValues } from "./pageMoves";
@@ -17,11 +19,13 @@ type Props = {
   /** `address` is the one to open: with an item in it, when the page is for many. */
   onMake: (page: NewPage, path: string, address: string) => void;
   onChange: (page: AppPage, ask: PageAsk, app: AppPages) => void;
-  onClose: () => void;
+  /** Where its questions show, over everything. */
+  over: Element;
+  onFold: () => void;
 };
 
 /** The app's pages: open one, or add one. */
-export function PagesDialog({ unsaved, canAdd, canDelete, onOpen, onMake, onChange, onClose }: Props) {
+export function PagesPanel({ unsaved, canAdd, canDelete, onOpen, onMake, onChange, over, onFold }: Props) {
   const [app, setApp] = useState<AppPages | string | null>(null);
   const [adding, setAdding] = useState(false);
   const [asked, setAsked] = useState<AppPage | null>(null);
@@ -31,12 +35,21 @@ export function PagesDialog({ unsaved, canAdd, canDelete, onOpen, onMake, onChan
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   useEffect(() => {
     let on = true;
-    void ask({ action: "pages" }).then((r) => on && setApp(!r.ok ? r.error : r.action === "pages" ? r : "Unexpected answer from the dev server."));
+    const read = () => void ask({ action: "pages" }).then((r) => on && setApp(!r.ok ? r.error : r.action === "pages" ? r : "Unexpected answer from the dev server."));
+    read();
+    window.addEventListener("pe:written", read);
     return () => {
       on = false;
+      window.removeEventListener("pe:written", read);
     };
   }, []);
-  const back = adding || asked || about || leaving;
+  const close = () => {
+    setAdding(false);
+    setAsked(null);
+    setAbout(null);
+    setJob(null);
+    setLeaving(null);
+  };
   const deleting = about && job === "delete";
   const open = (page: AppPage, values: Record<string, string> = {}) => {
     if (typeof app !== "object" || !app) return;
@@ -46,61 +59,96 @@ export function PagesDialog({ unsaved, canAdd, canDelete, onOpen, onMake, onChan
     if (unsaved) setLeaving(() => go);
     else go();
   };
-  return (
+  const question = typeof app === "object" && app && (adding || asked || about || leaving) ? (
     <Dialog
-      title={leaving ? "Leave this page?" : adding ? "New page" : asked ? asked.address : about ? (job === "delete" ? `Delete ${about.address}?` : job ? `${job === "address" ? "Address" : "Browser tab title"} of ${about.address}` : about.address) : "Pages"}
+      title={leaving ? "Leave this page?" : adding ? "New page" : asked ? asked.address : about ? (job === "delete" ? `Delete ${about.address}?` : job ? `${job === "address" ? "Address" : "Browser tab title"} of ${about.address}` : about.address) : ""}
       border={leaving ? "border-amber-400/50" : deleting ? "border-red-500/60" : "border-white/20"}
       role={leaving || deleting ? "alertdialog" : "dialog"}
       step={`${typeof app}${Boolean(leaving)}${adding}${asked?.address}${about?.address}${job}`}
-      onClose={onClose}
+      onClose={close}
     >
-      {app === null ? (
-        <p id="pe-dialog-text" role="status" className="mt-2 text-white/60">
-          Reading the app's routes…
-        </p>
-      ) : typeof app === "string" ? (
-        <p id="pe-dialog-text" role="alert" className="mt-2 text-amber-200">
-          {app}
-        </p>
-      ) : leaving ? (
+      {leaving ? (
         <p id="pe-dialog-text" className="mt-2 text-white/75">
           {unsaved === 1 ? "A change you made isn't" : `${unsaved} changes you made aren't`} in the code yet. Opening another page drops {unsaved === 1 ? "it" : "them"}, and this action cannot be undone.
         </p>
       ) : adding ? (
-        <Add app={app} unsaved={unsaved} onMake={onMake} />
+        <Add
+          app={app}
+          unsaved={unsaved}
+          onMake={(...made) => {
+            close();
+            onMake(...made);
+          }}
+        />
       ) : asked ? (
         <Which page={asked} app={app} onOpen={(values) => open(asked, values)} />
-      ) : about ? (
-        <PageOptions page={about} app={app} job={job} unsaved={unsaved} canDelete={canDelete} onPick={setJob} onAsk={(a) => onChange(about, a, app)} />
       ) : (
-        <List app={app} onOpen={open} onOptions={canAdd ? setAbout : undefined} />
+        about && (
+          <PageOptions
+            page={about}
+            app={app}
+            job={job}
+            unsaved={unsaved}
+            canDelete={canDelete}
+            onPick={setJob}
+            onAsk={(a) => {
+              close();
+              onChange(about, a, app);
+            }}
+          />
+        )
       )}
       <div className="mt-3 flex items-center gap-2">
-        {back && (
-          <button type="button" onClick={() => (leaving ? setLeaving(null) : job ? setJob(null) : (setAdding(false), setAsked(null), setAbout(null)))} className={`${dialogButton} mr-auto inline-flex items-center gap-1 text-white/70 hover:bg-white/10`}>
+        {(job || (leaving && asked)) && (
+          <button type="button" onClick={() => (leaving ? setLeaving(null) : setJob(null))} className={`${dialogButton} mr-auto inline-flex items-center gap-1 text-white/70 hover:bg-white/10`}>
             <ChevronLeft size={12} /> Back
           </button>
         )}
-        {!back && typeof app === "object" && app && !app.why && canAdd && (
-          <button type="button" onClick={() => setAdding(true)} className={`${dialogButton} mr-auto inline-flex items-center gap-1.5 bg-white/10 hover:bg-white/15`}>
-            <FilePlus2 size={12} /> New page
-          </button>
-        )}
-        <button type="button" onClick={onClose} className={`${dialogButton} ${back ? "" : "ml-auto"} text-white/70 hover:bg-white/10`}>
-          {back ? "Cancel" : "Close"}
+        <button type="button" onClick={close} className={`${dialogButton} ml-auto text-white/70 hover:bg-white/10`}>
+          Cancel
         </button>
         {leaving && (
-          <button type="button" onClick={leaving} className={`${dialogButton} bg-amber-400 text-black hover:bg-amber-300`}>
+          <button
+            type="button"
+            onClick={() => {
+              close();
+              leaving();
+            }}
+            className={`${dialogButton} bg-white text-black hover:bg-neutral-200`}
+          >
             Open it
           </button>
         )}
         {(adding || asked || job) && !leaving && (
-          <button type="submit" form="pe-pages" className={`${dialogButton} ${deleting ? "bg-red-500 text-white hover:bg-red-400" : "bg-amber-400 text-black hover:bg-amber-300"}`}>
+          <button type="submit" form="pe-pages" className={`${dialogButton} ${deleting ? "bg-red-500 text-white hover:bg-red-400" : "bg-white text-black hover:bg-neutral-200"}`}>
             {adding || job ? "See the change" : "Open"}
           </button>
         )}
       </div>
     </Dialog>
+  ) : null;
+  return (
+    <section aria-label="Pages" className="flex min-h-0 flex-1 flex-col p-3">
+      <PanelTitle title="Pages" close="Close pages" onClose={onFold}>
+        {typeof app === "object" && app && !app.why && canAdd && (
+          <button type="button" onClick={() => setAdding(true)} className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15">
+            <FilePlus2 size={12} /> New page
+          </button>
+        )}
+      </PanelTitle>
+      {app === null ? (
+        <p role="status" className="mt-2 text-white/60">
+          Reading the app's routes…
+        </p>
+      ) : typeof app === "string" ? (
+        <p role="alert" className="mt-2 text-amber-200">
+          {app}
+        </p>
+      ) : (
+        <List app={app} onOpen={open} onOptions={canAdd ? setAbout : undefined} />
+      )}
+      {question && createPortal(question, over)}
+    </section>
   );
 }
 
@@ -110,25 +158,25 @@ function List({ app, onOpen, onOptions }: { app: AppPages; onOpen: (page: AppPag
   const here = pageNow(app);
   return (
     <>
-      <p id="pe-dialog-text" className="mt-2 text-white/75">
-        {app.why ?? "Pick a page to open it here."}
-      </p>
+      {app.why && <p className="mt-2 text-white/75">{app.why}</p>}
       {app.pages.length > 0 && (
         <>
-          <label className="mt-3 flex items-center gap-1.5 rounded border border-white/20 bg-neutral-900 px-2 py-1.5">
+          <label className="mt-3 flex items-center gap-1.5 rounded-lg pe-field px-2 py-1.5">
             <Search size={12} className="text-white/55" />
-            <input data-first="" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a page…" aria-label="Find a page" className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-white/40" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a page…" aria-label="Find a page" className="w-full min-w-0 bg-transparent text-xs outline-none placeholder:text-white/40" />
           </label>
-          <ul aria-label="Pages" className="mt-2 max-h-72 space-y-0.5 overflow-y-auto">
+          <ul aria-label="Pages" className="mt-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto [scrollbar-color:#ffffff40_transparent]">
             {found.map((p) => (
               <li key={p.address} className="flex items-center gap-0.5">
-                <button type="button" aria-current={p === here ? "page" : undefined} onClick={() => onOpen(p)} className={`flex min-w-0 flex-1 items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-white/10 ${p === here ? "bg-white/10" : ""}`}>
-                  <span className="min-w-0 truncate font-mono">{p.address}</span>
-                  <span className="min-w-0 flex-1 truncate text-white/55">
-                    {p.name !== p.address && p.name}
+                <button type="button" aria-current={p === here ? "page" : undefined} onClick={() => onOpen(p)} className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left hover:bg-white/10 ${p === here ? "bg-white/15" : ""}`}>
+                  <span className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
+                    {p === here && <span className="shrink-0 text-[10px] text-white/70">Open now</span>}
+                  </span>{" "}
+                  <span className="block truncate font-mono text-[11px] text-white/50">
+                    {p.address}
                     {p.inside.length > 0 && ` in ${p.inside.join(", ")}`}
                   </span>
-                  {p === here && <span className="shrink-0 text-amber-200">Open now</span>}
                 </button>
                 {onOptions && (
                   <button type="button" aria-label={`Options for ${p.address}`} title="Address, tab title, delete" onClick={() => onOptions(p)} className="shrink-0 rounded p-1.5 text-white/55 hover:bg-white/10 hover:text-white">
@@ -201,7 +249,7 @@ function Add({ app, unsaved, onMake }: { app: AppPages; unsaved: number; onMake:
     <form
       id="pe-pages"
       // Its buttons stay in sight above the bar at the bottom.
-      className="-mx-1 max-h-[calc(100dvh-17rem)] overflow-y-auto px-1"
+      className="-mx-1 max-h-[calc(100dvh-17rem)] overflow-y-auto [scrollbar-color:#ffffff40_transparent] px-1"
       onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim() || taken || (start === "item" && (!item || !item.value.trim() || !Object.keys(item.item.shows).length))) return;

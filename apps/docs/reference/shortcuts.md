@@ -7,7 +7,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> where you see <kbd>Cmd</kbd>. Single-k
 | Key | What it does |
 | --- | --- |
 | <kbd>Shift</kbd> + <kbd>D</kbd> | Open or close Dev Mode |
-| <kbd>C</kbd> | Switch between the canvas and the live page |
+| <kbd>C</kbd> | Switch between Edit and Preview |
 | <kbd>Cmd</kbd> + <kbd>K</kbd> | Go to the command bar |
 | <kbd>F</kbd> | Freeze the page |
 | Hold <kbd>V</kbd> | Talk |
@@ -28,15 +28,17 @@ On Windows and Linux, use <kbd>Ctrl</kbd> where you see <kbd>Cmd</kbd>. Single-k
 | <kbd>B</kbd> | Before / after |
 | <kbd>X</kbd> | Discard |
 
-## On the canvas
+## While editing the page
 
 | Key | What it does |
 | --- | --- |
+| <kbd>@</kbd> | List what you can add |
+| <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> | Move the selected part before or after the one next to it |
 | <kbd>Shift</kbd> + <kbd>1</kbd> | Fit everything |
 | <kbd>+</kbd> / <kbd>-</kbd> | Zoom in / out |
-| <kbd>0</kbd> | Fit the component, at full size |
+| <kbd>0</kbd> | Fit the page |
 | Hold <kbd>Space</kbd> | Drag to move around |
-| <kbd>Cmd</kbd> + <kbd>D</kbd> | Duplicate, at full size |
+| <kbd>Cmd</kbd> + <kbd>D</kbd> | Duplicate |
 | <kbd>Cmd</kbd> + <kbd>Z</kbd> | Undo the last edit |
 
 ## In the code editor

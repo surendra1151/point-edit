@@ -39,7 +39,6 @@ A repository admin does this once:
 2. Add `.github/CODEOWNERS`, with your own team names:
 
 ```
-*                      @acme/developers
-.point-edit/design/    @acme/design @acme/developers
-src/theme.css          @acme/design @acme/developers
+*                @acme/developers
+src/theme.css    @acme/design @acme/developers
 ```

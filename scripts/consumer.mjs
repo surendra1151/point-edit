@@ -56,8 +56,8 @@ createRoot(document.getElementById("root")!).render(<button>Consumer</button>);`
   write(
     "vite.config.mjs",
     read("vite.config.mjs").replace(
-      "pointEdit()",
-      'pointEdit({production: mode === "review", tagInProduction: mode === "review"})',
+      "pointEdit({ enabled: true })",
+      'pointEdit({enabled: true, production: mode === "review", tagInProduction: mode === "review"})',
     ),
   );
   run(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.app.json"]);

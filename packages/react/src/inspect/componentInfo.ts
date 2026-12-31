@@ -191,6 +191,15 @@ export function listedIn(el: Element): { root: Element; index: number; key: stri
   return null;
 }
 
+/** Is `el` all that `root` shows: only wrappers in between, with nothing next to it? */
+export function isAllOf(root: Element, el: Element): boolean {
+  for (let at: Element | null = el; at && at !== root; at = at.parentElement) {
+    const parent: Element | null = at.parentElement;
+    if (!parent || Array.from(parent.childNodes).some((n) => n !== at && (n.nodeType === Node.ELEMENT_NODE || (n.nodeType === Node.TEXT_NODE && n.textContent?.trim())))) return false;
+  }
+  return root.contains(el);
+}
+
 /** Short, safe, one-line preview of a prop value. */
 export function previewValue(value: unknown): string {
   if (value === null) return "null";

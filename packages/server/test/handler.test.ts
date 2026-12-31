@@ -184,6 +184,23 @@ describe("bounded model retries", () => {
     expect(api.mock.calls[2][1]?.body).not.toContain("primary");
   });
 
+  it.each([
+    [402, { error: { message: "Your prepayment credits are depleted." } }],
+    [429, { error: { code: "insufficient_quota", message: "You exceeded your current quota." } }],
+  ])("goes on to the next model when the credits ran out (%i)", async (status, body) => {
+    const empty = () => new Response(JSON.stringify(body), { status });
+    const config = { apiKey: "key", model: "first", fallbacks: [{ model: "second" }] };
+    const api = mockFetch(empty(), reply(JSON.stringify(patch)), reply(JSON.stringify(patch)));
+    expect(await suggestPatch(context, config)).toMatchObject({ ok: true });
+    // And isn't asked again right after.
+    expect(await suggestPatch(context, config)).toMatchObject({ ok: true });
+    expect(api.mock.calls.map((_, i) => bodyOf(api, i).model)).toEqual(["first", "second", "second"]);
+    // The only model: said at once, without trying again.
+    const alone = mockFetch(empty());
+    expect(await suggestPatch(context, { apiKey: "key", model: "first" })).toMatchObject({ ok: false, error: expect.stringContaining("no credits left") });
+    expect(alone).toHaveBeenCalledTimes(1);
+  });
+
   it("stops on authentication failures and does not expose the response body", async () => {
     const api = mockFetch(reply("private diagnostic", 401));
     const r = await suggestPatch(context, { apiKey: "key", fallbacks: [{ model: "fallback" }] });

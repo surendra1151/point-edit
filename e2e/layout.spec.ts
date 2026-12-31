@@ -52,7 +52,7 @@ const classes = (code: string) => new RegExp(`${code}[^>]*?className="([^"]*)"`)
 async function open(page: Page, at?: "Phone" | "Tablet") {
   await served(page, ["App.tsx"]);
   await page.goto("/?pointedit");
-  await page.getByRole("button", { name: "Open the whole page" }).click(saved);
+  await page.getByRole("tab", { name: "Page", exact: true }).click(saved);
   await expect(page.locator("[data-screen]")).toBeVisible(saved);
   if (at) {
     await page.getByRole("group", { name: "Screen size" }).getByRole("button", { name: at }).click();
@@ -86,7 +86,7 @@ const PADDING = ["padding-top", "padding-right", "padding-bottom", "padding-left
 
 test("padding changes for the phone only, on the sides that were picked", async ({ page }) => {
   await open(page, "Phone");
-  await pick(page, /section/);
+  await pick(page, /^Section/);
   await sizes(page).getByRole("radio", { name: "Only Phone" }).click();
   // Top and bottom differ already, so there's one for each side.
   await expect(list(page, "Padding, top")).toHaveValue("8");
@@ -98,7 +98,7 @@ test("padding changes for the phone only, on the sides that were picked", async 
   expect(await styles(page, "section", PADDING)).toEqual({ 390: small, 767: small, 768: wide, 1023: wide, 1024: wide, 1400: wide });
   await expect(layout(page).getByRole("list", { name: "padding on each screen" })).toContainText("Phone 32 16 16 4");
   await page.reload();
-  await page.getByRole("button", { name: "Open the whole page" }).or(page.locator("[data-screen]")).first().waitFor(saved);
+  await page.getByRole("tab", { name: "Page", exact: true }).or(page.locator("[data-screen]")).first().waitFor(saved);
   await undo(page);
 });
 
@@ -120,7 +120,7 @@ test("what differs by size changes for the size looked at, until All sizes is pi
 
 test("quick changes add up to the last one, also right after another edit", async ({ page }) => {
   await open(page);
-  await pick(page, /section/);
+  await pick(page, /^Section/);
   const gap = list(page, "Gap");
   await gap.focus();
   for (const step of ["5", "6", "7", "8", "9"]) await gap.selectOption(step);
@@ -134,7 +134,7 @@ test("quick changes add up to the last one, also right after another edit", asyn
 
 test("a row becomes a column, a grid gets other columns, and each can be undone", async ({ page }) => {
   await open(page, "Phone");
-  await pick(page, /section/);
+  await pick(page, /^Section/);
   await sizes(page).getByRole("radio", { name: "Only Phone" }).click();
   await layout(page).getByRole("radio", { name: "Column" }).click();
   await expect.poll(() => classes("<section"), saved).toBe("border flex gap-4 max-md:flex-col p-4 pt-8");
@@ -142,12 +142,12 @@ test("a row becomes a column, a grid gets other columns, and each can be undone"
   expect(await styles(page, "section", ["flex-direction"], [390, 767, 768])).toEqual({ 390: "column", 767: "column", 768: "row" });
   await undo(page);
 
-  await pick(page, /^ul/);
+  await pick(page, /^List/);
   await list(page, "Number of columns").selectOption("1");
   await expect.poll(() => classes("<ul"), saved).toMatch(/grid-cols-1/);
   await undo(page);
   // For every size it takes the place of the one that's there.
-  await pick(page, /section/);
+  await pick(page, /^Section/);
   await layout(page).getByRole("radio", { name: "Right" }).click();
   await expect.poll(() => classes("<section"), saved).toMatch(/text-right/);
 });
@@ -186,10 +186,12 @@ test("a draft's part changes the same way", async ({ page }) => {
   try {
     await post({ action: "element", element: { kind: "heading", className: "text-2xl" }, target: { draftId: draft.id }, position: "inside-end" });
     await page.reload();
+    // Drafts are with the cards.
+    await page.getByRole("tab", { name: "Components" }).click();
     await page.getByRole("button", { name: `Open ${name} full size` }).click();
     await expect(page.getByRole("region", { name: `Draft ${name}, full size` }).locator("[data-frame] h2").first()).toBeVisible(saved);
     if (!(await page.getByRole("region", { name: "Layers" }).isVisible())) await page.getByRole("button", { name: "Layers", exact: true }).click();
-    await pick(page, /h2/);
+    await pick(page, /^Heading/);
     // One after the other: a draft is drawn anew each time.
     await list(page, "Text size").selectOption("4xl");
     await list(page, "Padding, left and right").selectOption("8");

@@ -1,13 +1,16 @@
+import { Widen } from "./panels";
+import { inkBox } from "../ink";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FilePlus2, Link2, Loader2, Maximize2, Plus, Share2, Sparkles, Trash2, X } from "lucide-react";
-import type {
-  ComposeEnd,
-  ComposeRequest,
-  ComposeResponse,
-  Draft,
-  DraftStatus,
-  PlacePosition,
-  WireBehaviour,
+import { Component, FilePlus2, Link2, Loader2, Maximize2, Plus, Share2, Sparkles, Trash2, X } from "lucide-react";
+import {
+  draftTitle,
+  type ComposeEnd,
+  type ComposeRequest,
+  type ComposeResponse,
+  type Draft,
+  type DraftStatus,
+  type PlacePosition,
+  type WireBehaviour,
 } from "@point-edit/core";
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { Checklist } from "../CodeChangeCard";
@@ -15,10 +18,12 @@ import DraftPreview, { FRAME_W } from "./DraftPreview";
 import { sourceOf } from "../../inspect/componentInfo";
 import type { DropResolver } from "../FocusView";
 import { isTyping, onKeyDown } from "../../inspect/events";
-import { partAt, type Insertion } from "./elements";
+import { LEAF, partAt, type Insertion } from "./elements";
 import { dropAt, type DropOptions } from "./free";
-import { ResizeHandles, TextEdit, wordsAt, type Words } from "./EditLayer";
-import { MOVE_IS_OFF, MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
+import { asSent } from "../../inspect/versions";
+import { ResizeHandles, TextEdit, useFresh, wordsAt, type Words } from "./EditLayer";
+import { AddMarks, useAddHere } from "./AddHere";
+import { MoveChip, PartToolbar, usePartDrag, type PartDrop, type PartTools } from "./parts";
 import { InsertionMark } from "./Palette";
 import { Blocked, boxModel, BoxGuides, BoxNumbers, useFit, useKept, type DropCheck } from "./guides";
 import { emptyIn, unlocked } from "./layers";
@@ -42,21 +47,19 @@ export async function compose(body: ComposeRequest): Promise<ComposeResponse> {
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: asSent(body),
     });
-    return (
-      ((await res.json().catch(() => null)) as ComposeResponse | null) ?? {
-        ok: false,
-        error: `The dev server answered ${res.status}.`,
-      }
-    );
+    const r = (await res.json().catch(() => null)) as ComposeResponse | null;
+    // The page has a newer version than the server, which keeps the one it started with.
+    if (r && !r.ok && r.error === "Unknown action.") return { ok: false, error: "The dev server is still on an older version. Stop it, start it again, then reload this page." };
+    return r ?? { ok: false, error: `The dev server answered ${res.status}.` };
   } catch {
     return { ok: false, error: "Couldn't reach the dev server." };
   }
 }
 
 /** A link's end with a name to show. */
-export type End = ComposeEnd & { label: string; draft?: boolean; element?: boolean };
+export type End = ComposeEnd & { label: string; draft?: boolean; element?: boolean; /** Only placed, never wired: a draft of one element. */ plain?: boolean };
 
 export type DraftEntry = Draft & { revision: number };
 
@@ -82,9 +85,17 @@ export function useDrafts(version = 0) {
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [load]);
+  // An element is reusable once its file is written, and not when that's taken back.
+  const elements = drafts.some((d) => d.element);
+  useEffect(() => {
+    if (!elements) return;
+    const again = (e: Event) => (e as CustomEvent).detail !== "draft" && load();
+    window.addEventListener("pe:written", again);
+    return () => window.removeEventListener("pe:written", again);
+  }, [elements, load]);
   const upsert = useCallback((draft: Draft) => {
     // The inspector's code view reads the file again.
-    window.dispatchEvent(new Event("pe:written"));
+    window.dispatchEvent(new CustomEvent("pe:written", { detail: "draft" }));
     setDrafts((list) => {
       const old = list.find((d) => d.id === draft.id);
       const entry: DraftEntry = { ...draft, revision: Date.now() };
@@ -99,9 +110,9 @@ export function useDrafts(version = 0) {
 export const button = "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold";
 
 const STATUS: Record<DraftStatus, { label: string; look: string }> = {
-  draft: { label: "Draft", look: "bg-amber-400/20 text-amber-200" },
-  review: { label: "In review", look: "bg-sky-400/20 text-sky-200" },
-  approved: { label: "Approved", look: "bg-emerald-400/20 text-emerald-200" },
+  draft: { label: "Draft", look: "bg-white/20 text-white" },
+  review: { label: "In review", look: "bg-white/20 text-white/80" },
+  approved: { label: "Approved", look: "bg-white/20 text-white" },
 };
 
 type DraftCardProps = {
@@ -118,8 +129,16 @@ type DraftCardProps = {
   onLinkTo: (target: End) => void;
   /** Missing in the Elements view: there are no component cards to link to. */
   onStartDrag?: (e: React.PointerEvent) => void;
+  /** Pressed on its title, to put the card somewhere else on the board. */
+  onGrab: (e: React.PointerEvent) => void;
   onOpen: () => void;
+  /** For an element: picks where on the page it goes. */
+  onAddTo?: (e: React.MouseEvent) => void;
+  /** Makes an element a component of the project, once. */
+  onSave?: () => void;
 };
+
+const SAVE = "Gives it a file of its own: change it once, and it changes everywhere it's used";
 
 export function DraftCard({
   draft,
@@ -133,8 +152,12 @@ export function DraftCard({
   onCreate,
   onLinkTo,
   onStartDrag,
+  onGrab,
   onOpen,
+  onAddTo,
+  onSave,
 }: DraftCardProps) {
+  const title = draftTitle(draft);
   const [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -161,32 +184,42 @@ export function DraftCard({
   const failed = draft.checks.filter((c) => c.status === "fail").length;
   return (
     <article
-      aria-label={`Draft ${draft.name}`}
+      aria-label={`Draft ${title}`}
       data-card={`draft:${draft.id}`}
       data-draft={draft.id}
-      className="absolute flex flex-col overflow-visible rounded-xl border-2 border-dashed border-amber-300/70 bg-neutral-900 shadow-xl"
+      className="absolute flex flex-col overflow-visible rounded-xl border border-dashed border-white/50 bg-neutral-900 shadow-xl"
       style={{ left: x, top: y, width: DRAFT_W }}
     >
-      <header className="flex items-center gap-1.5 border-b border-white/10 px-2.5 py-1.5 text-xs">
-        <select
-          value={draft.status}
-          onChange={(e) => void setStatus(e.target.value as DraftStatus)}
-          aria-label={`Status of ${draft.name}`}
-          title="Where it stands. Changing an approved draft's code puts it back in review."
-          className={`shrink-0 cursor-pointer rounded border-0 px-1 py-0.5 text-[10px] font-semibold ${STATUS[draft.status].look}`}
-        >
-          {Object.entries(STATUS).map(([value, { label }]) => (
-            <option key={value} value={value} className="bg-neutral-900 text-white">
-              {label}
-            </option>
-          ))}
-        </select>
-        <span className="truncate font-mono font-medium">{draft.name}</span>
-        <span className="ml-auto truncate text-[10px] text-white/55">{draft.file}</span>
+      <header
+        onPointerDown={(e) => {
+          if (e.button === 0 && !(e.target as Element).closest("button, select")) onGrab(e);
+        }}
+        title="Drag to move the card. Drop it on another card to use it there"
+        className="flex cursor-grab touch-none select-none items-center gap-1.5 border-b border-white/10 px-2.5 py-1.5 text-xs active:cursor-grabbing"
+      >
+        {draft.saved ? (
+          <span className="shrink-0 rounded bg-white px-1 py-0.5 text-[10px] font-semibold text-black">Reusable</span>
+        ) : (
+          <select
+            value={draft.status}
+            onChange={(e) => void setStatus(e.target.value as DraftStatus)}
+            aria-label={`Status of ${title}`}
+            title="Where it stands. Changing an approved draft's code puts it back in review."
+            className={`shrink-0 cursor-pointer rounded border-0 px-1 py-0.5 text-[10px] font-semibold ${STATUS[draft.status].look}`}
+          >
+            {Object.entries(STATUS).map(([value, { label }]) => (
+              <option key={value} value={value} className="bg-neutral-900 text-white">
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className={`truncate font-medium ${draft.element ? "" : "font-mono"}`}>{title}</span>
+        <span className="ml-auto truncate text-[10px] text-white/55">{draft.saved?.file ?? (draft.element ? "" : draft.file)}</span>
         <button
           type="button"
           onClick={onOpen}
-          aria-label={`Open ${draft.name} full size`}
+          aria-label={`Open ${title} full size`}
           title="Full size"
           className="shrink-0 rounded p-0.5 text-white/60 hover:bg-white/10 hover:text-white"
         >
@@ -198,7 +231,7 @@ export function DraftCard({
         <DraftPreview draft={draft} revision={draft.revision} width={DRAFT_W - 4} maxHeight={320} background={background} />
       </div>
       <div className="space-y-1.5 border-t border-white/10 p-2 text-[11px]">
-        <p className="text-white/80">{draft.summary}</p>
+        <p className="text-white/80">{draft.saved ? "Change its look here, and it changes everywhere it's used." : draft.summary}</p>
         {draft.owner && <p className="text-white/55">By {draft.owner}</p>}
         <Checklist checks={draft.checks} reviewed={draft.review.verdict === "unavailable" ? undefined : draft.review.verdict} />
         {draft.needsReview?.length ? (
@@ -216,20 +249,22 @@ export function DraftCard({
         ) : (
           failed > 0 && <p className="text-red-200">{failed} check(s) failed.</p>
         )}
-        <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
-          {busy ? <Loader2 size={12} className="animate-spin text-white/50" /> : <Sparkles size={12} className="text-white/55" />}
-          <input
-            value={request}
-            onChange={(e) => setRequest(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void revise();
-            }}
-            disabled={busy}
-            aria-label={`Change ${draft.name}`}
-            placeholder="Change it… (e.g. make it denser)"
-            className="flex-1 bg-transparent text-[11px] text-white outline-none placeholder:text-white/55"
-          />
-        </label>
+        {!draft.saved && (
+          <label className="flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
+            {busy ? <Loader2 size={12} className="animate-spin text-white/50" /> : <Sparkles size={12} className="text-white/55" />}
+            <input
+              value={request}
+              onChange={(e) => setRequest(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void revise();
+              }}
+              disabled={busy}
+              aria-label={`Change ${title}`}
+              placeholder="Change it… (e.g. make it denser)"
+              className="flex-1 bg-transparent text-[11px] text-white outline-none placeholder:text-white/55"
+            />
+          </label>
+        )}
         {error && <p className="text-amber-100">{error}</p>}
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {linkTarget && !("draftId" in linkTarget && linkTarget.draftId === draft.id) && (
@@ -237,19 +272,30 @@ export function DraftCard({
               <Link2 size={12} /> Link to {linkTarget.label}
             </button>
           )}
-          <button
-            type="button"
-            onClick={onCreate}
-            className={`${button} text-white/70 hover:bg-white/10`}
-            title="Write it as a new file without using it yet"
-          >
-            <FilePlus2 size={12} /> Create file
-          </button>
+          {onAddTo ? (
+            <button type="button" onClick={onAddTo} className={`${button} bg-white text-black hover:bg-neutral-200`} title="Pick where on the page it goes. The draft stays, to use again">
+              <Plus size={12} /> Add to…
+            </button>
+          ) : null}
+          {onSave ? (
+            <button type="button" onClick={onSave} className={`${button} bg-white/10 hover:bg-white/15`} title={SAVE}>
+              <Component size={12} /> Save as reusable
+            </button>
+          ) : onAddTo ? null : (
+            <button
+              type="button"
+              onClick={onCreate}
+              className={`${button} text-white/70 hover:bg-white/10`}
+              title="Write it as a new file without using it yet"
+            >
+              <FilePlus2 size={12} /> Create file
+            </button>
+          )}
           <button
             type="button"
             onClick={onShare}
             className={`${button} text-white/70 hover:bg-white/10`}
-            aria-label={`Share ${draft.name}`}
+            aria-label={`Share ${title}`}
             title="Open a pull request with only this draft"
           >
             <Share2 size={12} /> Share
@@ -258,7 +304,7 @@ export function DraftCard({
             type="button"
             onClick={onDelete}
             className={`${button} ml-auto text-white/50 hover:bg-white/10`}
-            aria-label={`Delete ${draft.name}`}
+            aria-label={`Delete ${title}`}
             title="Delete this draft"
           >
             <Trash2 size={12} />
@@ -268,10 +314,10 @@ export function DraftCard({
       {onStartDrag && (
         <button
           type="button"
-          aria-label={`Drag to link ${draft.name}`}
+          aria-label={`Drag to link ${title}`}
           title="Drag onto a card to place or wire it"
           onPointerDown={onStartDrag}
-          className="absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border-2 border-amber-300 bg-neutral-900 text-amber-300 hover:bg-amber-400 hover:text-black"
+          className="absolute -right-3 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border-2 border-white bg-neutral-900 text-white hover:bg-white hover:text-black"
         >
           <Plus size={12} />
         </button>
@@ -322,11 +368,11 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
     <div
       role="dialog"
       aria-label={`Link ${source.label} to ${target.label}`}
-      className="fixed w-[280px] rounded-xl border border-white/15 bg-neutral-950/95 p-3 text-xs text-white shadow-2xl backdrop-blur"
+      className="fixed w-[280px] rounded-2xl pe-panel p-3 text-xs text-white"
       style={{ left, top }}
     >
       <div className="flex items-center gap-2">
-        <Link2 size={13} className="text-amber-300" />
+        <Link2 size={13} className="text-white" />
         <p className="flex-1 font-semibold">
           {source.label} → {target.label}
         </p>
@@ -345,7 +391,7 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
                   key={position}
                   type="button"
                   onClick={() => onChoose({ mode, position })}
-                  className={`rounded-md px-2 py-1.5 text-left ${mode === "move" ? "bg-amber-400/20 hover:bg-amber-400/35" : "bg-white/5 hover:bg-white/15"}`}
+                  className={`rounded-md px-2 py-1.5 text-left ${mode === "move" ? "bg-white/20 hover:bg-white/35" : "bg-white/5 hover:bg-white/15"}`}
                 >
                   {label}
                 </button>
@@ -360,7 +406,7 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
           </div>
         );
       })}
-      {!intoDraft && (
+      {!intoDraft && !source.plain && (
         <>
           <p className="mt-3 text-[10px] font-semibold uppercase tracking-wide text-white/55">Wire it (AI)</p>
           <input
@@ -393,6 +439,9 @@ export function LinkMenu({ source, target, movable = 0, at, onChoose, onClose }:
 }
 
 type DraftFocusProps = {
+  /** Just added here: its words are typed over next. */
+  fresh?: Element | null;
+  onFresh?: () => void;
   draft: DraftEntry;
   background: string;
   area: { left: number; top: number; width: number; height: number };
@@ -404,7 +453,11 @@ type DraftFocusProps = {
   landing?: Insertion | null;
   tools?: PartTools;
   onMove?: (el: Element, drop: PartDrop, more: Element[]) => void;
+  onAdd?: (drop: PartDrop, at: { x: number; y: number }) => void;
   check?: DropCheck;
+  /** For an element: picks where on the page it goes. */
+  onAddTo?: (e: React.MouseEvent) => void;
+  onSave?: () => void;
 };
 
 /**
@@ -413,15 +466,18 @@ type DraftFocusProps = {
  * usable instead (type in it, open its menus).
  */
 export function DraftFocus(props: DraftFocusProps) {
-  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, landing, tools, onMove, check } = props;
+  const { draft, background, area, selected, onSelectElement, onClose, dragging, registerDrop, landing, tools, onMove, onAdd, check, fresh, onFresh, onAddTo, onSave } = props;
+  const title = draftTitle(draft);
+  const screens = check?.screens;
   const HEADER = 44;
+  const FOOTER = onAddTo ? 48 : 0;
   const PAD = 24;
   const [trying, setTrying] = useState(false);
   const [height, setHeight] = useState(120);
   const zoom = useZoom({
     content: { width: FRAME_W, height },
     // Without the header and the dashed border.
-    frame: { width: area.width - 4, height: area.height - HEADER - 4 },
+    frame: { width: area.width - 4, height: area.height - HEADER - FOOTER - 4 },
     pad: PAD,
     top: true,
     id: draft.id,
@@ -441,17 +497,19 @@ export function DraftFocus(props: DraftFocusProps) {
       const root = draftRoot();
       const frame = body.current?.getBoundingClientRect();
       if (!root || !frame || x < frame.left || y < frame.top || x > frame.right || y > frame.bottom) return null;
-      const ins = dropAt(root, x, y, (t) => t.getBoundingClientRect(), options);
+      const ins = dropAt(root, x, y, (t) => t.getBoundingClientRect(), { ...options, screens });
+      if (draft.element && LEAF.has(root.tagName.toUpperCase()) && (!ins || ins.anchor === root))
+        return { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect(), scope: root, refused: true, why: "This draft is one element. For several, make a New component" };
       // Around the draft itself but over its frame: inside it, since nothing can go next to it yet.
       const hit =
-        ins && (ins.anchor !== root || ins.free || ins.refused)
+        ins && (ins.anchor !== root || ins.free || ins.loose || ins.refused)
           ? ins
           : sourceOf(root)
             ? { anchor: root, position: "inside-end" as const, line: root.getBoundingClientRect() }
             : null;
       return hit && { ...hit, scope: root };
     },
-    [draftRoot, body],
+    [draftRoot, body, screens, draft.element],
   );
   useEffect(() => {
     registerDrop?.(resolve);
@@ -461,7 +519,8 @@ export function DraftFocus(props: DraftFocusProps) {
   // The inspector follows: the draft itself when it opens, and the same part again after its code changed.
   const last = useRef<string | null>(null);
   const isMine = Boolean(selected && draftRoot()?.contains(selected));
-  if (isMine && selected) last.current = selected.getAttribute(POINT_EDIT.attr);
+  // Also when it was picked in the card's drawing of it, before this one was there.
+  if (selected && (selected.getRootNode() as ShadowRoot).host?.getAttribute("data-draft-preview") === draft.id) last.current = selected.getAttribute(POINT_EDIT.attr);
   const selectRef = useRef(onSelectElement);
   selectRef.current = onSelectElement;
   const shown = useRef<Element | null>(null);
@@ -495,7 +554,6 @@ export function DraftFocus(props: DraftFocusProps) {
     onSelect: onSelectElement,
     onMove: tools && onMove,
     onPan: zoom.pan,
-    onStill: () => tools?.say(MOVE_IS_OFF),
   });
   const insertion = dragging ? resolve(dragging.x, dragging.y, dragging) : parts.insertion;
   useKept(draftRoot, parts.parts, kept, check);
@@ -504,18 +562,21 @@ export function DraftFocus(props: DraftFocusProps) {
   const top = draftRoot();
   useEdgePan(zoom, { width: FRAME_W, height }, dragging ?? parts.drag, parts.shift);
   const origin = layer.current?.getBoundingClientRect();
-  const outline = (el: Element | null, border: string) => {
+  const outline = (el: Element | null, width: 1 | 2, style?: "dashed") => {
     if (!el?.isConnected || !origin) return null;
     const r = el.getBoundingClientRect();
     return (
       <div
+        data-outline={width === 2 ? "selected" : undefined}
         className="pointer-events-none absolute"
-        style={{ left: r.left - origin.left, top: r.top - origin.top, width: r.width, height: r.height, outline: border }}
+        style={{ left: r.left - origin.left, top: r.top - origin.top, width: r.width, height: r.height, ...inkBox(width, style) }}
       />
     );
   };
   const [words, setWords] = useState<Words | null>(null);
   useEffect(() => setWords(null), [draft.revision, trying]);
+  useFresh(fresh, tools && !trying ? draftRoot() : null, setWords, onFresh);
+  const adding = useAddHere(resolve, tools && !trying ? onAdd : undefined, Boolean(dragging || parts.drag || parts.panning || words || landing), draft.code, zoom.scale);
   const inLayer = (r: DOMRect) => ({
     left: r.left - (origin?.left ?? 0),
     top: r.top - (origin?.top ?? 0),
@@ -539,16 +600,16 @@ export function DraftFocus(props: DraftFocusProps) {
     <div className="absolute inset-0" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="pointer-events-none absolute inset-0 bg-black/55" />
       <section
-        aria-label={`Draft ${draft.name}, full size`}
-        className="absolute flex flex-col overflow-hidden rounded-xl border-2 border-dashed border-amber-300/70 bg-neutral-900 shadow-2xl"
+        aria-label={`Draft ${title}, full size`}
+        className="absolute flex flex-col overflow-hidden rounded-xl border border-dashed border-white/50 bg-neutral-900 shadow-2xl"
         style={{ left: area.left, top: area.top, width: area.width, height: area.height }}
       >
         <header className="@container flex shrink-0 items-center gap-2 border-b border-white/10 px-3 text-xs" style={{ height: HEADER }}>
-          <span className="rounded bg-amber-400/20 px-1 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
-            Draft
+          <span className="rounded bg-white/20 px-1 text-[10px] font-semibold uppercase tracking-wide text-white">
+            {draft.saved ? "Reusable" : "Draft"}
           </span>
-          <span className="min-w-12 truncate font-mono text-sm font-semibold text-amber-200">{draft.name}</span>
-          <span className="truncate text-white/55">{draft.file}</span>
+          <span className={`min-w-12 truncate text-sm font-semibold text-white ${draft.element ? "" : "font-mono"}`}>{title}</span>
+          {!draft.element && <span className="truncate text-white/55">{draft.file}</span>}
           <span className="flex-1" />
           {tools && !trying && <PartToolbar tools={tools} move={parts.move} />}
           <button
@@ -556,10 +617,11 @@ export function DraftFocus(props: DraftFocusProps) {
             aria-pressed={trying}
             onClick={() => setTrying((t) => !t)}
             title="Use it (click, type) instead of selecting its parts"
-            className={`shrink-0 rounded-md px-2 py-1 font-semibold ${trying ? "bg-amber-400 text-black" : "bg-white/10 hover:bg-white/15"}`}
+            className={`shrink-0 rounded-md px-2 py-1 font-semibold ${trying ? "bg-white text-black" : "bg-white/10 hover:bg-white/15"}`}
           >
             Try it
           </button>
+          <Widen part="center" />
           <button
             type="button"
             onClick={onClose}
@@ -584,15 +646,19 @@ export function DraftFocus(props: DraftFocusProps) {
               ref={layer}
               role={trying ? undefined : "application"}
               aria-label={
-                trying ? undefined : `Parts of ${draft.name}: click to select, ${parts.move?.on ? "drag to move it, " : "drag to move around, "}double-click text to change it`
+                trying ? undefined : `Parts of ${title}: click to select, ${parts.move?.on ? "drag to move it, " : "drag what's selected to move it, "}double-click text to change it`
               }
               className={`absolute inset-0 select-none ${trying ? "pointer-events-none" : zoom.cursor || (parts.drag || parts.panning ? "cursor-grabbing" : parts.move?.on ? "cursor-grab" : "cursor-crosshair")}`}
               {...parts.handlers}
               onPointerMove={(e) => {
                 parts.handlers.onPointerMove(e);
                 setHover(hit(e.clientX, e.clientY));
+                adding.move(e.clientX, e.clientY);
               }}
-              onPointerLeave={() => setHover(null)}
+              onPointerLeave={() => {
+                setHover(null);
+                adding.leave();
+              }}
               onDoubleClick={(e) => {
                 const part = hit(e.clientX, e.clientY);
                 const found = part && wordsAt(part, e.clientX, e.clientY, (r) => r);
@@ -600,10 +666,20 @@ export function DraftFocus(props: DraftFocusProps) {
                 else tools?.say("There's no text there to change.");
               }}
             >
-              {!trying && isMine && outline(selected, "2px solid #fbbf24")}
-              {!trying && isMine && tools?.more.map((e, i) => <Fragment key={i}>{outline(e, "2px solid #fbbf24")}</Fragment>)}
-              {!trying && tools && emptyIn(draftRoot() ?? document.createElement("i")).map((e, i) => <Fragment key={i}>{outline(e, "1px dashed #38bdf8")}</Fragment>)}
-              {!trying && !words && !insertion && hover !== selected && outline(hover, "2px solid #fde68a")}
+              {!trying && isMine && outline(selected, 2)}
+              {!trying && isMine && tools?.more.map((e, i) => <Fragment key={i}>{outline(e, 2)}</Fragment>)}
+              {!trying && tools && emptyIn(draftRoot() ?? document.createElement("i")).map((e, i) => <Fragment key={i}>{outline(e, 1, "dashed")}</Fragment>)}
+              {!trying && !words && !insertion && hover !== selected && outline(hover, 1)}
+              {!trying && !words && !insertion && top && origin && (
+                <AddMarks
+                  add={adding}
+                  origin={origin}
+                  empties={emptyIn(top).map((e) => ({
+                    box: inLayer(e.getBoundingClientRect()),
+                    drop: () => ({ anchor: e, position: "inside-end" as const, line: e.getBoundingClientRect(), scope: top }),
+                  }))}
+                />
+              )}
               {tools && !tools.locked && !tools.more.length && !trying && isMine && selected?.isConnected && !parts.drag && !words && (
                 <ResizeHandles
                   el={selected}
@@ -642,6 +718,24 @@ export function DraftFocus(props: DraftFocusProps) {
           <BoxNumbers insertion={insertion} model={model} fit={fit} />
           <ZoomControls zoom={zoom} />
         </div>
+        {onAddTo && (
+          <footer className="flex shrink-0 items-center gap-2 border-t border-white/10 px-3 text-xs" style={{ height: FOOTER }}>
+            <p className="min-w-0 flex-1 truncate text-white/55">
+              {draft.saved ? `Its look changes everywhere ${draft.saved.name} is used. The words here are only what a new one starts with.` : "Only a draft so far. Your app hasn't changed."}
+            </p>
+            {onSave && (
+              <button type="button" onClick={onSave} title={SAVE} className="shrink-0 rounded-lg bg-white/10 px-3 py-1.5 font-semibold hover:bg-white/15">
+                Save as reusable
+              </button>
+            )}
+            <button type="button" onClick={onClose} title="It's under Drafts in Elements, for whenever you need it" className="shrink-0 rounded-lg bg-white/10 px-3 py-1.5 font-semibold hover:bg-white/15">
+              {draft.saved ? "Done" : "Keep as draft"}
+            </button>
+            <button type="button" onClick={onAddTo} title="Pick where on the page it goes. The draft stays, to use again" className="shrink-0 rounded-lg bg-white px-3 py-1.5 font-semibold text-black hover:bg-neutral-200">
+              Add to…
+            </button>
+          </footer>
+        )}
       </section>
       {parts.drag && <MoveChip drag={parts.drag} count={parts.count} />}
     </div>

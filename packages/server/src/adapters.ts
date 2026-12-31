@@ -8,7 +8,7 @@ type Wire = {
     completion_tokens?: number;
     completion_tokens_details?: { reasoning_tokens?: number };
   };
-  error?: { message?: string };
+  error?: { message?: string; code?: string; type?: string };
   choices?: { message?: { content?: string | null }; finish_reason?: string }[];
   content?: { type: string; text?: string }[];
   stop_reason?: string;

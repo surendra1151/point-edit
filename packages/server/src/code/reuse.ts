@@ -2,6 +2,8 @@ import type * as t from "@babel/types";
 import type { CodeCheck } from "@point-edit/core";
 import { BLOCKS, projectKits, readKit } from "../design/kits.js";
 import { sharedPackages } from "../design/shared.js";
+import { exportKind } from "../compose/place.js";
+import { partsFor, patternsFor } from "./patterns.js";
 import { perFile, projectGraph, type SourceFile } from "../graph/graph.js";
 import { parseCode, walk } from "./checks.js";
 
@@ -27,10 +29,22 @@ const JOBS = {
   input: { what: "<input>", many: "text fields", is: [/^Input$/, /^Text(?:Input|Field)$/] },
   textarea: { what: "<textarea>", many: "long text fields", is: [/^Text[Aa]rea$/] },
   select: { what: "<select>", many: "selects", is: [/^Select$/, /^NativeSelect$/], built: true },
-  dialog: { what: "dialog", many: "dialogs", is: [/^Dialog$/, /^Modal$/, /^AlertDialog$/], built: true },
+  dialog: { what: "dialog", many: "dialogs", is: [/^Dialog$/, /^Modal$/, /^AlertDialog$/, /^Drawer$/, /^Sheet$/], built: true },
   menu: { what: "menu", many: "menus", is: [/^DropdownMenu$/, /^Dropdown$/, /^Menu$/], built: true },
   switch: { what: "switch", many: "switches", is: [/^Switch$/], built: true },
   tabs: { what: "tab list", many: "tabs", is: [/^Tabs$/], built: true },
+  accordion: { what: "accordion", many: "sections that open and close", is: [/^Accordion$/, /^Collapsible$/, /^Collapse$/, /^Disclosure$/], built: true },
+  tooltip: { what: "tooltip", many: "tooltips", is: [/^Tooltip$/], built: true },
+  slider: { what: "slider", many: "sliders", is: [/^Slider$/, /^RangeSlider$/], built: true },
+  progress: { what: "progress bar", many: "progress bars", is: [/^Progress(?:Bar)?$/, /^LinearProgress$/], built: true },
+  checkbox: { what: "checkbox", many: "checkboxes", is: [/^Checkbox$/], built: true },
+  radio: { what: "radio group", many: "radio choices", is: [/^RadioGroup$/, /^Radio$/], built: true },
+  combobox: { what: "search with suggestions", many: "searches with suggestions", is: [/^Combobox$/, /^Command$/, /^Autocomplete$/], built: true },
+  carousel: { what: "carousel", many: "carousels", is: [/^Carousel$/], built: true },
+  breadcrumb: { what: "breadcrumb", many: "breadcrumbs", is: [/^Breadcrumbs?$/], built: true },
+  pagination: { what: "pagination", many: "page numbers", is: [/^Pagination$/], built: true },
+  skeleton: { what: "loading placeholder", many: "loading placeholders", is: [/^Skeleton$/], built: true },
+  date: { what: "date picker", many: "dates", is: [/^DatePicker$/, /^Calendar$/, /^DateInput$/], built: true },
   table: { what: "<table>", many: "tables", is: [/^Table$/] },
   // A `FormLabel` often works only inside its own field.
   label: { what: "<label>", many: "labels", is: [/^Label$/] },
@@ -39,7 +53,11 @@ type JobName = keyof typeof JOBS;
 const NAMES = Object.keys(JOBS) as JobName[];
 const jobOf = (component: string) => NAMES.find((j) => JOBS[j].is.some((r) => r.test(component)));
 
-const ROLES: Record<string, JobName> = { dialog: "dialog", alertdialog: "dialog", menu: "menu", switch: "switch", tablist: "tabs" };
+const ROLES: Record<string, JobName> = { dialog: "dialog", alertdialog: "dialog", menu: "menu", switch: "switch", tablist: "tabs", tooltip: "tooltip", slider: "slider", progressbar: "progress", radiogroup: "radio", combobox: "combobox", listbox: "select", grid: "date" };
+const TYPES: Record<string, JobName> = { checkbox: "checkbox", radio: "radio", range: "slider", date: "date" };
+const TAGS: Record<string, JobName> = { textarea: "textarea", select: "select", table: "table", dialog: "dialog", details: "accordion", progress: "progress" };
+/** What a `<nav>` or a `<section>` says it is. */
+const SAID: [RegExp, JobName][] = [[/^breadcrumbs?$/i, "breadcrumb"], [/^(?:pagination|pages)$/i, "pagination"], [/^carousel$/i, "carousel"]];
 const TYPED = /^(?:text|search|email|password|tel|url|number)$/;
 /** A button around these is an area to click, such as a card. */
 const AREA = /^(?:div|img|picture|video|h[1-6]|p|ul|ol|section|article)$/;
@@ -52,6 +70,7 @@ type Plain = { job: JobName; line: number; tag: string; whole: string };
 /** The plain elements in a file that a component could stand for. */
 function plainIn(ast: t.File, code: string): Plain[] {
   const out: Plain[] = [];
+  const loading = /skeleton|placeholder|loading/i.test(code);
   walk(ast, (node) => {
     if (node.type !== "JSXElement" || node.openingElement.name.type !== "JSXIdentifier") return;
     const { openingElement: open } = node;
@@ -69,12 +88,17 @@ function plainIn(ast: t.File, code: string): Plain[] {
       return found;
     };
     let job: JobName | undefined;
-    if (given.has("role")) job = ROLES[given.get("role") ?? ""];
+    const said = given.get("aria-roledescription") ?? (name === "nav" ? given.get("aria-label") : undefined);
+    if (given.has("role") && ROLES[given.get("role") ?? ""]) job = ROLES[given.get("role") ?? ""];
+    else if (said && SAID.some(([is]) => is.test(said))) job = SAID.find(([is]) => is.test(said))![1];
+    else if (given.has("role")) job = undefined;
     else if (name === "button") job = inside((tag) => AREA.test(tag)) ? undefined : "button";
-    else if (name === "input") job = !given.has("type") || TYPED.test(given.get("type") ?? "") ? "input" : undefined;
+    else if (name === "input") job = !given.has("type") || TYPED.test(given.get("type") ?? "") ? "input" : TYPES[given.get("type") ?? ""];
     // Around a control it's that control's own text, not a field's label.
     else if (name === "label") job = inside((tag) => /^[A-Z]|^(?:input|select|textarea|button)$/.test(tag)) ? undefined : "label";
-    else if (name === "textarea" || name === "select" || name === "table" || name === "dialog") job = name;
+    else job = TAGS[name];
+    // A dot that pulses to say "live" isn't a placeholder.
+    if (!job && loading && /\banimate-pulse\b/.test(code.slice(open.start!, open.end!))) job = "skeleton";
     if (job) out.push({ job, line: node.loc!.start.line, tag: code.slice(open.start!, open.end!), whole: code.slice(node.start!, node.end!) });
   });
   return out;
@@ -86,7 +110,7 @@ const makesThem = (file: string, defines: Iterable<string>) => BLOCKS.test(file)
 const plainOf = perFile(({ file, code, facts }: SourceFile) =>
   /\.[jt]sx$/.test(file) && !makesThem(file, facts.defines.keys()) ? plainIn(parseCode(code, file), code) : []);
 
-export type Habit = { names: string[]; from?: string; uses: number };
+export type Habit = { names: string[]; from?: string; uses: number; /** From the project, not from a library. */ own?: true };
 
 /** For each job, the project's component for it. Only where it has a clear habit. */
 export function reuseHabits(root: string): Map<JobName, Habit> {
@@ -124,6 +148,16 @@ export function reuseHabits(root: string): Map<JobName, Habit> {
   const open = NAMES.filter((j) => (JOBS[j] as Job).built && !habits.has(j) && !plain.get(j) && !used.has(j));
   if (!open.length) return habits;
   const own = new Set([...graph.nodes.values()].filter((n) => n.kind === "component").map((n) => n.name));
+  // What's in the project's own folder for building blocks counts as well, used before or not.
+  const blocks = [...graph.files.values()].filter((f) => BLOCKS.test(f.file));
+  for (const job of open)
+    for (const is of JOBS[job].is)
+      for (const f of blocks)
+        for (const name of f.facts.defines.keys()) {
+          if (!is.test(name) || !exportKind(f.code, f.file, name)) continue;
+          const names = habits.get(job)?.names ?? [];
+          if (!names.includes(name)) habits.set(job, { names: [...names, name], uses: 0, from: f.file, own: true });
+        }
   for (const kit of kits) {
     const has = readKit(root, kit, () => [], () => "")?.names ?? [];
     for (const job of open) {
@@ -179,10 +213,12 @@ export function reuseFindings(root: string, { file, before, after, request }: { 
     const habit = habits.get(job);
     if (!habit) return [];
     const { what } = JOBS[job];
-    const names = habit.names.slice(0, 3).map((n) => `\`${n}\``).join(" or ");
+    // A drawer that was asked for is a Drawer, before it's a Dialog.
+    const meant = patternsFor(request).flatMap((p) => partsFor(p, habit.names));
+    const names = [...new Set([...meant, ...habit.names])].slice(0, 3).map((n) => `\`${n}\``).join(" or ");
     const line1 = habit.names.length === 1 ? importOf(habit.names[0]) : undefined;
     const how = line1 ? ` (${line1.replace(/;$/, "")})` : habit.from ? ` from "${habit.from}"` : "";
-    const why = habit.uses ? `The project uses ${names}${how} for ${JOBS[job].many}, ${habit.uses} times.` : `The project's component library has ${names}${how}.`;
+    const why = habit.uses ? `The project uses ${names}${how} for ${JOBS[job].many}, ${habit.uses} times.` : habit.own ? `The project has its own ${names}${line1 ? how : ""}.` : `The project's component library has ${names}${how}.`;
     return [`Line ${line} adds a ${what.startsWith("<") ? `plain ${what}` : `hand-built ${what}`}. ${why}`];
   }).slice(0, 8);
 }

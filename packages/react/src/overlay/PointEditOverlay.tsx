@@ -19,6 +19,7 @@ import { isRedo, isTyping, onKeyDown } from "../inspect/events";
 import { openInEditor } from "../inspect/openSource";
 import { drawnBy, markNow, watchNotes, wholeOf } from "../inspect/notes";
 import { readSaved, save } from "../inspect/storage";
+import { PreviewBar, type Showing } from "./ViewSwitch";
 import { onPageChange } from "../inspect/page";
 import { cancelFrame, frame as nextFrame, isFrozen, setFrozen } from "../inspect/freeze";
 import { buildComponentTree, type MapNode } from "../inspect/pageMap";
@@ -97,6 +98,7 @@ const WordsCard = later(() => import("./WordsCard"));
 const CodeEditor = later(() => import("./CodeEditor"));
 const ReviewDialog = later(() => import("./review/ReviewDialog"));
 const VIEW_KEY = "pe:view";
+const VIEWS: Record<string, Showing> = { preview: "preview", page: "select" };
 
 type Selection = {
   el: Element;
@@ -212,12 +214,16 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   /** A button that goes with the notice, such as Retry after the AI failed. */
   const [noticeAction, setNoticeAction] = useState<{ label: string; run: () => void } | null>(null);
-  // Dev Mode opens on the canvas; C switches to the live page and back. The choice sticks.
-  const [onCanvas, setOnCanvasState] = useState(() => readSaved(VIEW_KEY) !== "page");
-  const setOnCanvas = useCallback((next: boolean) => {
-    setOnCanvasState(next);
-    save(VIEW_KEY, next ? "canvas" : "page");
+  // Dev Mode opens where things are edited; C switches to the app as it is and back. The choice sticks.
+  const [showing, setShowingState] = useState<Showing>(() => VIEWS[readSaved(VIEW_KEY) ?? ""] ?? "edit");
+  const onCanvas = showing === "edit";
+  const setShowing = useCallback((next: Showing) => {
+    setShowingState(next);
+    // Keys like the arrows are the app's again.
+    if (next === "preview") setSelection(null);
+    save(VIEW_KEY, { edit: "canvas", preview: "preview", select: "page" }[next]);
   }, []);
+  const [adding, setAdding] = useState(false);
   const [mapQuery, setMapQuery] = useState("");
   const [focusSignal, setFocusSignal] = useState(0);
   const [frozen, setFrozenState] = useState(isFrozen);
@@ -226,6 +232,8 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [thinking, setThinking] = useState<Element[] | null>(null);
   const [diagHover, setDiagHover] = useState<Element | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
+  /** The inspector was closed on the canvas. What's selected and open there stays, and picking something shows it again. */
+  const [dockClosed, setDockClosed] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const canReview = Boolean(runtimeConfig().reviewEndpoint);
   const [codeOffer, setCodeOffer] = useState<CodeOffer | null>(null);
@@ -237,6 +245,7 @@ export default function PointEditOverlay({ onExit }: Props) {
   const [chat, setChat] = useState<"open" | "busy" | null>(null);
   const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null);
   const [settingsSlot, setSettingsSlot] = useState<HTMLElement | null>(null);
+  const [widenSlot, setWidenSlot] = useState<HTMLElement | null>(null);
   // The code editor takes the dock's place. It follows the selection, and opens again on edits a reload interrupted.
   const [editing, setEditing] = useState<EditTarget | null>(unsavedEdit);
   /** Elements that looked like the one just changed: offered the same change. */
@@ -265,8 +274,9 @@ export default function PointEditOverlay({ onExit }: Props) {
       setAnnouncement((now) => (now.startsWith("Selected ") ? "" : now));
       return;
     }
-    // Something new starts on Inspect; Diagnose stays, for checking one part after another.
-    setTab((now) => (now === "diagnose" ? now : "inspect"));
+    setDockClosed(false);
+    // Something new starts on Inspect; Diagnose and Code stay, for looking at one part after another.
+    setTab((now) => (now === "diagnose" || now === "code" ? now : "inspect"));
     const group = opts.group && opts.group.includes(el) ? opts.group : groupOf(el);
     const next: Selection = { el, group, scope: opts.scope ?? "instance" };
     setSelection(next);
@@ -323,7 +333,10 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   // Pointer capture. Events from inside the shadow root are retargeted to the
   // shadow host, which carries [data-pe-overlay], so isOverlayNode() skips them.
+  const previewing = showing === "preview";
   useEffect(() => {
+    // The app is only being used.
+    if (previewing) return;
     document.documentElement.setAttribute(ACTIVE_ATTR, "");
     const style = document.createElement("style");
     style.textContent = PAGE_STYLE;
@@ -385,7 +398,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       window.removeEventListener("dblclick", onDoubleClick, { capture: true });
       document.documentElement.removeEventListener("pointerleave", onLeave);
     };
-  }, [select]);
+  }, [select, previewing]);
 
   const goToParent = useCallback(() => {
     const parent = selected && parentTarget(selected);
@@ -399,10 +412,10 @@ export default function PointEditOverlay({ onExit }: Props) {
       if (e.key === "Escape") {
         e.preventDefault();
         select(null);
-      } else if (e.key === "ArrowUp") {
+      } else if (!e.altKey && e.key === "ArrowUp") {
         e.preventDefault();
         goToParent();
-      } else if (e.key === "ArrowDown") {
+      } else if (!e.altKey && e.key === "ArrowDown") {
         e.preventDefault();
         const child = childTarget(selected);
         if (child) select(child);
@@ -452,6 +465,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     if (draftIdOf(file)) setDraftsVersion((v) => v + 1);
     emit("apply");
   }, []);
+  const dockOpen = changesOpen || (selection !== null && !dockClosed);
   const sideWidth = editing ? editorWidth() : DOCK_WIDTH;
   // On the live page the code editor sits beside the page, which narrows to make room.
   usePageRoom(() => editorWidth() + 32, !!editing && !onCanvas);
@@ -799,19 +813,20 @@ export default function PointEditOverlay({ onExit }: Props) {
     notify(next ? "Page frozen: animations, transitions, frame loops and videos are paused. F resumes." : "Page unfrozen.");
   }, [notify]);
 
-  // C switches between the canvas and the live page (not while typing).
+  // C switches between editing and the running app (not while typing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== "c") return;
       e.preventDefault();
-      setOnCanvas(!onCanvas);
+      setShowing(onCanvas ? "preview" : "edit");
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onCanvas, setOnCanvas]);
+  }, [onCanvas, setShowing]);
 
   // F toggles Freeze (not while typing).
   useEffect(() => {
+    if (previewing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || isTyping(e) || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== "f") return;
       e.preventDefault();
@@ -819,7 +834,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [toggleFreeze]);
+  }, [toggleFreeze, previewing]);
 
   /** "Why is this overflowing?": a question about the selection runs the CSS Detective and answers in one line. */
   const answer = useCallback(
@@ -849,10 +864,10 @@ export default function PointEditOverlay({ onExit }: Props) {
   const create = useCallback(
     (text: string, fresh?: boolean) => {
       if (!runtimeConfig().composeEndpoint) return notify("That needs the dev server with AI on.");
-      setOnCanvas(true);
+      setShowing("edit");
       setCreating({ text, fresh });
     },
-    [notify, setOnCanvas],
+    [notify, setShowing],
   );
 
   // Leaving Dev Mode always unfreezes the page.
@@ -860,6 +875,7 @@ export default function PointEditOverlay({ onExit }: Props) {
 
   // Cmd/Ctrl+K focuses the command bar, from anywhere on the page.
   useEffect(() => {
+    if (previewing) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -868,7 +884,7 @@ export default function PointEditOverlay({ onExit }: Props) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [previewing]);
 
   // Component names for `/go`, refreshed whenever the bar is focused or the selection changes.
   const componentNames = useMemo(() => {
@@ -1090,10 +1106,10 @@ export default function PointEditOverlay({ onExit }: Props) {
     };
   }, [patchChanges, closeRun]);
 
-  // On the live page: Cmd/Ctrl+Z undoes the newest write, whatever made it; Delete and Cmd/Ctrl+D
+  // Selecting in the app: Cmd/Ctrl+Z undoes the newest write, whatever made it; Delete and Cmd/Ctrl+D
   // say where they work instead of doing nothing. (The canvas has its own keys.)
   useEffect(() => {
-    if (onCanvas) return;
+    if (showing !== "select") return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e) || e.altKey || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -1109,12 +1125,12 @@ export default function PointEditOverlay({ onExit }: Props) {
       } else if (selected && ((mod && !e.shiftKey && key === "d") || (!mod && (key === "delete" || key === "backspace")))) {
         e.preventDefault();
         notify(
-          `To ${key === "d" ? "duplicate" : "delete"} a part, switch to Canvas in the Dev Mode bar, select it there and press ${key === "d" ? "Cmd/Ctrl+D" : "Delete"}.`,
+          `To ${key === "d" ? "duplicate" : "delete"} a part, switch to Edit at the top, select it there and press ${key === "d" ? "Cmd/Ctrl+D" : "Delete"}.`,
         );
       }
     };
     return onKeyDown(onKey);
-  }, [onCanvas, selected, notify, undoTyped, undoWrite]);
+  }, [showing, selected, notify, undoTyped, undoWrite]);
 
   const keptWritable = changes.filter((c) => c.status === "kept" && !c.writeIssue && writeIssueOf(c) === null).length;
 
@@ -1423,7 +1439,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         hint: "Search the page map",
         arg: "text",
         run: (text) => {
-          setOnCanvas(true);
+          setShowing("edit");
           setMapQuery(text);
         },
       },
@@ -1490,7 +1506,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           void sendChanges();
         },
       },
-      { name: "canvas", hint: onCanvas ? "Show the live page" : "Show the page as cards", run: () => setOnCanvas(!onCanvas) },
+      { name: onCanvas ? "preview" : "edit", hint: onCanvas ? "Use the app as it is" : "Change the page", run: () => setShowing(onCanvas ? "preview" : "edit") },
       { name: "exit", hint: "Leave Dev Mode", run: onExit },
     ],
     [
@@ -1499,7 +1515,7 @@ export default function PointEditOverlay({ onExit }: Props) {
       toggleVoice,
       create,
       onCanvas,
-      setOnCanvas,
+      setShowing,
       goToComponent,
       goToParent,
       openSelected,
@@ -1535,11 +1551,13 @@ export default function PointEditOverlay({ onExit }: Props) {
         <Canvas
           selected={selected}
           onPick={pickFromMap}
-          onSelectElement={(el) => select(el)}
+          onSelectElement={select}
           query={mapQuery}
           onQueryChange={setMapQuery}
-          onShowPage={() => setOnCanvas(false)}
-          rightInset={editing || selection || changesOpen ? sideWidth + 16 : 0}
+          onShowPage={() => setShowing("preview")}
+          adding={adding}
+          onAdding={() => setAdding(false)}
+          right={editing ? "code" : dockOpen ? "panel" : null}
           onReview={(job, ids) => setComposeJob(job && { job, ids, written: false, key: Date.now() })}
           open={composeJob}
           draftsVersion={draftsVersion}
@@ -1548,12 +1566,14 @@ export default function PointEditOverlay({ onExit }: Props) {
           onChat={setChat}
           chatSlot={chatSlot}
           settingsSlot={settingsSlot}
+          widenSlot={widenSlot}
           onWords={openWords}
           onSay={(text) => voiceRef.current && say(text)}
           unsaved={changes.filter((c) => c.status === "kept" || c.status === "previewing").length}
         />
       ) : (
         <>
+          <PreviewBar showing={showing} onShow={setShowing} onExit={onExit} />
           <Highlighter elements={instanceList} variant="instance" />
           <Highlighter elements={hoveredList} variant="hover" label={hovered ? describe(hovered) : undefined} />
           <Highlighter elements={selectedList} variant="selected" />
@@ -1581,7 +1601,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         <CodeEditor target={editing} onClose={() => setEditing(null)} onSaved={onCodeSaved} />
       )}
 
-      {(selection || changesOpen) && !editing && (
+      {dockOpen && !editing && !previewing && (
         <Dock
           key={selection ? (selection.el.getAttribute(POINT_EDIT.attr) ?? selection.el.tagName) : "changes"}
           selected={selection?.el ?? null}
@@ -1592,8 +1612,9 @@ export default function PointEditOverlay({ onExit }: Props) {
           onTab={setTab}
           onSelect={(el) => select(el)}
           onClose={() => {
-            select(null);
             setChangesOpen(false);
+            if (onCanvas && selection) setDockClosed(true);
+            else select(null);
           }}
           changes={changes}
           onUndo={undoChange}
@@ -1602,6 +1623,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onEditCode={setEditing}
           busy={thinking !== null}
           settingsSlot={onCanvas ? setSettingsSlot : undefined}
+          widenSlot={setWidenSlot}
           apply={{
             state: applyState,
             writable: keptWritable,
@@ -1718,7 +1740,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         />
       )}
 
-      <CommandBar
+      {!previewing && <CommandBar
         target={target}
         commands={commands}
         componentNames={componentNames}
@@ -1734,9 +1756,15 @@ export default function PointEditOverlay({ onExit }: Props) {
         message={notice}
         messageAction={notice ? noticeAction : null}
         onExit={onExit}
-        onCanvas={onCanvas}
-        onView={setOnCanvas}
-      />
+        onAdd={
+          runtimeConfig().composeEndpoint
+            ? () => {
+                setShowing("edit");
+                setAdding(true);
+              }
+            : undefined
+        }
+      />}
 
       {reviewing && (
         <ReviewDialog

@@ -57,7 +57,7 @@ const screen = (page: Page) => page.locator("[data-screen]");
 async function open(page: Page, at?: string) {
   await served(page, ["App.tsx"]);
   await page.goto("/?pointedit");
-  await page.getByRole("button", { name: "Open the whole page" }).click(saved);
+  await page.getByRole("tab", { name: "Page", exact: true }).click(saved);
   await expect(screen(page)).toBeVisible(saved);
   if (!at) return;
   await size(page, at).click();
@@ -209,7 +209,7 @@ test("any width, the app's own layouts, and a reload keeps the size", async ({ p
   await expect(phone(page).getByText("Only on wide screens")).toBeVisible();
   await page.reload();
   await expect(size(page, "Tablet")).toHaveAttribute("aria-pressed", "true", saved);
-  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("tab", { name: "Page", exact: true }).click();
   await expect(badge(page, 820)).toBeVisible(saved);
 });
 
@@ -344,24 +344,24 @@ test("resizing changes the class that counts at this size, not one that's overru
 
 test("a part is hidden on a phone, stays in Layers, and comes back as it was", async ({ page }) => {
   await open(page, "Phone");
-  await pick(page, /^nav/);
+  await pick(page, /^Menu/);
   await panel(page).getByRole("button", { name: "Phone" }).click();
   await expect.poll(read, saved).toContain('<nav className="flex gap-4 max-md:hidden">');
   await expect(phone(page).locator("nav")).toBeHidden(saved);
   await expect(page.locator("#root nav")).toBeVisible();
   // What's under it moved up, in the picture too.
   await expect.poll(() => drawnRight(page), saved).toBe(RIGHT);
-  await expect(layer(page, /^nav/).getByRole("img", { name: "Hidden on Phone" })).toBeVisible(saved);
+  await expect(layer(page, /^Menu/).getByRole("switch")).not.toBeChecked(saved);
   // Picked in Layers, though the picture doesn't have it.
   await layer(page, /Buy now/).click();
-  await layer(page, /^nav/).click();
+  await layer(page, /^Menu/).click();
   const on = panel(page).getByRole("button", { name: "Phone" });
   await expect(on).toHaveAttribute("aria-pressed", "false");
   await on.click();
   await expect.poll(read, saved).toBe(app);
   await expect(phone(page).locator("nav")).toBeVisible(saved);
   await expect.poll(() => drawnRight(page), saved).toBe(RIGHT);
-  await expect(layer(page, /^nav/).getByRole("img", { name: /^Hidden/ })).toHaveCount(0);
+  await expect(layer(page, /^Menu/).getByRole("switch")).toBeChecked(saved);
 
   for (const name of ["Phone", "Tablet", "Desktop"]) {
     await panel(page).getByRole("button", { name }).click();
@@ -408,6 +408,8 @@ test("a draft's part is changed for the size the draft is drawn at", async ({ pa
   try {
     await post({ action: "element", element: { kind: "heading", className: "text-2xl" }, target: { draftId: draft.id }, position: "inside-end" });
     await page.reload();
+    // Drafts are with the cards.
+    await page.getByRole("tab", { name: "Components" }).click();
     await page.getByRole("button", { name: `Open ${name} full size` }).click();
     const heading = page.getByRole("region", { name: `Draft ${name}, full size` }).locator("[data-frame] h2").first();
     await expect(heading).toBeVisible(saved);
@@ -442,4 +444,76 @@ test("a draft's part is changed for the size the draft is drawn at", async ({ pa
   } finally {
     await post({ action: "discard", draftId: draft.id });
   }
+});
+
+test("the eye in Layers switches a part off everywhere, and on again as it was", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  const eye = (name: RegExp) => layer(page, name).getByRole("switch");
+  // On every row, without pointing at it or selecting it.
+  await expect(eye(/^Menu/)).toBeChecked(saved);
+  await expect(eye(/^Menu/)).toBeVisible();
+  await eye(/^Menu/).click();
+  await expect.poll(read, saved).toContain('<nav className="flex gap-4 !hidden">');
+  await expect(eye(/^Menu/)).not.toBeChecked(saved);
+  await expect(page.locator("#root nav")).toBeHidden(saved);
+  await expect(status(page)).toContainText("Hidden: the");
+  await size(page, "Phone").click();
+  await expect(phone(page).locator("nav")).toBeHidden(saved);
+  await eye(/^Menu/).click();
+  await expect.poll(read, saved).toBe(app);
+  await expect(phone(page).locator("nav")).toBeVisible(saved);
+  await expect(eye(/^Menu/)).toBeChecked(saved);
+  // Off and undone.
+  await eye(/Buy now/).click();
+  await expect.poll(read, saved).toMatch(/className="[^"]*!hidden[^"]*">Buy now/);
+  await expect(phone(page).getByText("Buy now")).toBeHidden(saved);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect.poll(read, saved).toBe(app);
+});
+
+test("the eye answers at once, and shows a part together with what hides it", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  const eye = (name: RegExp) => layer(page, name).first().getByRole("switch");
+  await expect(eye(/^Menu/)).toBeChecked(saved);
+  if ((await layer(page, /^Link/).count()) === 0) await layer(page, /^Menu/).getByRole("button", { name: "Unfold" }).click();
+  // The answer from the server comes late.
+  await page.route("**/__point-edit/**", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  const at = Date.now();
+  await eye(/^Menu/).click();
+  await expect(eye(/^Menu/)).not.toBeChecked({ timeout: 700 });
+  // What's in it can't be seen either.
+  await expect(eye(/^Link/)).not.toBeChecked({ timeout: 700 });
+  // Nor on the page itself, before anything is written.
+  await expect(page.locator("#root nav")).toBeHidden({ timeout: 300 });
+  expect(read()).toBe(app);
+  expect(Date.now() - at).toBeLessThan(1500);
+  await expect.poll(read, saved).toContain('<nav className="flex gap-4 !hidden">');
+  await expect(eye(/^Link/)).toHaveAttribute("title", /and the Menu it's in/, saved);
+  // On and off faster than it's written: the last click counts.
+  await eye(/^Link/).click();
+  await eye(/^Menu/).click();
+  await eye(/^Menu/).click();
+  await expect(eye(/^Menu/)).toBeChecked();
+  await page.waitForTimeout(6000);
+  expect(read()).toBe(app);
+  await expect(eye(/^Menu/)).toBeChecked();
+  await expect(eye(/^Link/)).toBeChecked();
+  await expect(page.locator("#root nav")).toBeVisible();
+  // Nothing of the preview stays behind.
+  await expect(page.locator("#root nav")).not.toHaveAttribute("style");
+
+  // When it can't be written, the page goes back and it says why.
+  await page.unrouteAll();
+  await page.route("**/__point-edit/**", (route) =>
+    route.request().postData()?.includes('"do":"size"') ? route.fulfill({ json: { ok: false, reason: "error", error: "The disk is full." } }) : route.continue(),
+  );
+  await eye(/^Menu/).click();
+  await expect(status(page)).toContainText("The disk is full.");
+  await expect(page.locator("#root nav")).toBeVisible(saved);
+  await expect(eye(/^Menu/)).toBeChecked();
 });

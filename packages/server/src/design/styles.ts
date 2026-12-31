@@ -207,11 +207,11 @@ function apart(a: DesignStyle, b: DesignStyle): number | null {
   return d <= most ? d : null;
 }
 
-/** Points each odd one out at the value it's probably meant to be: an approved one, or one used far more. */
+/** Points each odd one out at the value it's probably meant to be: one used far more, or the theme's own. */
 export function markNearDuplicates(styles: DesignStyle[]) {
   const white = /^(?:white|black)$/;
   for (const a of styles) {
-    if (a.approved || !a.count || white.test(a.name)) continue;
+    if (!a.count || white.test(a.name)) continue;
     let best: { d: number; b: DesignStyle } | undefined;
     for (const b of styles) {
       if (a === b || a.kind !== b.kind || (white.test(b.name) && a.from !== "code")) continue;
@@ -221,7 +221,7 @@ export function markNearDuplicates(styles: DesignStyle[]) {
       const loose = a.from === "code" && b.from !== "code";
       const often = a.kind === "color" ? a.count < b.count : a.count * 3 <= b.count;
       const scaleStep = a.kind === "spacing" && a.from !== "code";
-      if (b.approved ? scaleStep : !(loose || (often && !scaleStep && !(a.from !== "code" && b.from === "code")))) continue;
+      if (!loose && !(often && !scaleStep && !(a.from !== "code" && b.from === "code"))) continue;
       if (!best || d < best.d || (d === best.d && b.count > best.b.count)) best = { d, b };
     }
     if (best) a.like = best.b.name;

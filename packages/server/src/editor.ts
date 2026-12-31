@@ -1,3 +1,4 @@
+import { changeOptions } from "./compose/choices.js";
 import { readScreens } from "./design/screens.js";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -231,7 +232,7 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
     const now = readSettings(root, at);
     if ("error" in now) return error(now.error);
     const { of, settings: known, places } = now;
-    const answer: EditResponse = { ok: true, action: "settings", of, settings: known, places };
+    const answer: EditResponse = { ok: true, action: "settings", of, settings: known, places, ...(now.options && { options: now.options }) };
     if (!item) return answer;
     const made = compose.spotIn("file" in item.at ? { ...item.at, outside: true } : item.at, "replace");
     const found = "error" in made ? { why: made.error } : findItem(root, made, item);
@@ -333,7 +334,7 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
     const own = "file" in target ? { ...target, usage: undefined } : target;
     const isOwn = edit.do === "text" || edit.do === "size" || edit.do === "name";
     // A setting of something a list makes is set at its one use, for every item.
-    const at = compose.spotIn(isOwn ? own : edit.do === "setting" && "file" in target ? { ...target, outside: true } : target, "replace");
+    const at = compose.spotIn(isOwn ? own : (edit.do === "setting" || edit.do === "options") && "file" in target ? { ...target, outside: true } : target, "replace");
     if ("error" in at)
       return error(
         /list/i.test(at.error) && edit.do !== "text"
@@ -341,12 +342,15 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
           : at.error,
       );
     // A page component used in a draft: the draft's code as it is, not its preview file's.
-    const inDraft = !at.draft && draftOfFile(at.file);
-    const draft = inDraft && (await compose.codeOf(inDraft));
-    const spots = [draft ? { ...at, file: draft.file, code: draft.code, draft } : at];
+    const asWritten = async (spot: Spot & { draft?: Draft }): Promise<Spot & { draft?: Draft }> => {
+      const id = !spot.draft && draftOfFile(spot.file);
+      const draft = id && (await compose!.codeOf(id));
+      return draft ? { ...spot, file: draft.file, code: draft.code, draft } : spot;
+    };
+    const spots = [await asWritten(at)];
     if (edit.do === "text" && owner) {
       const use = compose.spotIn(owner, "replace");
-      if (!("error" in use)) spots.push(use);
+      if (!("error" in use)) spots.push(await asWritten(use));
     }
     // The other parts, which one change can only reach in the same file.
     const more: Spot[] = [];
@@ -368,6 +372,7 @@ export function createEditor({ root, apply, compose, compile, redraw }: Options)
     const change = (spot: Spot, tag?: string) => {
       if (edit.do === "repeat") return repeatParts([spot, ...more], edit.count);
       if (edit.do === "setting") return changeSetting(root, spot, String(edit.name), edit.value);
+      if (edit.do === "options") return changeOptions(spot, edit.now, edit.options);
       if (edit.do === "group" || edit.do === "move" || more.length) return editParts([spot, ...more], edit, { to, tailwind: usesTailwind(root), screens: () => readScreens(root) });
       if (edit.do === "ungroup") return ungroup(spot);
       if (edit.do === "name") return namePart(spot, edit.name);

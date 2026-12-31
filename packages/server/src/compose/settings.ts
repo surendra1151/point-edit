@@ -2,10 +2,11 @@ import path from "node:path";
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
 import type * as TS from "typescript";
-import type { Setting, SettingValue } from "@point-edit/core";
+import type { PartSettings, Setting, SettingValue } from "@point-edit/core";
 import { fileOpener, parseCode, projectRequire, walk } from "../code/checks.js";
 import { projectGraph, type Edge } from "../graph/graph.js";
 import { attributeName, attributesOf, literalOf, setAttribute, tagName } from "./literals.js";
+import { optionsIn } from "./choices.js";
 import { locate, type Spot } from "./move.js";
 import { insertAll } from "./place.js";
 
@@ -207,7 +208,7 @@ export function usesOfTag(root: string, file: string, tag: string): { to: string
 }
 
 /** The tag at a spot, and everything that can be set on it. */
-export function readSettings(root: string, spot: Spot): { of: string; settings: Setting[]; places: number; path: NodePath; tag: t.JSXOpeningElement } | { error: string } {
+export function readSettings(root: string, spot: Spot): { of: string; settings: Setting[]; places: number; options?: PartSettings["options"]; path: NodePath; tag: t.JSXOpeningElement } | { error: string } {
   let hit: ReturnType<typeof locate>;
   try {
     hit = locate(parseCode(spot.code, spot.file), spot);
@@ -238,7 +239,7 @@ export function readSettings(root: string, spot: Spot): { of: string; settings: 
     if (row.kind === "code") return [];
     return [{ ...clean, ...(value !== undefined ? { value } : spread && { note: "May be set by what's passed on with {...} here." }) }];
   });
-  return { of, settings, places: uses?.edges.length ?? 1, path: hit.path, tag };
+  return { of, settings, places: uses?.edges.length ?? 1, options: optionsIn(hit.path.node as t.JSXElement), path: hit.path, tag };
 }
 
 /** Why a value can't be given to a setting. */

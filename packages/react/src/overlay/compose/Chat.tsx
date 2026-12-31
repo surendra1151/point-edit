@@ -63,14 +63,14 @@ export function Conversation({ chat, taken, folded, onFold, onSend, onBlank, onC
       {folded ? (
         <p className="truncate pr-24 leading-5 text-white/60">{last}</p>
       ) : (
-        <div className="max-h-[min(16rem,40vh)] overflow-y-auto py-2">
+        <div className="max-h-[min(16rem,40vh)] overflow-y-auto [scrollbar-color:#ffffff40_transparent] py-2">
           <div role="log" aria-label="Conversation" className="grid gap-1.5 pr-24 leading-relaxed">
             {!lines.length && (
               <p className="text-white/90">What should we add? Say it in your own words, and where it goes if you know.</p>
             )}
             {lines.map((l, i) => (
               <p key={i} className={`whitespace-pre-wrap break-words ${l.role === "user" ? "text-white/55" : "text-white/90"}`}>
-                <span className={`mr-1.5 font-semibold ${l.role === "user" ? "" : "text-amber-300"}`}>
+                <span className={`mr-1.5 font-semibold ${l.role === "user" ? "" : "text-white"}`}>
                   {l.role === "user" ? "You" : "AI"}
                 </span>
                 {l.text}
@@ -98,7 +98,7 @@ export function Conversation({ chat, taken, folded, onFold, onSend, onBlank, onC
                   key={r}
                   type="button"
                   onClick={() => onSend(r)}
-                  className="rounded-md border border-amber-300/40 px-2 py-0.5 text-amber-100 hover:bg-amber-400/15"
+                  className="rounded-md border border-white/40 px-2 py-0.5 text-white hover:bg-white/15"
                 >
                   {r}
                 </button>

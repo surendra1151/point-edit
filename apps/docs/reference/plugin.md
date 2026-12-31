@@ -1,12 +1,12 @@
 # Plugin options
 
-Every option is optional. Pass them in `vite.config.ts`:
+Point-and-Edit is off until you set `enabled: true`. Every other option is optional, and counts only while it's on. Pass them in `vite.config.ts`:
 
 ```ts
 import pointEdit from "@point-edit/vite-plugin";
 
 export default defineConfig({
-  plugins: [pointEdit({ repoUrl: "https://github.com/acme/app" }), react()],
+  plugins: [pointEdit({ enabled: true, repoUrl: "https://github.com/acme/app" }), react()],
 });
 ```
 
@@ -14,7 +14,7 @@ Put `pointEdit()` before `react()`.
 
 | Option | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `enabled` | `boolean` | `true` | `false` turns Point-and-Edit off everywhere |
+| `enabled` | `boolean` | `false` | `true` turns Point-and-Edit on: the **Dev Mode** button, <kbd>Shift</kbd> + <kbd>D</kbd> and `?pointedit` |
 | `production` | `boolean` | `false` | Includes Dev Mode in [production builds](/reference/production) |
 | `network` | `boolean` | `false` | Lets [other computers](/teams/access#let-other-computers-in) in, with a token |
 | `team` | `string` | `"developer"` | The [team](/teams/roles). `POINT_EDIT_TEAM` sets it per person |

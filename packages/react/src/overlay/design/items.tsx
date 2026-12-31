@@ -1,6 +1,5 @@
-import { BadgeCheck, Check } from "lucide-react";
-import type { DesignAnswer, DesignComponent, DesignKind, DesignRequest, DesignStyle, StyleKind } from "@point-edit/core";
-import { can, runtimeConfig } from "../../config";
+import type { DesignAnswer, DesignComponent, DesignRequest, DesignStyle, StyleKind } from "@point-edit/core";
+import { runtimeConfig } from "../../config";
 
 /** What the Design system tab and its popups share. */
 
@@ -19,7 +18,6 @@ export async function design(body: DesignRequest): Promise<DesignAnswer> {
 
 export type Item = DesignComponent | DesignStyle;
 export const isStyle = (item: Item): item is DesignStyle => "kind" in item;
-export const kindOf = (item: Item): DesignKind => (isStyle(item) ? item.kind : "component");
 export const keyOf = (item: Item) => (isStyle(item) ? `${item.kind}:${item.name}` : `component:${item.file}#${item.name}`);
 
 export const SECTIONS: [StyleKind, string][] = [
@@ -43,25 +41,3 @@ export const label = (s: DesignStyle) => (s.kind === "color" ? s.name : writtenA
 export const likeLabel = (s: DesignStyle) => (s.like && s.kind !== "color" ? writtenAs({ ...s, name: s.like }) : s.like);
 export const times = (n: number) => (n === 0 ? "Not used" : n === 1 ? "Used once" : `Used ${n} times`);
 export const size = (s: DesignStyle) => (s.name === "full" ? "fully round" : s.px !== undefined ? `${s.px}px` : s.value);
-
-export function ApproveButton({ item: { approved }, name, onApprove }: { item: Item; name: string; onApprove: () => void }) {
-  const current = approved && !approved.changed;
-  if (!can("design")) return null;
-  return (
-    <button
-      type="button"
-      aria-pressed={Boolean(current)}
-      aria-label={current ? `${name} is approved. Take the approval back` : `Approve ${name}${approved ? " again" : ""}`}
-      title={
-        approved
-          ? `${approved.changed ? "Changed since it was approved" : "Approved"}${approved.by ? ` by ${approved.by}` : ""} on ${approved.at}`
-          : "Make this the one your team should use"
-      }
-      onClick={onApprove}
-      className={`mt-auto inline-flex items-center gap-1 self-start rounded-md px-1.5 py-1 text-[11px] font-semibold ${current ? "bg-emerald-500/20 text-emerald-200" : approved ? "bg-amber-300/20 text-amber-100" : "bg-white/10 text-white/80 hover:bg-white/15"}`}
-    >
-      {current ? <BadgeCheck size={12} /> : <Check size={12} />}
-      {current ? "Approved" : approved ? "Changed: approve again" : "Approve"}
-    </button>
-  );
-}

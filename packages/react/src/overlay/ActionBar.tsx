@@ -39,7 +39,7 @@ export default function ActionBar({ element, label, canGoUp, onParent, minLeft, 
   const fits = maxRight - minLeft >= BAR_WIDTH;
 
   const buttons = (
-    <div role="toolbar" aria-label="Actions for the selected element" className="flex w-max items-center gap-0.5 rounded-lg border border-white/15 bg-neutral-950/95 p-1 text-xs text-white shadow-2xl backdrop-blur">
+    <div role="toolbar" aria-label="Actions for the selected element" className="flex w-max items-center gap-0.5 rounded-xl pe-panel p-1 text-xs text-white">
       <button
         type="button"
         onClick={onParent}
@@ -57,7 +57,7 @@ export default function ActionBar({ element, label, canGoUp, onParent, minLeft, 
     <span
       // Cut off at the side panel rather than drawn over it.
       style={fits ? { maxWidth: Math.min(420, maxRight - left) } : undefined}
-      className="w-max max-w-[min(420px,calc(100vw-16px))] truncate rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-black shadow"
+      className="w-max max-w-[min(420px,calc(100vw-16px))] truncate rounded-md bg-neutral-950 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-white ring-1 ring-white/70"
     >
       {label}
     </span>

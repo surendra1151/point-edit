@@ -66,7 +66,7 @@ When you ask for a change, your request goes to your provider with details of th
 ## Turn AI off
 
 ```ts
-pointEdit({ ai: false })
+pointEdit({ enabled: true, ai: false })
 ```
 
 This also turns off direct edits on the canvas, because they use the same part of the dev server.

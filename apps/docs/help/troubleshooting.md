@@ -8,6 +8,7 @@ npx point-edit@beta doctor
 
 ## Dev Mode doesn't open
 
+- **Check that it's on.** Your Vite config needs `pointEdit({ enabled: true })`.
 - **Restart the dev server** after you install or change the config.
 - **Use `localhost`.** Dev Mode is off on other addresses and through tunnels. [Let other computers in](/teams/access#let-other-computers-in)
 - **Check `<PointEdit />`** is rendered next to your app.
@@ -16,7 +17,7 @@ npx point-edit@beta doctor
 
 ## An element shows no file or line
 
-- Check that `pointEdit()` comes **before** `react()` in your Vite config.
+- Check that `pointEdit(…)` comes **before** `react()` in your Vite config.
 - It may be a small piece inside a library's component. Select the component around it with <kbd>↑</kbd>.
 
 ## AI doesn't answer

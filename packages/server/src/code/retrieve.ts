@@ -1,4 +1,4 @@
-// Stable ranking keeps approved/frequent project defaults first when relevance ties.
+// Stable ranking keeps frequent project defaults first when relevance ties.
 const alternatives = [["cart", "basket", "bag"], ["dialog", "modal"], ["select", "dropdown"], ["notification", "toast"], ["search", "lookup"]];
 export function words(text: string) {
   return new Set(text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z0-9]{3,}/g));

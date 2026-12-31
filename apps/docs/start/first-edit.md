@@ -20,11 +20,11 @@ Open the address Vite prints.
 
 ## 2. Open Dev Mode
 
-Press <kbd>Shift</kbd> + <kbd>D</kbd>. You see the **canvas**, with your components as cards. Press <kbd>C</kbd> to switch to the **live page**.
+Press <kbd>Shift</kbd> + <kbd>D</kbd>. Your page opens, ready to edit.
 
 ## 3. Select the button
 
-Click **Reserve a spot**. The label on the page shows its component and line, and the panel on the right shows its code.
+Click **Reserve a spot**. The label on the page shows its component and line, and the panel on the right shows what you can change. Its code is in the **Code** tab.
 
 ![The button is selected, and the panel shows its code in App.tsx](/shots/ticket-1.webp)
 
@@ -58,4 +58,4 @@ Click **Undo apply** to put the file back.
 
 - [Fix CSS problems](/guides/diagnose) lists everything Diagnose checks.
 - [Change with AI](/guides/change-with-ai) is for when you'd rather describe the change.
-- [Canvas and Live page](/guides/canvas) explains the two views.
+- [The workspace](/guides/canvas) explains what is where.

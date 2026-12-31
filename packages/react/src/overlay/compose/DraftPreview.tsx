@@ -30,7 +30,7 @@ class Boundary extends Component<{ onError: (message: string) => void; children:
 
 type Props = {
   /** A draft, or a component of the project that can be shown on its own. */
-  draft: Pick<Draft, "id" | "previewUrl" | "css">;
+  draft: Pick<Draft, "id" | "previewUrl" | "css"> & { element?: Draft["element"] };
   /** The export to show. */
   exported?: string;
   /** Loads the file again when it changes. Without one, it shares the copy the page has loaded. */
@@ -154,10 +154,10 @@ export default function DraftPreview({ draft, exported = "default", revision, wi
         className={live ? undefined : "pointer-events-none"}
         style={{ width: FRAME_W, transform: scale === 1 ? undefined : `scale(${scale})`, transformOrigin: "top left" }}
       >
-        <div ref={host} data-draft-preview={draft.id} />
+        <div ref={host} data-draft-preview={draft.id} data-draft-file={/\.point-edit\/drafts\/.+/.exec(draft.previewUrl)?.[0]} data-draft-element={draft.element} />
       </div>
       {error && (
-        <p role="alert" className="absolute inset-0 overflow-auto bg-red-950/90 p-2 font-mono text-[10px] text-red-100">
+        <p role="alert" className="absolute inset-0 overflow-auto [scrollbar-color:#ffffff40_transparent] bg-red-950/90 p-2 font-mono text-[10px] text-red-100">
           Couldn't render: {error}
         </p>
       )}

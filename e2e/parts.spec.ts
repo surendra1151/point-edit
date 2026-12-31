@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Deleting, duplicating, retyping and resizing on the preview write real files; they're put back afterwards.
 const at = (file: string) => path.resolve(process.env.PE_TEST_APP!, "src", file);
 const WELCOME = at("components/Welcome.tsx");
-const FILES = [WELCOME, at("App.tsx"), at("components/ProjectGrid.tsx"), at("components/Stats.tsx")].map((file) => ({
+const FILES = [WELCOME, at("App.tsx"), at("components/ProjectGrid.tsx"), at("components/Stats.tsx"), at("components/Sidebar.tsx")].map((file) => ({
   file,
   code: fs.readFileSync(file, "utf8"),
 }));
@@ -252,6 +252,33 @@ test("double-click retypes text shown so small that its handles are as large", a
   await page.keyboard.press("Escape");
 });
 
+test("duplicating the link of a menu item adds one item to the menu", async ({ page }) => {
+  await openFull(page, "Sidebar");
+  const links = page.locator("aside nav a");
+  const link = await spot(page, "aside", "a", "Settings");
+  await page.mouse.click(link.x + 20, link.y + 6);
+  const inspector = page.getByRole("dialog", { name: "Point and Edit inspector" });
+  await expect(inspector).toContainText("Link “Settings”");
+  await expect(inspector).toContainText("in Sidebar");
+  await toolbar(page).getByRole("button", { name: /^Duplicate/ }).click();
+  await expect(status(page)).toContainText("Added an item to NAV", { timeout: 15_000 });
+  expect(fs.readFileSync(at("components/Sidebar.tsx"), "utf8").match(/"Settings/g)).toHaveLength(2);
+  await expect(links).toHaveCount(6);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(links).toHaveCount(5);
+});
+
+test("closing the inspector leaves the preview open, and selecting shows it again", async ({ page }) => {
+  const full = await openFull(page, "Welcome");
+  const inspector = page.getByRole("dialog", { name: "Point and Edit inspector" });
+  await inspector.getByRole("button", { name: "Close inspector" }).click();
+  await expect(inspector).toBeHidden();
+  await expect(full.locator("[data-screen]")).toBeVisible();
+  const docs = await spot(page, SECTION, "button", "Read the docs");
+  await page.mouse.click(docs.x + 20, docs.y + 10);
+  await expect(inspector).toContainText("Button “Read the docs”");
+});
+
 test("duplicates a part, and drags an edge to a size on the scale", async ({ page }) => {
   const full = await openFull(page, "Welcome");
   const docs = await spot(page, SECTION, "button", "Read the docs");
@@ -434,10 +461,7 @@ test("a draft's card shows who made it and its status, and Share says what goes 
   }
 });
 
-test("the Design system lists what the code uses, and approving is saved in the project", async ({ page }) => {
-  const dir = path.resolve(process.env.PE_TEST_APP!, ".point-edit/design");
-  const before = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-  const mine = () => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => !before.includes(f)) : []);
+test("the Design system lists what the code uses, and asks which of similar values to keep", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   // Not on the page, so it's rendered on its own.
@@ -445,13 +469,12 @@ test("the Design system lists what the code uses, and approving is saved in the 
   fs.writeFileSync(alone, `export function E2eAlone() {\n  return <p className="rounded-lg bg-indigo-600 p-4 text-white">On my own</p>;\n}\n`);
   try {
     await page.goto("/?pointedit");
-    await page.getByRole("tab", { name: "Design system" }).click();
+    await page.getByRole("button", { name: "Styles", exact: true }).click();
     const view = page.getByRole("region", { name: "Design system" });
     const components = view.getByRole("region", { name: "Components" });
     const card = components.getByRole("article", { name: "ProjectCard" });
     await expect(card).toContainText("src/components/ProjectGrid.tsx");
     await expect(view.getByRole("region", { name: "Colors" }).getByRole("article", { name: "indigo-600" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add element" })).toHaveCount(0);
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design.png` });
     const own = components.getByRole("article", { name: "E2eAlone" });
     await own.scrollIntoViewIfNeeded();
@@ -459,14 +482,42 @@ test("the Design system lists what the code uses, and approving is saved in the 
     await expect(own).toContainText("Not used");
     if (process.env.SHOT) await own.screenshot({ path: `${process.env.SHOT}/design-alone.png` });
 
-    await card.getByRole("button", { name: "Approve ProjectCard" }).click();
-    await expect(card.getByRole("button", { name: /is approved/ })).toHaveAttribute("aria-pressed", "true");
-    // Shown at once, saved a moment later.
-    await expect.poll(mine).toHaveLength(1);
-    expect(JSON.parse(fs.readFileSync(path.join(dir, mine()[0]), "utf8"))).toMatchObject({ kind: "component", name: "ProjectCard" });
+    // Being used is enough: nothing to approve.
+    await expect(view.getByRole("button", { name: /approve/i })).toHaveCount(0);
+
+    // Every value but the one kept changes, after the review.
+    const group = view.getByRole("region", { name: "Corners" }).getByRole("group", { name: /^\d+ similar corners$/ });
+    await expect(group).toContainText("keep one?");
+    await group.getByRole("button", { name: "Keep rounded-lg" }).click();
+    const review = page.getByRole("region", { name: "Code change" });
+    await expect(review).toContainText(/Use lg instead of .*md/);
+    await review.getByRole("button", { name: "Close", exact: true }).first().click();
+    await expect(review).toHaveCount(0);
+    // One written out in the code can be kept too, or another picked for both.
+    const colors = view.getByRole("region", { name: "Colors" }).getByRole("group").filter({ hasText: "#64748b" });
+    await colors.getByRole("button", { name: "Keep #64748b" }).click();
+    await expect(review).toContainText("Change slate-500 to #64748b and use it instead of #64748b");
+    await review.getByRole("button", { name: "Close", exact: true }).first().click();
+    await colors.getByRole("button", { name: "Pick another color" }).click();
+    await colors.getByRole("textbox", { name: "Value" }).fill("nope");
+    await colors.getByRole("button", { name: "Review change" }).click();
+    await expect(colors.getByRole("alert")).toContainText("isn't a color");
+    await colors.getByRole("textbox", { name: "Value" }).fill("#0f766e");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-pick.png` });
+    await colors.getByRole("button", { name: "Review change" }).click();
+    await expect(review).toContainText("Change slate-500 to #0f766e");
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-pick-review.png` });
+    await review.getByRole("button", { name: "Close", exact: true }).first().click();
+    // They're meant to differ: it stops asking, also after a reload.
+    await group.getByRole("button", { name: "They're different" }).click();
+    await expect(group).toHaveCount(0);
+    await page.reload();
+    await expect(card).toBeVisible();
+    await expect(group).toHaveCount(0);
 
     await view.getByRole("button", { name: /^Nearly the same/ }).click();
     await expect(view.getByRole("article", { name: "rounded-md" })).toContainText("Nearly rounded-lg");
+    await expect(group).toHaveCount(1);
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/design-close.png` });
     await view.getByRole("article", { name: "#64748b" }).getByRole("button", { name: "#64748b", exact: true }).click();
     const details = page.getByRole("dialog", { name: "#64748b" });
@@ -476,20 +527,14 @@ test("the Design system lists what the code uses, and approving is saved in the 
     await page.keyboard.press("Escape");
     await expect(details).toHaveCount(0);
 
-    await view.getByRole("button", { name: /^Approved/ }).first().click();
-    await expect(view.getByRole("article")).toHaveCount(1 + before.length);
-    await card.getByRole("button", { name: /is approved/ }).click();
-    await expect.poll(mine).toHaveLength(0);
-
     await view.getByRole("button", { name: /^Everything/ }).click();
-    await page.getByRole("textbox", { name: "Find a part of the page" }).fill("welcome");
+    await view.getByRole("textbox", { name: "Find a style" }).fill("welcome");
     await expect(components.getByRole("article")).toHaveCount(1);
     await components.getByRole("button", { name: "Welcome", exact: true }).click();
-    await page.getByRole("button", { name: "Show on the canvas" }).click();
+    await page.getByRole("button", { name: "Show on the page" }).click();
     await expect(page.getByRole("tab", { name: "Components" })).toHaveAttribute("aria-selected", "true");
     expect(errors).toEqual([]);
   } finally {
-    for (const f of mine()) fs.rmSync(path.join(dir, f));
     fs.rmSync(alone, { force: true });
   }
 });
@@ -508,7 +553,7 @@ test("the Design system adds, edits, replaces and deletes values through a revie
   };
   try {
     await page.goto("/?pointedit");
-    await page.getByRole("tab", { name: "Design system" }).click();
+    await page.getByRole("button", { name: "Styles", exact: true }).click();
 
     // Add
     await view.getByRole("button", { name: "New corner" }).click();
@@ -587,7 +632,8 @@ test("Cmd+Z works through every write in order, on the canvas and the live page,
   expect(welcome()).not.toContain("Read the docs");
 
   // The same list on the live page.
-  await page.getByRole("button", { name: "Live page", exact: true }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
   const bar = page.getByRole("combobox", { name: "Command bar" });
   await bar.blur();
   await page.keyboard.press("ControlOrMeta+z");
@@ -601,7 +647,7 @@ test("Cmd+Z works through every write in order, on the canvas and the live page,
   await button.scrollIntoViewIfNeeded();
   await button.dispatchEvent("click");
   await page.keyboard.press("Delete");
-  await expect(page.getByRole("status").filter({ hasText: "switch to Canvas" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "switch to Edit" })).toBeVisible();
   expect(welcome()).toBe(original);
 });
 
@@ -625,7 +671,8 @@ test("a draft isn't offered to open in an editor: it isn't in the code yet", asy
     await page.reload();
     await page.getByRole("button", { name: `Open ${name} full size` }).click();
     const inspector = page.getByRole("dialog", { name: "Point and Edit inspector" });
-    await expect(inspector).toContainText("This is a draft. It isn't in your code yet");
+    await inspector.getByRole("tab", { name: "Code", exact: true }).click();
+    await expect(inspector).toContainText("This draft isn't in your code yet");
     await expect(inspector.getByRole("button", { name: "Open in editor" })).toHaveCount(0);
   } finally {
     await post({ action: "discard", draftId: draft.id });

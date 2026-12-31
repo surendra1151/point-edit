@@ -4,7 +4,7 @@ import { allowed, canUngroup, emptyIn, groupLayout, layersOf, lockedAt, matching
 
 const at = (selector: string) => document.querySelector(selector)!;
 const id = (line: number, name = "A") => `data-pe-id="src/${name}.tsx:${line}:5:${name}"`;
-const outline = (l: Layer): string => `${l.label}${l.copies.length > 1 ? `×${l.copies.length}` : ""}${l.children.length ? `(${l.children.map(outline).join(" ")})` : ""}`;
+const outline = (l: Layer): string => `${l.label}${l.copies.length > 1 ? `:${l.text}` : ""}${l.children.length ? `(${l.children.map(outline).join(" ")})` : ""}`;
 const rows = (l: Layer): Layer[] => [l, ...l.children.flatMap(rows)];
 const row = (label: string) => rows(layersOf(at("main"))).find((l) => l.label === label)!;
 
@@ -21,13 +21,13 @@ beforeEach(() => {
 });
 
 describe("the layer tree", () => {
-  it("nests as the code does: names, one row for a list's items, one for each use of a component", () => {
-    expect(outline(layersOf(at("main")))).toBe("A(Hero(h1 p) button ul(li×3) Card(h3) Card(h3))");
+  it("nests as the code does: names, a row for each of a list's items and each use of a component", () => {
+    expect(outline(layersOf(at("main")))).toBe("A(Hero(Heading Text) Button List(List item:One List item:Two List item:Three) Card(Heading) Card(Heading))");
   });
   it("finds the way to an element, also in another copy of a repeated one", () => {
     const tree = layersOf(at("main"));
     expect(pathTo(tree, at("h1"))).toEqual(["0", "0/0", "0/0/0"]);
-    expect(pathTo(tree, document.querySelectorAll("li")[2])).toEqual(["0", "0/2", "0/2/0"]);
+    expect(pathTo(tree, document.querySelectorAll("li")[2])).toEqual(["0", "0/2", "0/2/2"]);
     expect(pathTo(tree, document.body)).toEqual([]);
   });
   it("searches names, tags and words, and keeps what holds a match", () => {
@@ -36,8 +36,8 @@ describe("the layer tree", () => {
       return hit && outline(hit);
     };
     expect(found("hero")).toBe("A(Hero)");
-    expect(found("h1")).toBe("A(Hero(h1))");
-    expect(found("one")).toContain("li×3");
+    expect(found("h1")).toBe("A(Hero(Heading))");
+    expect(found("one")).toBe("A(List(List item:One))");
     expect(found("zzz")).toBeNull();
   });
 });
@@ -56,21 +56,28 @@ describe("locks", () => {
   it("let nothing be dropped in, only beside", () => {
     setLocked(at("section"), true);
     expect(placeAt(row("Hero"), "inside-end", [at("button")])).toMatchObject({ refused: true, why: expect.stringContaining("locked") });
-    expect(placeAt(row("h1"), "after", [at("button")])).toMatchObject({ refused: true });
+    expect(placeAt(row("Heading"), "after", [at("button")])).toMatchObject({ refused: true });
     expect(placeAt(row("Hero"), "after", [at("button")]).refused).toBeUndefined();
   });
 });
 
 describe("dropping on a layer", () => {
   it("follows what HTML allows, for every part", () => {
-    expect(placeAt(row("ul"), "inside-end", [at("button")])).toMatchObject({ refused: true, why: "A list holds only list items" });
+    expect(placeAt(row("List"), "inside-end", [at("button")])).toMatchObject({ refused: true, why: "A list holds only list items" });
     expect(placeAt(row("Hero"), "inside-end", [at("button"), at("li")])).toMatchObject({ refused: true, why: "A list item goes only in a list" });
   });
   it("goes beside the whole list, not between its items", () => {
-    expect(placeAt(row("li"), "after", [])).toMatchObject({ anchor: document.querySelectorAll("li")[2], outside: true });
+    expect(placeAt(row("List item"), "after", [])).toMatchObject({ anchor: document.querySelectorAll("li")[2], outside: true });
+  });
+  it("goes between a list's items when it's one of them", () => {
+    const items = document.querySelectorAll("li");
+    const second = rows(layersOf(at("main"))).find((l) => l.el === items[1])!;
+    expect(placeAt(second, "before", [items[2]])).toMatchObject({ anchor: items[1], position: "before" });
+    expect(placeAt(second, "before", [items[2]]).outside).toBeUndefined();
+    expect(placeAt(second, "before", [at("button")])).toMatchObject({ refused: true });
   });
   it("never goes inside what's being moved", () => {
-    expect(placeAt(row("h1"), "after", [at("section"), at("button")])).toMatchObject({ refused: true, why: expect.stringContaining("inside themselves") });
+    expect(placeAt(row("Heading"), "after", [at("section"), at("button")])).toMatchObject({ refused: true, why: expect.stringContaining("inside themselves") });
     // Beside one of them is fine: they gather there.
     expect(allowed({ anchor: at("section"), position: "after", line: { left: 0, top: 0, width: 0, height: 0 } }, [at("section"), at("button")]).refused).toBeUndefined();
   });

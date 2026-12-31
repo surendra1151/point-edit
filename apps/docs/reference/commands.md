@@ -37,7 +37,7 @@ Press <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>K</kbd>, then type `/` to see them.
 
 | Command | What it does |
 | --- | --- |
-| `/canvas` | Switches between the canvas and the live page |
+| `/preview` | Shows only your app. `/edit` goes back |
 | `/freeze` | Pauses animations and videos |
 | `/voice` | Reads answers aloud, or stops |
 | `/exit` | Closes Dev Mode |

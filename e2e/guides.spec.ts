@@ -138,7 +138,7 @@ test("a part that uses its list's data can't leave it, and says so before it's d
 
 test("on a phone's screen, and right to left, the guides are where the page is", async ({ page }) => {
   await page.goto("/?pointedit");
-  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("tab", { name: "Page", exact: true }).click();
   await page.getByRole("button", { name: "Phone", exact: true }).click();
   await expect(page.getByText("390 px · edits apply to all sizes")).toBeVisible(saved);
   await page.getByRole("button", { name: "Add element" }).click();
@@ -178,7 +178,7 @@ test("a locked area is shaded, and takes nothing", async ({ page }) => {
   const full = await openFull(page, "Welcome");
   const layers = page.getByRole("button", { name: "Layers", exact: true });
   await layers.click();
-  const row = page.getByRole("treeitem", { name: /^div/ }).first();
+  const row = page.getByRole("treeitem", { name: /^Row/ }).first();
   await row.hover();
   await row.getByRole("button", { name: /^Lock/ }).click();
   await page.getByRole("button", { name: "Add element" }).click();

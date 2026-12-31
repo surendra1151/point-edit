@@ -15,7 +15,7 @@ async function openAs(page: Page, team: string, abilities: string[]) {
     [team, abilities] as const,
   );
   await page.goto("/?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
 }
 
 const dock = (page: Page) => page.getByRole("dialog", { name: "Point and Edit inspector" });
@@ -27,7 +27,7 @@ test("the Product team sees its own tools: no code, no canvas editing, no agent"
   await button.scrollIntoViewIfNeeded();
   await button.dispatchEvent("click");
   await expect(dock(page)).toBeVisible();
-  await expect(dock(page).getByRole("heading", { name: "Code" })).toHaveCount(0);
+  await expect(dock(page).getByRole("tab", { name: "Code" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New component" })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Command bar" })).toBeVisible();
 });
@@ -38,18 +38,20 @@ test("the Design team can see code but not edit it", async ({ page }) => {
   const button = page.getByRole("button", { name: "New project", exact: true });
   await button.scrollIntoViewIfNeeded();
   await button.dispatchEvent("click");
-  await expect(dock(page).getByText("Code", { exact: true }).first()).toBeVisible();
+  await dock(page).getByRole("tab", { name: "Code" }).click();
+  await expect(dock(page).getByRole("heading", { name: "Code" })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Edit/ })).toHaveCount(0);
 });
 
 test("developers see no team label", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
   await page.goto("/?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
   await expect(page.getByText(/· \w+ team/)).toHaveCount(0);
   const button = page.getByRole("button", { name: "New project", exact: true });
   await button.scrollIntoViewIfNeeded();
   await button.dispatchEvent("click");
+  await dock(page).getByRole("tab", { name: "Code" }).click();
   // The tools the other teams don't get are here.
   await expect(dock(page).getByRole("button", { name: /^Edit/ })).toBeVisible();
   await expect(dock(page).getByRole("heading", { name: "Code" })).toBeVisible();

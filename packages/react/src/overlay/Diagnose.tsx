@@ -12,8 +12,8 @@ type Props = {
 
 const SEVERITY: Record<Severity, { icon: typeof Info; className: string; label: string }> = {
   problem: { icon: OctagonAlert, className: "text-red-300", label: "Problem" },
-  warning: { icon: AlertTriangle, className: "text-amber-300", label: "Warning" },
-  info: { icon: Info, className: "text-sky-300", label: "Note" },
+  warning: { icon: AlertTriangle, className: "text-white", label: "Warning" },
+  info: { icon: Info, className: "text-white/80", label: "Note" },
 };
 
 /** Renders `code` spans written with backticks in finding text. */
@@ -47,7 +47,7 @@ function FindingItem({ finding, onSelect, onHover, onFix, busy }: { finding: Fin
       {finding.classes && finding.classes.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1 pl-[22px]">
           {finding.classes.map((c) => (
-            <code key={c} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200">
+            <code key={c} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white">
               {c}
             </code>
           ))}
@@ -60,7 +60,7 @@ function FindingItem({ finding, onSelect, onHover, onFix, busy }: { finding: Fin
               type="button"
               disabled={busy}
               onClick={() => finding.fix && onFix(finding.fix)}
-              className="inline-flex items-center gap-1 rounded bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-black hover:bg-amber-300 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-40"
             >
               {finding.fix.kind === "ai" ? <Sparkles size={12} /> : <Wand2 size={12} />}
               {finding.fix.label}
@@ -96,7 +96,7 @@ export default function Diagnose({ diagnosis, ...actions }: Props) {
     <div>
       {findings.length === 0 ? (
         <p className="flex items-center gap-2 px-4 py-4 text-xs text-white/75">
-          <CheckCircle2 size={15} className="text-emerald-300" /> Nothing looks wrong with this element.
+          <CheckCircle2 size={15} className="text-white" /> Nothing looks wrong with this element.
         </p>
       ) : (
         <ul aria-label="Findings">
@@ -107,11 +107,11 @@ export default function Diagnose({ diagnosis, ...actions }: Props) {
       )}
       {passed.length > 0 && (
         <div className="border-t border-white/10 px-4 py-3">
-          <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300/80">Passed</h3>
+          <h3 className="mb-1.5 text-xs font-semibold text-white">Passed</h3>
           <ul className="space-y-0.5 text-[11px] text-white/50">
             {passed.map((c) => (
               <li key={c.id} className="flex items-center gap-1.5">
-                <CheckCircle2 size={11} className="text-emerald-400/70" /> {c.label}
+                <CheckCircle2 size={11} className="text-white" /> {c.label}
               </li>
             ))}
           </ul>

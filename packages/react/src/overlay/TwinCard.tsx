@@ -10,7 +10,7 @@ export default function TwinCard({ tag, groups, onSkip, onUpdate }: Props) {
     <section
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       aria-label="Matching elements"
-      className="fixed bottom-[124px] left-1/2 flex w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 p-2.5 text-xs text-white shadow-2xl"
+      className="fixed bottom-[124px] left-1/2 flex w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 items-center gap-2 rounded-2xl pe-panel p-2.5 text-xs text-white"
       style={{ zIndex: POINT_EDIT.zIndex + 2 }}
     >
       <p className="flex-1">
@@ -22,7 +22,7 @@ export default function TwinCard({ tag, groups, onSkip, onUpdate }: Props) {
       <button
         type="button"
         onClick={onUpdate}
-        className="rounded-md bg-amber-400 px-2 py-1 font-semibold text-black hover:bg-amber-300"
+        className="rounded-md bg-white px-2 py-1 font-semibold text-black hover:bg-neutral-200"
       >
         Update all
       </button>

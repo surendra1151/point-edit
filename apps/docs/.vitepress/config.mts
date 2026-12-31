@@ -37,7 +37,7 @@ export default defineConfig({
       {
         text: "Guides",
         items: [
-          page("Canvas and Live page", "/guides/canvas"),
+          page("The workspace", "/guides/canvas"),
           page("Inspect an element", "/guides/inspect"),
           page("Fix CSS problems", "/guides/diagnose"),
           page("Change with AI", "/guides/change-with-ai"),

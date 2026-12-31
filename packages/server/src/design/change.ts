@@ -19,8 +19,6 @@ export type Planned = {
   files: { file: string; before: string; after: string | null }[];
   /** Worth knowing before writing. */
   notes: string[];
-  /** What was deleted is gone for good, so its approval goes too. */
-  gone?: boolean;
 };
 
 class Refused extends Error {}
@@ -96,6 +94,11 @@ class Drafting {
   }
   edit(file: string, start: number, end: number, text: string) {
     this.edits.set(file, [...(this.edits.get(file) ?? []), { start, end, text }]);
+  }
+  /** Whatever was planned there gives way to this. */
+  only(file: string, start: number, end: number, text: string) {
+    this.edits.set(file, (this.edits.get(file) ?? []).filter((e) => e.end <= start || e.start >= end));
+    this.edit(file, start, end, text);
   }
   files(): Planned["files"] {
     return [...this.edits].map(([file, edits]) => {
@@ -303,10 +306,28 @@ function plan(root: string, change: DesignChange): Planned {
 
   if (change.do === "replace") {
     if (!to) return refuse("Pick what to use instead.");
-    const { changed, left, built } = swapUses(root, theme, drafting, kind, name, to);
-    if (!changed) refuse(left.length ? `Nothing can be changed from here: ${list(left)}.` : `Nothing uses ${name}.`);
+    const names = [...new Set([name, ...(change.also ?? [])])];
+    if (names.includes(to.name)) refuse("That's the same one.");
+    const swaps = names.map((n) => swapUses(root, theme, drafting, kind, n, to));
+    const changed = swaps.reduce((sum, s) => sum + s.changed, 0);
+    const left = [...new Set(swaps.flatMap((s) => s.left))];
+    const { built } = swaps[0];
+    if (!changed) refuse(left.length ? `Nothing can be changed from here: ${list(left)}.` : `Nothing uses ${list(names)}.`);
     if (left.length) notes.push(`These stay as they are: ${list(left)}.`);
-    return { summary: `Use ${withName} instead of ${name} in ${places(changed)}`, files: drafting.files(), notes: [...notes, ...builtNote(built)] };
+    let becomes = "";
+    if (change.value !== undefined && change.value.trim() !== to.value) {
+      const value = checkValue(kind, change.value);
+      const target = editTarget(kind, to.name, theme);
+      if (typeof target === "string") return refuse(target);
+      const own = swapUses(root, theme, new Drafting(root), kind, to.name, null);
+      const total = own.changed + own.left.length;
+      if (target.at) drafting.only(target.at.file, target.at.valueStart, target.at.valueEnd, value);
+      else define(theme, drafting, variableOf(kind, to.name), value);
+      becomes = `Change ${to.name} to ${value} and use`;
+      if (total) notes.push(`${to.name} changes in the ${places(total)} that already ${total === 1 ? "uses" : "use"} it.`);
+      if (target.other.length) notes.push(`Its value under ${list(target.other)} stays as it is.`);
+    }
+    return { summary: `${becomes ? `${becomes} it` : `Use ${withName}`} instead of ${list(names)} in ${places(changed)}`, files: drafting.files(), notes: [...notes, ...builtNote(built)] };
   }
 
   if (change.do !== "delete") return refuse("Unknown change.");
@@ -332,7 +353,6 @@ function plan(root: string, change: DesignChange): Planned {
     summary: falls ? `Put ${name} back to Tailwind's ${before}` : `Delete ${name}${changed ? ` and use ${withName} in ${places(changed)}` : ""}`,
     files: drafting.files(),
     notes: [...notes, ...(falls ? [] : builtNote(built))],
-    gone: !falls,
   };
 }
 
@@ -343,5 +363,5 @@ function deleteComponent(root: string, { name, file }: { name: string; file: str
   const before = fs.readFileSync(path.join(root, file), "utf8");
   const keep = whyKeep(root, { file, name }, before, { file: "", code: "" }, drafts(root));
   if (keep) refuse(`${name} can't be deleted with its file: ${keep}.`);
-  return { summary: `Delete ${name} and its file`, files: [{ file, before, after: null }], notes: [], gone: true };
+  return { summary: `Delete ${name} and its file`, files: [{ file, before, after: null }], notes: [] };
 }

@@ -2,16 +2,14 @@ import type { CodeChangeResponse, CodeWriteResponse } from "./source.js";
 
 /**
  * The design system: the components, colours, type, spacing and corners the
- * project's code really uses, and which of them the team approved. Read from
- * the source every time; only approvals are stored, one small file each in
- * `.point-edit/design/`, shared through Git like the code.
+ * project's code really uses. What's used is the design system: it's read from
+ * the source every time, and nothing about it is stored.
  */
 
 export const DEV_DESIGN_ENDPOINT = "/__point-edit/design";
 
 export const STYLE_KINDS = ["color", "text", "weight", "font", "spacing", "radius"] as const;
 export type StyleKind = (typeof STYLE_KINDS)[number];
-export type DesignKind = "component" | StyleKind;
 
 /** Names a new value can have, checked as it's typed and again before it's planned. */
 export const STYLE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -19,15 +17,6 @@ export const STYLE_NAME_RULE = "Use lowercase letters, numbers and dashes for th
 
 /** A place in the source. Lines start at 1, columns at 0. */
 export type DesignUse = { file: string; line: number; column: number };
-
-export type Approval = {
-  /** Who approved it: their name in Git. */
-  by?: string;
-  /** Day it was approved, e.g. 2026-12-14. */
-  at: string;
-  /** What was approved isn't what the code has now. */
-  changed: boolean;
-};
 
 export type DesignComponent = {
   name: string;
@@ -43,7 +32,6 @@ export type DesignComponent = {
   previewUrl?: string;
   /** The export to show; "default" for the default one. */
   exported?: string;
-  approved?: Approval;
 };
 
 export type DesignStyle = {
@@ -64,15 +52,15 @@ export type DesignStyle = {
   uses: DesignUse[];
   /** Another value so close to this one that it's probably meant to be the same. */
   like?: string;
-  approved?: Approval;
 };
 
 export type DesignSystem = { components: DesignComponent[]; styles: DesignStyle[] };
 
 /** A change to the design system. Each becomes a plan: every file it touches, shown before anything is written. */
 export type DesignChange =
-  /** Use another value of the same kind everywhere this one is used. */
-  | { do: "replace"; kind: StyleKind; name: string; with: string }
+  /** Use another value of the same kind everywhere this one is used, and everywhere those in `also` are.
+   * With `value`, the one that takes their place gets that value first, in the same change. */
+  | { do: "replace"; kind: StyleKind; name: string; also?: string[]; with: string; value?: string }
   /** Add a value to the app's theme. `instead` is one written out in the code that it takes the place of. */
   | { do: "create"; kind: StyleKind; name: string; value: string; instead?: string }
   /** Change what a value comes to, everywhere at once. */
@@ -84,11 +72,10 @@ export type DesignChange =
 
 export type DesignRequest =
   | { action: "read" }
-  | { action: "approve"; kind: DesignKind; name: string; file?: string; approved: boolean }
   | { action: "plan"; change: DesignChange }
   | { action: "write"; planId: string }
   | { action: "undo" | "redo"; applyId: string };
 
-/** For `read` and `approve`. `plan` answers like a code change, `write` and `undo` like writing one. */
+/** For `read`. `plan` answers like a code change, `write` and `undo` like writing one. */
 export type DesignResponse = { ok: true; system: DesignSystem } | { ok: false; error: string };
 export type DesignAnswer = DesignResponse | CodeChangeResponse | CodeWriteResponse;

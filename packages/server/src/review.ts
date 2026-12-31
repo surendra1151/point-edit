@@ -68,10 +68,11 @@ export function createReviewService(root: string, team: () => string) {
     return { top, prefix, git };
   }
 
-  /** What Point-and-Edit changed that differs from the last commit: its writes, and design approvals. */
+  /** What Point-and-Edit changed that differs from the last commit: its writes. */
   async function changed() {
     const { top, prefix, git } = await repo();
-    const paths = [...[...written.keys()].map((f) => prefix + f), `${prefix}.point-edit/design`];
+    if (!written.size) return { top, prefix, git, files: [] };
+    const paths = [...written.keys()].map((f) => prefix + f);
     // Raw: each entry starts with a two-letter status, which may begin with a space.
     const raw = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...paths], { raw: true });
     const files: { file: string; at: string; status: ReviewFile["status"] }[] = [];
