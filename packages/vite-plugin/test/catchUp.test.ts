@@ -1,9 +1,10 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PAGE_CODE_KEY } from "@point-edit/core";
-import { createCatchUp, noteVersion, versionOf, withoutReload } from "../src/catchUp.js";
+import { createCatchUp, hearLate, noteVersion, versionOf, withoutReload } from "../src/catchUp.js";
 
 let root: string;
 let file: string;
@@ -87,5 +88,41 @@ describe("a component that was just made", () => {
     expect(withoutReload([module("/src/New.tsx", false, "/src/App.tsx")], all)).toBeUndefined();
     expect(withoutReload([module("/src/New.tsx", true)], all)).toBeUndefined();
     expect(withoutReload([], all)).toBeUndefined();
+  });
+});
+
+describe("a change right after another", () => {
+  const listen = (matters = true) => {
+    const watcher = new EventEmitter();
+    hearLate(watcher as Parameters<typeof hearLate>[0], () => matters);
+    const heard = vi.fn();
+    watcher.on("change", heard);
+    return { heard, change: () => watcher.emit("change", file) };
+  };
+  it("is told when the watcher left it out, once", () => {
+    const { heard, change } = listen();
+    change();
+    fs.writeFileSync(file, `${OLD}\n// more`);
+    vi.advanceTimersByTime(5000);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+  it("isn't told twice when the watcher told it, or when nothing came after", () => {
+    const { heard, change } = listen();
+    change();
+    fs.writeFileSync(file, `${OLD}\n// more`);
+    vi.advanceTimersByTime(60);
+    change();
+    vi.advanceTimersByTime(5000);
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+  it("leaves deleted files, and files the app doesn't use, alone", () => {
+    const [used, unused] = [listen(), listen(false)];
+    unused.change();
+    fs.writeFileSync(file, `${OLD}\n// more`);
+    used.change();
+    fs.rmSync(file);
+    vi.advanceTimersByTime(5000);
+    expect(used.heard).toHaveBeenCalledTimes(1);
+    expect(unused.heard).toHaveBeenCalledTimes(1);
   });
 });

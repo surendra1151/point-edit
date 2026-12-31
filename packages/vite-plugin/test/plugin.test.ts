@@ -198,6 +198,7 @@ function startPlugin(options: Parameters<typeof pointEdit>[0] = {}) {
   const server = {
     config: { root: tmp, mode: "development", envDir: tmp },
     // Route-less middleware (the unlock link) isn't an endpoint.
+    watcher: { on: () => {}, emit: () => {} },
     middlewares: { use: (route: string, fn: Middleware) => typeof route === "string" && routes.set(route, fn) },
   };
   (plugin.configureServer as (s: unknown) => void)(server);
@@ -361,6 +362,7 @@ describe("runtime config", () => {
       if (command === "serve")
         (plugin.configureServer as (s: unknown) => void)({
           config,
+          watcher: { on: () => {} },
           middlewares: { use: (...a: unknown[]) => used.push(a) },
           httpServer: { once: (_: string, go: () => void) => go(), address: () => ({ port: 5173 }) },
         });

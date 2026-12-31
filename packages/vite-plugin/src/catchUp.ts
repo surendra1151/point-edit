@@ -52,6 +52,26 @@ const asksForChange = (body: Record<string, unknown>) =>
 /** What's used of Vite's file watcher. */
 type Watcher = { on(event: "change", heard: (file: string) => void): unknown; emit(event: "change", file: string): unknown };
 
+/**
+ * The watcher leaves out a change that comes within 50 ms of the last one to that file, such as a formatter's right
+ * after a save: the page then keeps what was there in between. So a changed file is looked at once more.
+ */
+export function hearLate(watcher: Watcher, matters: (file: string) => boolean, wait = 120): void {
+  const looking = new Map<string, NodeJS.Timeout>();
+  watcher.on("change", (file) => {
+    if (!matters(file)) return;
+    clearTimeout(looking.get(file));
+    const heard = onDisk(file);
+    const timer = setTimeout(() => {
+      looking.delete(file);
+      const now = onDisk(file);
+      if (now && now !== heard) watcher.emit("change", file);
+    }, wait);
+    timer.unref?.();
+    looking.set(file, timer);
+  });
+}
+
 export function createCatchUp(root: string, watcher: Watcher, wait = 1500) {
   /** Files being sent again, and how often that was tried since they last changed. */
   const sending = new Map<string, number>();

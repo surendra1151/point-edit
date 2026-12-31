@@ -7,6 +7,8 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 - **Every component counts, also in a large set.** With more than about 300 names, those late in the alphabet, such as Tabs and Tooltip, were never offered to the AI or the chat. A part made of others that isn't used yet, such as a pagination, was left out too.
 - **Fixed: good drafts were refused at random in projects with their own font files.** A blocked font or picture counted as "Render failed or timed out", so the AI went on fixing what wasn't broken.
 - **Notifications use your library.** The AI now also knows which function shows one, not only where they appear.
+- **Fixed: the page could keep old code when a file was saved twice in a moment,** such as by a formatter on save. The dev server left out the second change, mostly on Linux.
+- **Fixed: the second of two quick changes to a draft could be left out,** with "That part was just redrawn".
 - **A part picked right after opening a draft stays picked.** The whole draft was selected instead at times.
 - **A panel that opens just after the canvas no longer covers its cards.**
 - **Making a component no longer reloads the page now and then,** which closed the draft that was open.

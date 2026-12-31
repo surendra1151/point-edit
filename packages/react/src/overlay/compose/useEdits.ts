@@ -100,6 +100,7 @@ export function refind(el: Element, words = true, classes = true): () => Element
   };
 }
 
+type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
 type Options = {
   endOf: (el: Element) => ComposeEnd | null;
   componentRoot: (el: Element) => Element;
@@ -309,7 +310,18 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     inside?: boolean;
   };
   /** `edit` can wait for its turn to say what it is: a place may have moved by then. */
-  const run = (...edit: Parameters<typeof write>) => enqueue(() => write(...edit));
+  const run = (el: Element, ...edit: Tail<Parameters<typeof write>>) => {
+    // The change before it can have it drawn anew, with other classes. A draft takes a moment for that.
+    const again = refind(el, true, false);
+    return enqueue(async () => {
+      let part = again();
+      for (let i = 0; !part && i < 15; i++) {
+        await new Promise((r) => setTimeout(r, 60));
+        part = again();
+      }
+      return write(el.isConnected ? el : (part ?? el), ...edit);
+    });
+  };
   const write = async (
     el: Element,
     given: PartEdit | (() => PartEdit | null),

@@ -61,7 +61,7 @@ import {
 } from "@point-edit/server";
 import { providerSettings } from "./provider.js";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
-import { createCatchUp, noteVersion, withoutReload } from "./catchUp.js";
+import { createCatchUp, hearLate, noteVersion, withoutReload } from "./catchUp.js";
 import { accessToken, hasAccess, isLocal, unlockByLink } from "./access.js";
 import { refusal, resolveTeam, type Team, type TeamsOption } from "./teams.js";
 
@@ -693,6 +693,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         });
       /** The request's body, or null when the team may not make it (the refusal is sent). */
       const catchUp = createCatchUp(root, server.watcher);
+      // Only what the app loaded.
+      hearLate(server.watcher, (file) => Boolean(server.moduleGraph.getModulesByFile(file.split(path.sep).join("/"))?.size));
       const bodyFor = async <T>(route: string, req: IncomingMessage, res: ServerResponse, limit?: number): Promise<T | null> => {
         const body = await readJson<T>(req, limit);
         const no = refusal(team, route, body as Record<string, unknown>);
