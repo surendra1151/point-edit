@@ -431,7 +431,12 @@ test("a message is on top, and closes by itself unless the pointer is on it", as
   const at = (await toast.boundingBox())!;
   expect(at.y).toBeLessThan(140);
   const view = (await pageView(page).boundingBox())!;
-  expect(Math.abs(at.x + at.width / 2 - view.x - view.width / 2)).toBeLessThan(3);
+  // In the middle, or beside the toolbar where that takes more room: how wide it is depends on the system's font.
+  const tools = (await page.getByRole("toolbar", { name: "Canvas tools" }).boundingBox())!;
+  const from = tools.x + tools.width + 12;
+  const middle = Math.max(view.x + view.width / 2, from + Math.min(460, view.x + view.width - from) / 2);
+  expect(Math.abs(at.x + at.width / 2 - middle)).toBeLessThan(3);
+  expect(at.x).toBeGreaterThan(tools.x + tools.width);
   await page.waitForTimeout(700);
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/toast.png` });
   // The pointer holds it.
