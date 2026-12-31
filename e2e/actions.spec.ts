@@ -130,7 +130,7 @@ test("a button opens and closes another part, and undo takes it all back", async
 test("in a list, only the clicked item opens", async ({ page }) => {
   await open(page);
   await page.getByLabel("Find a layer").fill("Look");
-  await layer(page, /Look/).click();
+  await layer(page, /^Button.*Look/).first().click();
   const form = await newAction(page);
   await form.getByLabel("Do", { exact: true }).selectOption("show");
   await pickPart(form, "About");
@@ -168,7 +168,7 @@ test("a part opens in a dialog that Escape closes", async ({ page }) => {
 
 test("a value is added, typed into, shown, and used as a condition", async ({ page }) => {
   await open(page);
-  await layer(page, /input|Your name/).click();
+  await layer(page, /^Field|Your name/).click();
   await values(page).getByRole("button", { name: "Add a value" }).click();
   const value = page.getByRole("form", { name: "New value" });
   await value.getByLabel("Name").fill("Your name");
@@ -182,7 +182,7 @@ test("a value is added, typed into, shown, and used as a condition", async ({ pa
   await form.getByRole("button", { name: "Add" }).click();
   await expect.poll(() => read(PLANS), saved).toContain("onChange={(event) => setYourName(event.target.value)}");
 
-  await layer(page, /strong/).click();
+  await layer(page, /^Text “(?!All)/).click();
   await values(page).getByRole("button", { name: "Use one here" }).click();
   const use = page.getByRole("form", { name: "Use a value" });
   await use.getByLabel("Value").selectOption("yourName");
@@ -205,7 +205,7 @@ test("a value is added, typed into, shown, and used as a condition", async ({ pa
   await there.close();
 
   // What's used can't go.
-  await layer(page, /input|Your name/).click();
+  await layer(page, /^Field|Your name/).click();
   await expect(values(page).getByRole("button", { name: "Delete yourName" })).toBeDisabled();
 });
 

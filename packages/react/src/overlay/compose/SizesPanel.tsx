@@ -114,7 +114,7 @@ export default function SizesPanel({ el, sized, screens, here, only, onOnly, onS
                   {h || has(sizes[2])[1] ? `${spoken(w)} × ${spoken(h)}` : spoken(w)}
                 </span>
                 {[w, h].join() !== desktop && (
-                  <button type="button" disabled={Boolean(locked)} aria-label={`Same as Desktop on ${s.name}`} title={`Give ${s.name} the size Desktop has`} onClick={() => onSame(s)} className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-sky-300 hover:bg-white/10 disabled:opacity-50">
+                  <button type="button" disabled={Boolean(locked)} aria-label={`Same as Desktop on ${s.name}`} title={`Give ${s.name} the size Desktop has`} onClick={() => onSame(s)} className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-white/80 hover:bg-white/10 disabled:opacity-50">
                     Same as Desktop
                   </button>
                 )}

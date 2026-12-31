@@ -34,6 +34,7 @@ import {
   type SourceViewRequest,
   type CodeEndpointRequest,
   type Ability,
+  MOVED_ON,
 } from "@point-edit/core";
 import {
   type ProviderConfig,
@@ -60,6 +61,7 @@ import {
 } from "@point-edit/server";
 import { providerSettings } from "./provider.js";
 import { loadEnv, type Plugin, type ResolvedConfig } from "vite";
+import { createCatchUp, hearLate, noteVersion, withoutReload } from "./catchUp.js";
 import { accessToken, hasAccess, isLocal, unlockByLink } from "./access.js";
 import { refusal, resolveTeam, type Team, type TeamsOption } from "./teams.js";
 
@@ -97,11 +99,13 @@ export type PointEditOptions = {
    */
   network?: boolean;
   /**
-   * Turn Point-and-Edit off everywhere, dev server included. Default: true.
+   * The switch for all of Point-and-Edit. Default: false, so installing it
+   * changes nothing. `true` puts the Dev Mode button in the app and lets
+   * Shift+D and `?pointedit` open it. The other options count only then.
    */
   enabled?: boolean;
   /**
-   * Ship Dev Mode in production builds too, for a staging or review build.
+   * Ship Dev Mode in production builds too, for a staging or review build. Needs `enabled: true`.
    * Default: false. A build can't write files: it inspects and previews, and
    * anyone who can load the page can open it, so keep such builds private.
    * Without it, a build has none of Dev Mode's code.
@@ -166,7 +170,7 @@ export type PointEditRuntimeConfig = {
   /** Dev only: code changes styling can't make (the AI rewrites the file; you review the diff). */
   codeEndpoint?: string;
   composeEndpoint?: string;
-  /** Dev only: the components and styles the code uses, and which are approved. Works with AI off too. */
+  /** Dev only: the components and styles the code uses. Works with AI off too. */
   designEndpoint?: string;
   /** Dev only: Send for review (a pull request with what Point-and-Edit changed). */
   reviewEndpoint?: string;
@@ -577,21 +581,33 @@ const LOCKED = "From another computer, Point-and-Edit needs the access token: op
 const toInlineJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /**
- * A big app can stay blank for many seconds while it loads, and Dev Mode with it. When Dev Mode was
- * open in this tab, the page says what it's waiting for until Dev Mode is back. Runs before the app.
+ * Runs before the app. When Dev Mode is about to open on the canvas, the canvas's background is there
+ * from the start, so the app doesn't show for a moment first. Dev Mode says when it's drawn
+ * (`pe:ready`). The cover never outlasts a build error or an app that doesn't get
+ * that far. A big app can take many seconds to load; then it says what it's waiting for.
  */
 const LOADING_NOTE = `(function(){try{
 if(frameElement&&frameElement.hasAttribute("data-pe-frame"))return;
 if(!new URLSearchParams(location.search).has("pointedit")&&!(sessionStorage.getItem("pe:open")==="1"&&((performance.getEntriesByType("navigation")[0]||{}).type==="reload"||sessionStorage.getItem("pe:going"))))return;
-var from=Date.now(),loaded=0,note=null;
+var from=Date.now(),loaded=0,note=null,cover=null,page=document.documentElement,view=null;
+try{view=localStorage.getItem("pe:view")}catch(e){}
+function uncover(){if(cover){cover.remove();cover=null}}
+function done(){clearInterval(timer);removeEventListener("pe:ready",done);uncover();if(note)note.remove()}
+if(view!=="preview"&&view!=="page"){
+  cover=document.createElement("div");cover.id="pe-cover";
+  cover.style.cssText="position:fixed;inset:0;z-index:2147483646;background:#18181b radial-gradient(rgba(255,255,255,.09) 1px,transparent 1px) 0 0/24px 24px";
+  page.appendChild(cover);
+}
+addEventListener("pe:ready",done);
 var timer=setInterval(function(){
-  var now=Date.now(),page=document.documentElement;
+  var now=Date.now();
   if(!loaded&&document.readyState==="complete")loaded=now;
-  if(page.hasAttribute("data-pe-active")||(loaded&&now-loaded>60000)){clearInterval(timer);if(note)note.remove();return}
+  if((!cover&&page.hasAttribute("data-pe-active"))||(loaded&&now-loaded>60000))return done();
+  if(cover&&((loaded&&now-loaded>5000)||document.querySelector("vite-error-overlay")))uncover();
   if(now-from<800)return;
   if(!note){
     note=document.createElement("div");note.id="pe-loading";note.setAttribute("role","status");
-    note.style.cssText="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;padding:8px 14px;border-radius:10px;border:1px solid rgba(251,191,36,.5);background:#0a0a0a;color:#fcd34d;font:500 12px/1.4 system-ui,sans-serif";
+    note.style.cssText="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;padding:8px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:#0a0a0a;color:#fff;font:500 12px/1.4 system-ui,sans-serif";
     page.appendChild(note);
   }
   note.textContent="Loading your app\u2026 "+Math.round((now-from)/1000)+" s. Dev Mode opens when it's ready.";
@@ -613,7 +629,7 @@ export default PointEdit;
 
 export default function pointEdit(options: PointEditOptions = {}): Plugin {
   const { repoUrl, branch = "main", tagInProduction = false, network = false, ai = {}, aiEndpoint } = options;
-  const { enabled = true, production = false, teams } = options;
+  const { enabled = false, production = false, teams } = options;
   let team: Team = resolveTeam("developer");
   const teamNow = (mode: string, envDir: string) => {
     const env = loadEnv(mode, envDir, "");
@@ -621,6 +637,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     return team;
   };
   let config: ResolvedConfig;
+  /** Components made from the overlay since the server started. */
+  const madeHere = new Set<string>();
   let undoSession: string | undefined;
   const isOn = () => enabled && !("off" in team) && (config.command === "serve" || production);
   const leftOut = () => config.command === "build" && !isOn();
@@ -634,12 +652,18 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     configResolved(resolved) {
       config = resolved;
       teamNow(resolved.mode, resolved.envDir || resolved.root);
+      if (production && options.enabled === undefined && resolved.command === "build") resolved.logger?.warn("  Point-and-Edit isn't in this build: production: true needs enabled: true too.");
       if ("off" in team && enabled) resolved.logger?.warn(`  Point-and-Edit: ${team.off}`);
     },
 
     // Dev-only endpoints. They exist only on the local dev server, never in a build.
     configureServer(server) {
-      if (!enabled) return;
+      if (!enabled) {
+        // Installed and never switched on: say how. Not to someone who switched it off.
+        if (options.enabled === undefined)
+          server.httpServer?.once("listening", () => server.config.logger.info("  \u279c  Point-and-Edit is off. To use it, set pointEdit({ enabled: true }) in your Vite config."));
+        return;
+      }
       undoSession = randomUUID();
       const root = server.config.root;
       teamNow(server.config.mode, server.config.envDir || root);
@@ -668,11 +692,15 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
           return handle(req, res);
         });
       /** The request's body, or null when the team may not make it (the refusal is sent). */
+      const catchUp = createCatchUp(root, server.watcher);
+      // Only what the app loaded.
+      hearLate(server.watcher, (file) => Boolean(server.moduleGraph.getModulesByFile(file.split(path.sep).join("/"))?.size));
       const bodyFor = async <T>(route: string, req: IncomingMessage, res: ServerResponse, limit?: number): Promise<T | null> => {
         const body = await readJson<T>(req, limit);
         const no = refusal(team, route, body as Record<string, unknown>);
-        if (!no) return body;
-        sendJson(res, 403, { ok: false, error: no });
+        if (no) sendJson(res, 403, { ok: false, error: no });
+        else if (catchUp.isBehind(body as Record<string, unknown>)) sendJson(res, 422, { ok: false, reason: "error", error: MOVED_ON });
+        else return body;
         return null;
       };
       // Agents on other computers need the token, so a browser that's in may show it.
@@ -705,6 +733,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       const review = createReviewService(root, () => team.name);
       const apply = createApplyService(root, (changes) => {
         review.noteWrites(changes);
+        for (const { absolute, before } of changes) if (before === null) madeHere.add(absolute.split(path.sep).join("/"));
         // A page loaded right after a write has the new code, also when Vite's watcher hasn't seen it yet.
         for (const { absolute } of changes) for (const mod of server.moduleGraph.getModulesByFile(absolute.split(path.sep).join("/")) ?? []) server.moduleGraph.invalidateModule(mod);
       });
@@ -907,7 +936,8 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       server.httpServer?.once("listening", () => {
         const address = server.httpServer?.address();
         const port = address && typeof address === "object" ? address.port : server.config.server.port;
-        const base = `http://localhost:${port}`;
+        const base = `http${server.config.server.https ? "s" : ""}://localhost:${port}`;
+        if (!("off" in team)) server.config.logger.info(`  \u279c  Point-and-Edit: ${base}${server.config.base ?? "/"}?${ACCESS_PARAM}`);
         if (!token) return server.config.logger.info(`  \u279c  Point-and-Edit MCP: ${base}${DEV_MCP_ENDPOINT}`);
         // From another computer, use this server's network address in place of localhost.
         server.config.logger.info(`  \u279c  Point-and-Edit for other computers: ${base}/?${ACCESS_PARAM}=${token}  (open once in each browser)`);
@@ -931,8 +961,14 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
     // what's open on the canvas. The canvas loads a draft's new code itself.
     hotUpdate: {
       order: "pre",
-      handler({ file }) {
+      handler({ file, modules }) {
         if (isDraftFile(config.root, file)) return [];
+        if (!madeHere.has(file)) return;
+        const graph = this.environment.moduleGraph;
+        const kept = withoutReload(modules, () => graph.idToModuleMap.values());
+        // Vite only forgets the old code of what it's given.
+        if (kept) for (const m of modules) if (!kept.includes(m)) graph.invalidateModule(m);
+        return kept;
       },
     },
 
@@ -943,7 +979,7 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
       if (id === LEFT_OUT_ID) return LEFT_OUT;
     },
 
-    async transform(code, id) {
+    async transform(code, id, options) {
       const file = id.split("?")[0];
       if (!JSX_FILE.test(file) || file.includes("/node_modules/")) return null;
       if (!enabled || (config.command === "build" ? !tagInProduction : !isOn())) return null;
@@ -959,7 +995,10 @@ export default function pointEdit(options: PointEditOptions = {}): Plugin {
         plugins: [pointEditBabelPlugin(config.root, { components: config.command === "serve" })],
       });
       if (!result?.code) return null;
-      return { code: result.code, map: result.map };
+      const name = path.relative(config.root, file).split(path.sep).join("/");
+      // Drafts are loaded by the canvas itself, which knows their versions.
+      const note = config.command === "serve" && !options?.ssr && !isDraftFile(config.root, file) ? noteVersion(name, file) : "";
+      return { code: result.code + note, map: result.map };
     },
 
     transformIndexHtml() {

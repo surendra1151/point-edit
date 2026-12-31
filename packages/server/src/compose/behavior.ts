@@ -407,3 +407,64 @@ export async function checkRemoval(page: Page, crashed: () => boolean): Promise<
   // Something new may be a second question, asked in place.
   return gone || after.count !== first.count || left.length ? [] : ["Behavior: deleting removes nothing: everything is still on screen afterwards. Keep the list in state, and take the item out of it in the handler that confirms the deletion."];
 }
+
+/** Opens something under a button: a menu, a list of options. */
+export const opensList = (code: string) => /aria-haspopup|role=["'{]+(?:menu|listbox)["'}]/.test(code);
+
+/**
+ * A menu opens at its button, also where a grid or a row stretches the component. Alone on a page its box is as small
+ * as the button, so there it looks right either way.
+ */
+export async function checkPopups(page: Page, crashed: () => boolean): Promise<string[]> {
+  const triggers = page.locator(`${FRAME} :is([aria-haspopup]:not([aria-haspopup=dialog],[aria-haspopup=false]))[aria-expanded=false]:enabled:visible`);
+  const count = Math.min(await triggers.count(), 3);
+  // A closed one counts again as soon as it closes, so each is held on to.
+  const held = await Promise.all(Array.from({ length: count }, (_, i) => triggers.nth(i).elementHandle()));
+  for (const trigger of held) {
+    if (crashed() || !trigger) break;
+    await trigger.click();
+    await settle(page);
+    /** Pixels between the button and what it opened. Null when that isn't placed by a box around both: a library, or a sheet, works out its own place. */
+    const gap = () => trigger.evaluate((button) => {
+      const seen = (e: Element) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      const named = document.getElementById(button.getAttribute("aria-controls") ?? "");
+      const list = named && seen(named) ? named : Array.from(document.querySelectorAll("[role=menu],[role=listbox]")).find(seen);
+      let placed: Element | null | undefined = list;
+      while (placed && getComputedStyle(placed).position !== "absolute") placed = placed.parentElement;
+      const around = (placed as HTMLElement | null | undefined)?.offsetParent;
+      if (!placed || !around || around === document.body || !around.contains(button) || placed.contains(button)) return null;
+      const [b, p] = [button.getBoundingClientRect(), placed.getBoundingClientRect()];
+      return Math.round(Math.max(p.top - b.bottom, b.top - p.bottom, p.left - b.right, b.left - p.right, 0));
+    });
+    const alone = await gap();
+    if (alone !== null) {
+      const style = await page.addStyleTag({ content: "[data-frame]>pe-root{display:grid!important;grid-template-columns:minmax(0,1fr)!important;height:600px!important}" });
+      await settle(page);
+      const stretched = await gap();
+      await style.evaluate((e) => (e as Element).remove());
+      if (alone > 48)
+        return [`Behavior: the list opens ${alone}px away from its button. Put the button and the list alone in a relatively positioned box, and place the list right at the button (top: 100% with a small margin).`];
+      if (stretched !== null && stretched > alone + 48)
+        return ["Behavior: in a grid or a row that stretches this component, the list opens far below its button, because the positioned box around them grows with the row. Keep that box as small as the button: add self-start w-fit to it (align-self: start; width: fit-content), or put the button and the list in a box of their own with position: relative."];
+    }
+    await page.keyboard.press("Escape");
+    await settle(page);
+  }
+  return [];
+}
+
+export const opensOver = (code: string) => /dialog|modal|drawer|sheet/i.test(code);
+
+/** Something open from the start whose own Close button leaves it open: whether it's open is only given from outside, and nothing here does. */
+export async function checkClose(page: Page, crashed: () => boolean): Promise<string[]> {
+  const over = page.locator("dialog[open]:visible, [role=dialog]:visible, [role=alertdialog]:visible").first();
+  if (crashed() || !(await over.count())) return [];
+  const close = over.getByRole("button", { name: /^\s*(?:close|cancel|dismiss|×|✕|✖)/i }).first();
+  if (!(await close.count())) return [];
+  const label = ((await close.getAttribute("aria-label")) ?? (await close.innerText())).trim().slice(0, 40);
+  await close.click();
+  await settle(page);
+  return (await over.count()) && (await close.count())
+    ? [`Behavior: it is open from the start and its "${label}" button doesn't close it. Keep whether it's open in the component's own state, closed at first, with a button that opens it.`]
+    : [];
+}

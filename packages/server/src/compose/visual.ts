@@ -4,7 +4,7 @@ import { readAppTheme } from "../design/theme.js";
 import { findWrapper, type Wrapper } from "../design/wrapper.js";
 import { aliased, readAliases } from "../code/aliases.js";
 import { fileAt } from "../code/checks.js";
-import { checkRemoval, checkStart, checkToggles, promisesRemoval, startingTexts, checkConfirmation, checkTotal, checkUndo, pressEverything, promisesConfirmation, promisesTotal, promisesUndo } from "./behavior.js";
+import { checkClose, opensOver, checkPopups, opensList, checkRemoval, checkStart, checkToggles, promisesRemoval, startingTexts, checkConfirmation, checkTotal, checkUndo, pressEverything, promisesConfirmation, promisesTotal, promisesUndo } from "./behavior.js";
 import { wiring } from "./wiring.js";
 import { interact } from "./interact.js";
 import type { Finding, Fresh } from "./observer.js";
@@ -23,6 +23,14 @@ const HOME = "http://localhost/";
 const ROOT = "[data-frame] > pe-root";
 const PAGE = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><body data-frame><pe-root></pe-root></body>`;
 const ASSETS: Record<string, Loader> = Object.fromEntries([".woff", ".woff2", ".ttf", ".otf", ".eot", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"].map(e => [e, "dataurl"]));
+
+/**
+ * Puts styles or code in the page. Playwright's own way for it fails when anything is blocked at that moment, and here
+ * everything from outside is: a project with a font file of its own would be turned down at random.
+ */
+const add = (page: Page, tag: "style" | "script", content: string) => page.evaluate(([tag, content]) => {
+  document.head.appendChild(Object.assign(document.createElement(tag), { textContent: content }));
+}, [tag, content]);
 
 type Wrap = { imports: string; around: (inner: string) => string; plugin: Plugin; note?: string; failed?: boolean };
 const wraps = new Map<string, Promise<boolean>>();
@@ -69,7 +77,7 @@ async function tryWrapper(root: string, wrap: Wrap): Promise<boolean> {
     page.on("pageerror", () => { broke = true; });
     await page.route("**/*", route => route.request().url() === HOME ? route.fulfill({ contentType: "text/html", body: PAGE }) : route.abort());
     await page.goto(HOME);
-    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith(".js"))!.text });
+    await add(page, "script", bundle.outputFiles.find(f => f.path.endsWith(".js"))!.text);
     await page.locator("#pe-inside").waitFor({ timeout: 3000 }).catch(() => { broke = true; });
     return !broke;
   } finally {
@@ -128,6 +136,8 @@ function inspectFrame() {
   }
   if (Array.from(document.querySelectorAll("dialog:not([open])")).some(el => el.checkVisibility()))
     problems.add("A closed <dialog> is on screen, because its style sets display. Set display only while it is open, or render its content only then.");
+  if (frame.querySelector(":is(button, a[href]) :is(button, a[href], input, select, textarea)"))
+    problems.add("A button or link has another control inside it, which browsers don't allow: only one of them can be pressed or reached by keyboard. If the outer one comes from a component, let it use the inner one as its own element (such as asChild or render, where it takes that), or put the words and the look directly on the outer one.");
   if (!visible) problems.add("No visible component rendered. Provide default props and visible content.");
   return Array.from(problems).slice(0, 4);
 }
@@ -202,15 +212,15 @@ export async function verifyVisual(root: string, absolute: string, code: string,
       ? route.fulfill({ contentType: "text/html", body: PAGE }) : route.abort());
     await page.goto(HOME);
     await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
-    await page.addStyleTag({ content: [
+    await add(page, "style", [
       "body{margin:0} [data-frame]{padding:24px;box-sizing:border-box;width:100%} pe-root{display:block;width:100%}",
       ...(sheet ? [sheet] : [styles, css]), ...bundle.outputFiles.filter(f => f.path.endsWith(".css")).map(f => f.text),
       // Over at once, not left out: some libraries show a dialog only once its animation has ended.
       "*,*::before,*::after{animation-duration:.001ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.001ms!important;transition-delay:0s!important}",
-    ].join("\n") });
+    ].join("\n"));
   };
   const start = async (page: Page) => {
-    await page.addScriptTag({ content: script });
+    await add(page, "script", script);
     await page.evaluate(() => new Promise<void>(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   };
@@ -288,6 +298,8 @@ export async function verifyVisual(root: string, absolute: string, code: string,
       ...(startingTexts(topic).length ? [(page: Page) => checkStart(page, topic)] : []),
       ...(/type=.checkbox|Checkbox|Switch|role=.switch/.test(code) ? [checkToggles] : []),
       ...(promisesRemoval(topic) ? [checkRemoval] : []),
+      ...(opensList(code) ? [checkPopups] : []),
+      ...(opensOver(code) ? [checkClose] : []),
       ...plan.map((check, i) => async (page: Page, crashed: () => boolean) => {
         planned[i] = `"${check.requirement}": trying it took more than 10 seconds.`;
         const trail: Trail = {};

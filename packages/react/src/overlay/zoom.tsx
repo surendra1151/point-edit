@@ -59,7 +59,7 @@ export function wheelFactor(e: Pick<WheelEvent, "deltaY" | "deltaMode" | "ctrlKe
 export function readableView(content: Size, frame: Size, pad: number): View | null {
   const whole = fitView(content, frame, pad);
   const wide = fitView({ ...content, height: 1 }, frame, pad);
-  return whole.scale < 0.5 && wide.scale > whole.scale * 1.5 ? { ...wide, y: pad } : null;
+  return whole.scale < 0.5 && wide.scale > whole.scale * 1.2 ? { ...wide, y: pad } : null;
 }
 
 type Options = {
@@ -234,7 +234,7 @@ export function ZoomControls({ zoom }: { zoom: ReturnType<typeof useZoom> }) {
     <div
       role="group"
       aria-label="Zoom the preview"
-      className="absolute bottom-2 right-2 z-10 flex items-center rounded-md border border-white/15 bg-neutral-950/90 text-xs text-white shadow-lg"
+      className="absolute bottom-2 right-2 z-10 flex items-center rounded-lg pe-panel text-xs text-white"
       onPointerDownCapture={(e) => e.stopPropagation()}
     >
       <button

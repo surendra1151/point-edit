@@ -18,7 +18,7 @@ export default createPointEditHandler({ apiKey: process.env.POINT_EDIT_API_KEY }
 **2. Point the plugin at it:**
 
 ```ts
-pointEdit({ production: true, aiEndpoint: "/api/point-edit" })
+pointEdit({ enabled: true, production: true, aiEndpoint: "/api/point-edit" })
 ```
 
 ::: danger Add your own sign-in

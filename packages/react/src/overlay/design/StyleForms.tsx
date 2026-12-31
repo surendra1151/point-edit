@@ -9,7 +9,7 @@ import { label, writtenAs } from "./items";
 
 export type OnChange = (change: DesignChange) => Promise<string | null>;
 
-const field = "mt-1 w-full rounded-md border border-white/20 bg-neutral-900 px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-amber-300";
+const field = "mt-1 w-full rounded-lg pe-field px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-white";
 const EXAMPLE: Record<StyleKind, [name: string, value: string]> = {
   color: ["brand", "#4f46e5"],
   text: ["caption", "0.75rem"],
@@ -18,7 +18,7 @@ const EXAMPLE: Record<StyleKind, [name: string, value: string]> = {
   spacing: ["card", "1.25rem"],
   radius: ["card", "0.75rem"],
 };
-const TITLE: Record<StyleKind, string> = { color: "color", text: "text size", weight: "font weight", font: "font", spacing: "spacing", radius: "corner" };
+export const TITLE: Record<StyleKind, string> = { color: "color", text: "text size", weight: "font weight", font: "font", spacing: "spacing", radius: "corner" };
 
 /** `#rrggbb` for the color picker, which knows nothing else. */
 function toHex(color: string): string {
@@ -58,7 +58,7 @@ export function ChangeForm({ go, danger, ready = true, change, onChange, onCance
         <button
           type="submit"
           disabled={busy || !ready}
-          className={`${dialogButton} inline-flex items-center gap-1.5 disabled:opacity-50 ${danger ? "bg-red-600 hover:bg-red-500" : "bg-amber-400 text-black hover:bg-amber-300"}`}
+          className={`${dialogButton} inline-flex items-center gap-1.5 disabled:opacity-50 ${danger ? "bg-red-600 hover:bg-red-500" : "bg-white text-black hover:bg-neutral-200"}`}
         >
           {busy && <Loader2 size={12} className="animate-spin" />} {go}
         </button>
@@ -124,12 +124,12 @@ export function NameField({ kind, name, onName }: { kind: StyleKind; name: strin
 export const swapsFor = (styles: DesignStyle[], not: DesignStyle) =>
   hasTheme() ? styles.filter((s) => s.kind === not.kind && s.name !== not.name && s.from !== "code") : [];
 
-/** The other values of the theme, closest use first. */
+/** The other values of the theme: the one it nearly is, then the most used. */
 export function PickStyle({ text, styles, not, value, onValue }: { text: string; styles: DesignStyle[]; not: DesignStyle; value: string; onValue: (name: string) => void }) {
   const others = swapsFor(styles, not);
   if (!others.length)
     return <p className="text-amber-200">{hasTheme() ? `There's no other named ${TITLE[not.kind]} to use instead. Add one first.` : NO_THEME}</p>;
-  const rank = (s: DesignStyle) => (s.name === not.like ? 2 : s.approved ? 1 : 0);
+  const rank = (s: DesignStyle) => Number(s.name === not.like);
   others.sort((a, b) => rank(b) - rank(a) || b.count - a.count || a.name.localeCompare(b.name));
   return (
     <label className="block text-white/75">
@@ -140,7 +140,6 @@ export function PickStyle({ text, styles, not, value, onValue }: { text: string;
           <option key={s.name} value={s.name}>
             {label(s)}
             {s.px !== undefined && s.name !== "full" ? ` · ${s.px}px` : ""}
-            {s.approved ? " · approved" : ""}
             {s.name === not.like ? " · nearly the same" : ""}
           </option>
         ))}

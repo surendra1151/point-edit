@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { beforeEach, afterEach, expect, test } from "vitest";
-import { apply, plan, version } from "../setup.mjs";
+import { apply, isOn, plan, version } from "../setup.mjs";
 
 let root: string;
 const at = (file: string) => path.join(root, file);
@@ -31,7 +31,7 @@ test("previews without edits, handles absent config and repeated init", () => {
   expect(read("src/main.tsx")).not.toContain("PointEdit");
   cli("init", "--yes", "--no-install");
   expect(JSON.parse(read("package.json")).dependencies["@point-edit/react"]).toBe(version);
-  expect(read("vite.config.mjs")).toContain("pointEdit()");
+  expect(read("vite.config.mjs")).toContain("pointEdit({ enabled: true })");
   expect(read("src/main.tsx")).toContain("<PointEdit />");
   expect(plan(root).changes).toHaveLength(0);
 });
@@ -48,7 +48,7 @@ test("handles StrictMode, an assigned ReactDOM root and a callback config withou
   const setup = plan(root);
   expect(setup.manager).toBe("yarn");
   apply(setup);
-  expect(read("vite.config.ts")).toContain('pointEdit(), react()],base:"/app/"');
+  expect(read("vite.config.ts")).toContain('pointEdit({ enabled: true }), react()],base:"/app/"');
   expect(read("src/main.tsx")).toContain("<StrictMode><App /></StrictMode>");
   expect(plan(root).changes).toHaveLength(0);
 });
@@ -86,4 +86,13 @@ test("writes in each file's own style, so its lint rules still pass", () => {
   expect(read("src/main.tsx")).toMatch(/^import \{ PointEdit \} from '@point-edit\/react'\n/);
   expect(read("src/main.tsx")).toContain("\t\t<>\n\t\t\t<App />\n\t\t\t<PointEdit />\n\t\t</>,\n");
   expect(plan(root).changes).toHaveLength(0);
+});
+
+test("tells whether the config switches it on", () => {
+  const config = (options: string) => {
+    write("vite.config.ts", `import pointEdit from "@point-edit/vite-plugin";\nexport default { plugins: [pointEdit(${options})] };`);
+    return isOn(root);
+  };
+  for (const on of ["{ enabled: true }", '{ enabled: mode === "dev" }', "options", "{ ...shared }"]) expect(config(on), on).toBe(true);
+  for (const off of ["", "{}", "{ enabled: false }", "{ network: true }"]) expect(config(off), off).toBe(false);
 });

@@ -47,7 +47,7 @@ export function canvasDetail(el: Element): string {
   const kind = canvasKind(el);
   const what =
     kind === "r3f" || kind === "three"
-      ? "Its meshes are drawn by three.js, not separate page elements, so they can't be selected or edited here yet (3D picking is planned for v0.2)."
+      ? "three.js draws its shapes, so they can't be selected here."
       : "What it draws is pixels, not page elements, so it can't be selected or edited here.";
   return `${LABELS[kind]}. ${what} Freeze (F) stops its animation. Edit the component below, or use /agent.`;
 }

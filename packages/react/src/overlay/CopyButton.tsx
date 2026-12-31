@@ -41,7 +41,7 @@ export default function CopyButton({
   const now = copied === null ? label : copied ? "Copied" : "Couldn't copy";
   return (
     <button type="button" aria-label={now} title={now} onClick={() => void copyText(text()).then(setCopied)} className={className}>
-      {copied === null ? <Copy size={size} /> : copied ? <Check size={size} className="text-emerald-300" /> : <X size={size} className="text-red-300" />}
+      {copied === null ? <Copy size={size} /> : copied ? <Check size={size} className="text-white" /> : <X size={size} className="text-red-300" />}
     </button>
   );
 }

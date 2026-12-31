@@ -3,7 +3,7 @@ import type { ComposeLayout } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
 import { relevant, words } from "../code/retrieve.js";
 import { NOT_APP } from "../design/scan.js";
-import { isPattern } from "../code/patterns.js";
+import { isPattern, partsFor, patternsFor, withoutPatterns } from "../code/patterns.js";
 import { BLOCKS, findKits, type Kit } from "../design/kits.js";
 import { sharedFiles } from "../design/shared.js";
 import { perFile, projectGraph, type SourceFile } from "../graph/graph.js";
@@ -185,8 +185,8 @@ function optionsOf(ast: t.File, code: string): Map<string, string> {
   }));
 }
 
-/** A page or the app itself: it puts other components together, and nothing puts it in anything. */
-const isTop = (ui: ProjectUi, f: UiFile) => [...f.renders].some((r) => ui.files.some((o) => o !== f && !o.shared && o.defines.has(r))) && ![...f.defines].some((d) => ui.uses.has(d));
+/** A page or the app itself: it puts other components together, and nothing puts it in anything. A building block no page uses yet isn't one. */
+const isTop = (ui: ProjectUi, f: UiFile) => !BLOCKS.test(f.file) && [...f.renders].some((r) => ui.files.some((o) => o !== f && !o.shared && o.defines.has(r))) && ![...f.defines].some((d) => ui.uses.has(d));
 
 const ROUTE = /(?:^|\/)(?:page|layout|template)\.[jt]sx$|(?:^|\/)pages\//;
 
@@ -205,7 +205,9 @@ export function pickComponents(catalog: string[], ui: ProjectUi, topic: string, 
   const nameOf = (line: string) => line.split("(")[0];
   const often = (line: string) => ui.uses.get(nameOf(line))?.files ?? 0;
   const tops = new Set(ui.files.filter((f) => !f.shared && isTop(ui, f)).flatMap((f) => [...f.defines]));
-  const said = topic.toLowerCase();
+  const all = catalog.map(nameOf);
+  const other = withoutPatterns(topic, patternsFor(topic).filter((p) => partsFor(p, all).length));
+  const said = other.toLowerCase();
   const named = (name: string) => said.includes(name.toLowerCase()) || said.includes(name.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase());
   const block = (line: string) => ui.files.some((f) => f.defines.has(nameOf(line)) && (f.shared || BLOCKS.test(f.file)));
   const useful = families(catalog, ui, block).filter((line) => {
@@ -215,23 +217,50 @@ export function pickComponents(catalog: string[], ui: ProjectUi, topic: string, 
     return !/^\w+\(\)/.test(line) || often(line) > 1 || named(name);
   });
   const byUse = (rows: string[]) => rows.sort((a, b) => often(b) - often(a));
-  const asked = useful.filter((line) => named(nameOf(line)));
-  const blocks = relevant(byUse(useful.filter((l) => block(l) && !asked.includes(l))), topic, nameOf, limit - 2);
+  // What it's about, in whatever words: "frequently asked questions" are an Accordion.
+  const meant = patternsFor(topic).flatMap((p) => partsFor(p, useful.map(nameOf)).slice(0, 2));
+  const about = useful.filter((line) => meant.includes(nameOf(line))).sort((a, b) => meant.indexOf(nameOf(a)) - meant.indexOf(nameOf(b)));
+  const asked = [...about, ...useful.filter((line) => !about.includes(line) && named(nameOf(line)))];
+  const blocks = relevant(byUse(useful.filter((l) => block(l) && !asked.includes(l))), other, nameOf, limit - 2);
   const enough = blocks.length + asked.filter(block).length > 2;
   // With building blocks to use, others only when they're used widely or share a word with the request.
-  const wanted = words(topic);
+  const wanted = words(other);
   const fits = (line: string) => !enough || often(line) > 2 || [...words(nameOf(line))].some((w) => wanted.has(w));
-  const rest = relevant(byUse(useful.filter((l) => !block(l) && !asked.includes(l) && fits(l))), topic, nameOf, enough ? 2 : limit);
+  const rest = relevant(byUse(useful.filter((l) => !block(l) && !asked.includes(l) && fits(l))), other, nameOf, enough ? 2 : limit);
   const chosen = [...asked, ...blocks, ...rest].slice(0, limit);
-  // The other building blocks by name: better known than written anew.
-  const others = byUse(useful.filter((l) => block(l) && !chosen.includes(l))).slice(0, 12).map((line) => `${nameOf(line)}(…) — ${line.slice(line.indexOf(" — ") + 3)}`);
+  // All the other building blocks by name: one that isn't mentioned is written anew.
+  const left = byUse(useful.filter((l) => block(l) && !chosen.includes(l)));
+  const others = left.slice(0, 12).map((line) => `${nameOf(line)}(…) — ${line.slice(line.indexOf(" — ") + 3)}`);
   return [...chosen.map((line) => {
     const name = nameOf(line);
     const use = ui.uses.get(name);
     const [example, options] = [/\{ \w+, |; import /.test(line.slice(line.indexOf(" — import "))) || use?.whole?.code.startsWith(`<${name}.`) ? use?.whole?.code ?? use?.example : use?.example, ui.options.get(name)];
     return [line, options && `  ${options}`, example && `  used in this project as: ${example}`].filter(Boolean).join("\n");
-  }), ...others];
+  }), ...others, ...byPlace(left.slice(12))];
 }
+
+/** Every component, for a talk that can be about anything: the first ones in full, the rest by name. */
+export function listComponents(catalog: string[], ui: ProjectUi, full = 30): string[] {
+  const block = (line: string) => ui.files.some((f) => f.defines.has(line.split("(")[0]) && (f.shared || BLOCKS.test(f.file)));
+  const rows = families(catalog, ui, block);
+  return [...rows.slice(0, full), ...byPlace(rows.slice(full))];
+}
+
+/** Components in few words, by where they're from: `Also in "@/components/ui/": Slider (slider), Toaster (sonner)`. */
+function byPlace(lines: string[]): string[] {
+  const places = new Map<string, string[]>();
+  for (const line of lines) {
+    const from = / from (["'])(.*?)([^/"']*)\1;/.exec(line);
+    if (!from) continue;
+    const all = places.get(from[2]) ?? [];
+    all.push(`${line.split("(")[0]} (${from[3]}${/ — import \w/.test(line) ? ", default export" : ""})`);
+    places.set(from[2], all);
+  }
+  return [...places].map(([place, names]) => `Also in "${place}": ${names.slice(0, 150).join(", ")}`);
+}
+
+/** The words of a request aren't always a part's name, and no list of ours has them all. */
+export const LOOK_FIRST = "What the request describes may go by another name here. Before you build something, look through this whole list for the part made for it.";
 
 /** Parts that only make sense together become one row, with one import: `Card`, `CardHeader`, `CardTitle`. */
 function families(catalog: string[], ui: ProjectUi, block: (line: string) => boolean): string[] {

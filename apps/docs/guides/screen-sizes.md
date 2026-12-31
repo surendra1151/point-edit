@@ -1,8 +1,8 @@
 # Screen sizes
 
-See and edit your app as it looks on a tablet or a phone, without leaving the canvas.
+See and edit your app as it looks on a tablet or a phone, without leaving Dev Mode.
 
-Click **Desktop**, **Tablet** or **Phone** in the canvas toolbar. The cards and the open page follow.
+Click **Desktop**, **Tablet** or **Phone** at the top, with a page open. A component or an element opened by itself doesn't have them, and the inspector has **Screen sizes** there only for a part that already differs between them.
 
 | Button | Width |
 | --- | --- |
@@ -54,6 +54,8 @@ The same choice counts for the [Layout](/guides/edit-parts#layout) section: padd
 
 Under **Show on**, turn a part off for Phone, Tablet or Desktop. It stays in **[Layers](/guides/canvas#layers)** with a crossed-out eye, so you can always bring it back.
 
+The eye in Layers is one switch for all sizes: off hides the part everywhere, on brings it back as it was.
+
 ::: warning Hidden isn't gone
 A hidden part is only not shown. Its code still runs, and its text is still in the page for anyone who looks. Delete it if nobody needs it.
 :::
@@ -65,7 +67,7 @@ A hidden part is only not shown. Its code still runs, and its text is still in t
 - **Shared code** changes everywhere it's used, as with every edit. The message says in how many places.
 - **Words and colors** always change for all sizes.
 
-The size is kept in the tab when the page reloads. The **Live page** always has your window's width.
+The size is kept in the tab when the page reloads. **Preview** always has your window's width.
 
 ## Good to know
 

@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApplyService, createComposeService } from "../src/index";
 import { gatherCodeContext } from "../src/code/context";
-import { assemble, describeLayout, pickComponents, pickExample, readUi, usableLayout, withoutSecrets } from "../src/compose/brief";
+import { projectComponents } from "../src/compose/catalog";
+import { assemble, describeLayout, listComponents, pickComponents, pickExample, readUi, usableLayout, withoutSecrets } from "../src/compose/brief";
 
 vi.mock("../src/compose/visual.js", () => ({
   verifyVisual: vi.fn(async () => ({ id: "layout", status: "pass", label: "Chromium", problems: [] })),
@@ -34,6 +35,60 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("a project with a large set of building blocks", () => {
+  // Each with parts of its own, as such sets have: over four hundred names in all, `Tabs` near the end.
+  const names = [...Array.from({ length: 60 }, (_, i) => `Block${String.fromCharCode(65 + (i % 26))}${"abc"[Math.floor(i / 26)]}`), "Switch", "Table", "Tabs"];
+  const set = Object.fromEntries(names.map((n) => [`src/components/ui/${n.toLowerCase()}.tsx`,
+    ["", "Header", "Title", "Text", "Content", "Footer", "Action"].map((p) => `export function ${n}${p}({ children }: { children?: string }) { return <div>{children}</div>; }`).join("\n")]));
+  const all = () => projectComponents(root, "src/components/New.tsx");
+  it("offers a part however late in the alphabet it is", () => {
+    write(set);
+    expect(pickComponents(all(), readUi(root), "tabs for Overview and Activity")[0]).toMatch(/^Tabs\(.*import \{ Tabs, TabsHeader/);
+    expect(gatherCodeContext(root, path.join(root, "src/components/New.tsx"), "tabs for Overview and Activity", true, all).own).toBe("Tabs");
+    const rest = pickComponents(all(), readUi(root), "a greeting").join("\n");
+    for (const n of names) expect(rest).toMatch(new RegExp(`\\b${n} ?\\(`));
+  });
+  it("offers one that is made of others and isn't used anywhere yet", () => {
+    write({ ...set, "src/components/ui/pagination.tsx": `import { Tabs } from "./tabs";\nexport function Pagination({ children }: { children?: string }) { return <nav><Tabs>{children}</Tabs></nav>; }` });
+    expect(pickComponents(all(), readUi(root), "page numbers under the results")[0]).toMatch(/^Pagination\(/);
+  });
+  it("doesn't take a word of what's meant for another part", () => {
+    const part = (n: string) => ({ [`src/components/ui/${n.toLowerCase()}.tsx`]: `export function ${n}({ children }: { children?: string }) { return <div>{children}</div>; }` });
+    write({ ...set, ...part("Alert"), ...part("Message") });
+    const full = (topic: string) => pickComponents(all(), readUi(root), topic).filter((l) => !l.includes("(…)")).map((l) => l.split("(")[0]);
+    expect(full("a warning message that the trial ends soon")[0]).toBe("Alert");
+    expect(full("a warning message that the trial ends soon")).not.toContain("Message");
+    expect(full("a message from Ada")[0]).toBe("Message");
+  });
+  it("names every one of them for the chat", () => {
+    write(set);
+    const said = listComponents(all(), readUi(root)).join("\n");
+    for (const n of names) expect(said).toMatch(new RegExp(`\\b${n} ?\\(`));
+  });
+});
+
+describe("a part that shows what a function sends", () => {
+  const said = (files: Record<string, string>) => {
+    write(files);
+    return gatherCodeContext(root, path.join(root, "src/components/New.tsx"), "a toast that says Saved", true, () => projectComponents(root, "src/components/New.tsx")).text;
+  };
+  const corner = `import { Toaster as Corner } from "acme-toast";\nexport function Toaster() { return <Corner />; }`;
+  const kit = { "node_modules/acme-toast/package.json": JSON.stringify({ name: "acme-toast", exports: { ".": { import: { types: "./i.d.mts" } } } }), "node_modules/acme-toast/i.d.mts": "declare const toast: (m: string) => void;\ndeclare const Toaster: () => null;\nexport { Toaster, type ToasterProps, toast };" };
+  it("comes with that function, from the package it wraps", () => {
+    const text = said({ ...kit, "src/components/ui/corner.tsx": corner });
+    expect(text).toContain(`calling toast, which you may import: import { toast } from "acme-toast";`);
+    expect(text).toContain("draw one in your component");
+  });
+  it("comes with the project's own function, and isn't drawn twice", () => {
+    const text = said({ "src/components/ui/corner.tsx": `export function toast(m: string) { return m; }\nexport function Toaster() { return <p>x</p>; }`, "src/App.tsx": `import { Toaster } from "./components/ui/corner";\nexport default function App() { return <Toaster />; }` });
+    expect(text).toContain(`import { toast } from "./ui/corner";`);
+    expect(text).toContain("don't add another");
+  });
+  it("says nothing when no such function is known", () => {
+    expect(said({ "src/components/ui/corner.tsx": `export function Toaster() { return <p>x</p>; }` })).not.toContain("only the place");
+  });
 });
 
 describe("what is read from the project", () => {

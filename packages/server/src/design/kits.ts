@@ -67,7 +67,12 @@ export function projectKits(root: string): string[] {
 export type PartTypes = { options: string; required: string[]; parts: string[] };
 type KitTypes = { names: string[]; parts: Map<string, PartTypes> };
 
-const known = new Map<string, KitTypes>();
+const forRequests = new Map<string, KitTypes>();
+const forElements = new Map<string, KitTypes>();
+/** What new elements are made with, by the names such parts have everywhere. All at once: reading the types takes a while. */
+const ELEMENTS = new Set(["Heading", "Title", "Text", "Button", "Link", "TextLink", "Anchor", "Input", "TextInput", "TextField", "Select", "NativeSelect", "Dropdown", "Image", "Badge", "Tag", "Chip", "Divider", "Separator", "Card", "Accordion", "Collapse", "Tabs", "Dialog", "Modal", "Tooltip"]);
+/** The same for adding an element without a request, where only names and parts matter. */
+export const readElements = (root: string, kit: string) => readKit(root, kit, (names) => names.filter((n) => ELEMENTS.has(n)), () => "", forElements);
 const MOST_CHOICES = 24;
 /** Only a CSS property's type has these. Such a prop says nothing about the part. */
 const ANY_CSS = new Set(["-moz-initial", "revert-layer"]);
@@ -77,7 +82,7 @@ const ANY_CSS = new Set(["-moz-initial", "revert-layer"]);
  * parts to look at closely. Null when there is no TypeScript or no types: then
  * the project's own uses have to do.
  */
-export function readKit(root: string, kit: string, wanted: (names: string[]) => string[], usedProps: (part: string) => string): KitTypes | null {
+export function readKit(root: string, kit: string, wanted: (names: string[]) => string[], usedProps: (part: string) => string, known = forRequests): KitTypes | null {
   const dir = findPackage(root, kit);
   if (!dir) return null;
   const real = fs.realpathSync(dir);

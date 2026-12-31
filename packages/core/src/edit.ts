@@ -36,6 +36,16 @@ export type AppScreens = {
 };
 export type Step = [name: string, px: number | null];
 
+/** Narrower than this, two things that don't fit side by side stay so only when that's how they were put. */
+export const NARROW = 600;
+/** The app's own name for the size from which there's room for two: the one nearest to a tablet. */
+export const roomFrom = (screens: AppScreens | undefined, width: number) =>
+  screens && !screens.why
+    ? Object.entries(screens.names)
+        .filter(([, px]) => px >= NARROW && px <= Math.min(width, 1100))
+        .sort((a, b) => Math.abs(a[1] - 768) - Math.abs(b[1] - 768))[0]?.[0]
+    : undefined;
+
 /** Something a component (or an HTML element) can be told where it's used. */
 export type Setting = {
   name: string;
@@ -227,6 +237,8 @@ export type PartEdit =
   | { do: "move"; to: ComposeEnd; position: PlacePosition; spacing?: string; aside?: GroupLayout }
   /** One setting where the component is used; null takes it away, so its default counts. */
   | { do: "setting"; name: string; value: SettingValue | null }
+  /** All the options of a dropdown, as they should be. `from` is where one was; without it, it's new. `now` is what they say on screen. */
+  | { do: "options"; now: string[]; options: { from?: number; text: string }[] }
   /** One value of the `item` in the list's data. */
   | { do: "field"; name: string; value: SettingValue | null }
   /** The `item` some places earlier (less than 0) or later in its list. */
@@ -296,6 +308,8 @@ export type PartSettings = {
   /** The component's name, or the HTML tag. */
   of: string;
   settings: Setting[];
+  /** What a dropdown lets people pick, or why that can't be changed here. */
+  options?: string[] | { why: string };
   /** How many places in the code use the component. */
   places: number;
   /** It's one item of a list, and these are that item's own values. */
@@ -303,6 +317,9 @@ export type PartSettings = {
   /** It's in a list whose items can't be changed from here, and why. */
   why?: string;
 };
+
+/** The page still showed the code from before a write, so its line numbers were off. Nothing was written: it can be asked again once the page is redrawn. */
+export const MOVED_ON = "The file changed since the page showed it. Try again in a moment.";
 
 export type EditFailure =
   /** `again`: an undo that changed nothing and can be tried again, once what stopped it is fixed. */

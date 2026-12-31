@@ -45,6 +45,7 @@ async function spot(page: Page, root: string, selector: string, text?: string) {
 const SECTION = "section:has(h2.text-3xl)";
 
 async function grab(page: Page, from: Locator, x: number, y: number) {
+  await from.scrollIntoViewIfNeeded();
   const b = (await from.boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();
@@ -74,7 +75,7 @@ test("a button dropped at the right of a heading goes next to it, and one undo t
   const h = await spot(page, SECTION, "h2");
   await grab(page, tile(page, "Button"), h.x + h.w - 8, h.y + h.h / 2);
   const mark = full.locator("[data-insertion]");
-  await expect(mark).toContainText("To the right of h2");
+  await expect(mark).toContainText("To the right of heading");
   expect((await mark.boundingBox())!.height).toBeGreaterThan((await mark.boundingBox())!.width);
   await page.mouse.up();
   await expect(status(page)).toContainText("Added the Button to the right of", saved);
@@ -121,7 +122,7 @@ test("a part is moved to the side of another, and under one in a row", async ({ 
   const h = await spot(page, SECTION, "h2");
   const docs = await spot(page, SECTION, "button", "Read the docs");
   await drag(docs, h.x + h.w - 8, h.y + h.h / 2);
-  await expect(full.locator("[data-insertion]")).toContainText("To the right of h2");
+  await expect(full.locator("[data-insertion]")).toContainText("To the right of heading");
   await page.mouse.up();
   await expect(status(page)).toContainText("Moved the button", saved);
   expect(flat()).toMatch(/gap-4"> <h2 [^>]*>Welcome back, Sam<\/h2> <button [^>]*> Read the docs <\/button> <\/div>/);
@@ -139,7 +140,7 @@ test("a part is moved to the side of another, and under one in a row", async ({ 
 
 test("on a phone's screen, what's put side by side stays so", async ({ page }) => {
   await page.goto("/?pointedit");
-  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("tab", { name: "Page", exact: true }).click();
   await page.getByRole("button", { name: "Phone", exact: true }).click();
   await expect(page.getByText("390 px · edits apply to all sizes")).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Add element" }).click();
@@ -150,7 +151,7 @@ test("on a phone's screen, what's put side by side stays so", async ({ page }) =
   const scale = (await screen.boundingBox())!.width / 390;
   const s = (await screen.boundingBox())!;
   await grab(page, tile(page, "Badge"), s.x + (r.x + r.w) * s.width - 6, s.y + (r.y + r.h / 2) * scale);
-  await expect(page.locator("[data-insertion]")).toContainText("To the right of p");
+  await expect(page.locator("[data-insertion]")).toContainText("To the right of text");
   await page.mouse.up();
   await expect.poll(flat, saved).toMatch(/<div className="mt-2 flex items-start gap-4"> <p className="max-w-xl/);
   await undo(page);
@@ -159,7 +160,7 @@ test("on a phone's screen, what's put side by side stays so", async ({ page }) =
 test("a component goes next to another as an equal half", async ({ page }) => {
   const app = () => fs.readFileSync(at("App.tsx"), "utf8");
   await page.goto("/?pointedit");
-  await page.getByRole("button", { name: "Open the whole page" }).click();
+  await page.getByRole("tab", { name: "Page", exact: true }).click();
   await page.getByRole("button", { name: "Add element" }).click();
   await expect(page.locator("[data-screen]")).toBeVisible();
   const r = await spot(page, "#root > *", "[data-pe-id*='Stats.tsx'][data-pe-id$=':Stats']");
@@ -198,7 +199,7 @@ test("in a draft it works the same", async ({ page }) => {
     if (!(await tile(page, "Button").isVisible())) await add.click();
     const b = (await heading.boundingBox())!;
     await grab(page, tile(page, "Button"), b.x + b.width - 6, b.y + b.height / 2);
-    await expect(full.locator("[data-insertion]")).toContainText("To the right of h2");
+    await expect(full.locator("[data-insertion]")).toContainText("To the right of heading");
     await page.mouse.up();
     await expect.poll(code, saved).toMatch(/<div className="[^"]*flex[^"]*gap-4"> <h2[^]*?<\/h2> <button[^]*?<\/button> <\/div>/);
   } finally {
@@ -224,4 +225,41 @@ test("CSS added for a class goes away once the app's own stylesheet has it", asy
   expect(seen.before).toContain("margin: 13px");
   expect(seen.after).not.toContain("margin: 13px");
   expect(seen.after).toContain("padding: 13px");
+});
+
+test("a button moves into the empty space next to a narrower one, also after it was placed further away", async ({ page }) => {
+  const SETTINGS = at("components/Settings.tsx");
+  const before = fs.readFileSync(SETTINGS, "utf8");
+  const settings = () => fs.readFileSync(SETTINGS, "utf8");
+  const made = before.replace(
+    /(Save changes\s*<\/button>)/,
+    '$1\n        <button type="button" className="mt-4 md:ml-[344px] rounded-lg bg-slate-900 p-6 font-semibold text-white w-fit block">New button</button>',
+  );
+  expect(made).not.toBe(before);
+  const form = 'section:has(input[value="Acme Inc."])';
+  const box = (text: string) => spot(page, form, "button", text);
+  const onPage = (text: string) => page.evaluate((text) => {
+    const r = [...document.querySelectorAll("#root button")].find((b) => b.textContent!.trim() === text)!.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top };
+  }, text);
+  try {
+    fs.writeFileSync(SETTINGS, made);
+    await expect.poll(async () => (await (await page.request.get("/src/components/Settings.tsx")).text()).includes("New button"), saved).toBe(true);
+    await openFull(page, "Settings");
+    const save = await box("Save changes");
+    const it = await box("New button");
+    await page.mouse.click(it.x + it.w / 2, it.y + it.h / 2);
+    await expect(page.getByRole("dialog", { name: "Point and Edit inspector" })).toContainText("New button");
+    await page.mouse.down();
+    // Far to the right of it, at its height.
+    await page.mouse.move(save.x + save.w * 3, save.y + save.h * 0.6, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(settings, saved).not.toBe(made);
+    await expect.poll(async () => Math.abs((await onPage("Save changes")).top - (await onPage("New button")).top), saved).toBeLessThan(3);
+    const gap = (await onPage("New button")).left - (await onPage("Save changes")).right;
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(40);
+  } finally {
+    fs.writeFileSync(SETTINGS, before);
+  }
 });

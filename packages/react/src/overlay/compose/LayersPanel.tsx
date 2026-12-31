@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Component, EyeOff, Lock, LockOpen, Pencil, Search, Square, X } from "lucide-react";
+import { ChevronRight, Component, Eye, EyeOff, Lock, LockOpen, Pencil, Search, Square } from "lucide-react";
+import { PanelTitle } from "./LeftPanel";
 import type { PlacePosition } from "@point-edit/core";
 import { onEscape } from "../../inspect/events";
 import type { PartDrop } from "./parts";
@@ -25,13 +26,19 @@ type Props = {
   onLocked: () => void;
   /** The screen sizes a part is hidden at. */
   hiddenOn: (el: Element) => string[];
+  /** Whether it can't be seen at the size looked at. */
+  isOff: (el: Element) => boolean;
+  /** Hides them, or brings them back; done once the page shows it. Absent when the code can't be changed here. */
+  onSwitch?: (els: Element[], on: boolean) => Promise<unknown>;
   onClose: () => void;
 };
 
 type Place = { key: string; position: PlacePosition; why?: string };
 const ROW = 26;
+/** So many alike are shown until the rest is asked for. */
+const MANY = 30;
 
-export function Layers({ root, version, parts, onSelect, onMove, onRename, onLocked, hiddenOn, onClose }: Props) {
+export function Layers({ root, version, parts, onSelect, onMove, onRename, onLocked, hiddenOn, isOff, onSwitch, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [naming, setNaming] = useState<string | null>(null);
@@ -48,15 +55,39 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
     if (query.trim()) return true;
     return toggled.get(l.key) ?? (depth < 2 || (path.includes(l.key) && l.key !== selectedKey));
   };
-  const rows: { layer: Layer; depth: number; open: boolean }[] = [];
-  const add = (layer: Layer, depth: number) => {
+  const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
+  /** `more`: how many alike follow that aren't shown, in the layer called `of`. */
+  const rows: { layer: Layer; depth: number; open: boolean; more?: { count: number; of: string }; /** What's switched off of itself and all it's in: nothing when it shows. */ off: Layer[] }[] = [];
+  /** Switches just clicked, which show at once and not when the page has caught up. */
+  const [clicked, setClicked] = useState<ReadonlyMap<string, { on: boolean }>>(new Map());
+  const flip = (layers: Layer[], on: boolean) => {
+    const mine = { on };
+    setClicked((c) => new Map([...c, ...layers.map((l) => [l.key, mine] as const)]));
+    // A later click on the same one has its own end.
+    void onSwitch!(layers.map((l) => l.el), on).finally(() => setClicked((c) => new Map([...c].filter(([, v]) => v !== mine))));
+  };
+  const add = (layer: Layer, depth: number, above: Layer[] = []) => {
     const open = isOpen(layer, depth);
-    rows.push({ layer, depth, open });
-    if (open) for (const child of layer.children) add(child, depth + 1);
+    const hidden = clicked.has(layer.key) ? !clicked.get(layer.key)!.on : isOff(layer.el);
+    const off = hidden ? [...above, layer] : above;
+    rows.push({ layer, depth, open, off });
+    if (!open) return;
+    let left = 0;
+    let last: (typeof rows)[number] | undefined;
+    for (const child of layer.children) {
+      if (child.copies.length > MANY && !whole.has(layer.key) && child.copies.indexOf(child.el) >= MANY && !path.includes(child.key)) {
+        left++;
+        continue;
+      }
+      const at = rows.length;
+      add(child, depth + 1, off);
+      if (child.copies.length > MANY) last = rows[at];
+    }
+    if (last && left) last.more = { count: left, of: layer.key };
   };
   if (shown) add(shown, 0);
   const toggle = (l: Layer, open: boolean) => setToggled((t) => new Map(t).set(l.key, open));
-  const chosen = (l: Layer) => l.copies.some((c) => parts.includes(c));
+  const chosen = (l: Layer) => parts.includes(l.el);
 
   // What's selected on the picture is brought into view here.
   useEffect(() => {
@@ -110,16 +141,8 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
   const canName = (l: Layer) => Boolean(onRename) && !l.component && !drawnBy(l.el) && !lockedAt(l.el);
 
   return (
-    <section
-      aria-label="Layers"
-      className="absolute left-4 top-24 flex max-h-[calc(100vh-240px)] w-[236px] flex-col rounded-xl border border-white/15 bg-neutral-950/95 p-2.5 text-xs text-white shadow-2xl backdrop-blur"
-    >
-      <div className="flex items-center gap-2">
-        <h2 className="flex-1 text-sm font-semibold">Layers</h2>
-        <button type="button" onClick={onClose} aria-label="Close layers" className="rounded p-1 text-white/50 hover:bg-white/10">
-          <X size={13} />
-        </button>
-      </div>
+    <section aria-label="Layers" className="flex min-h-0 flex-1 flex-col p-3">
+      <PanelTitle title="Layers" close="Close layers" onClose={onClose} />
       <label className="mt-1.5 flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
         <Search size={12} className="shrink-0 text-white/55" />
         <input
@@ -136,7 +159,7 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
         />
       </label>
       {rows.length === 0 && <p className="mt-2 text-white/55">{root ? "No layer matches that." : "Open a card or the whole page to see its layers."}</p>}
-      <div className="mt-1.5 min-h-0 flex-1 overflow-auto">
+      <div className="mt-1.5 min-h-0 flex-1 overflow-auto [scrollbar-color:#ffffff40_transparent]">
         <ul
           ref={list}
           role="tree"
@@ -168,10 +191,12 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
           }}
           onPointerCancel={() => setDrag(null)}
         >
-          {rows.map(({ layer, depth, open }, i) => {
+          {rows.map(({ layer, depth, open, more, off }, i) => {
             const on = chosen(layer);
             const lock = lockedAt(layer.el);
-            const off = hiddenOn(layer.el);
+            const gone = off.length > 0;
+            const within = off.filter((l) => l !== layer).at(-1);
+            const sizes = hiddenOn(layer.el);
             const place = drag?.moved && drag.place?.key === layer.key ? drag.place : null;
             const Icon = layer.component ? Component : Square;
             return (
@@ -197,7 +222,7 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
                 }}
                 onDoubleClick={() => canName(layer) && setNaming(layer.key)}
                 style={{ height: ROW, paddingLeft: 2 + depth * 12 }}
-                className={`group relative flex cursor-default select-none items-center gap-1 rounded pr-1 outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${on ? "bg-sky-500/30" : "hover:bg-white/10"} ${lock ? "opacity-60" : ""}`}
+                className={`group relative flex cursor-default select-none items-center gap-1 rounded pr-1 outline-none focus-visible:ring-1 focus-visible:ring-white ${on ? "bg-white/30" : "hover:bg-white/10"} ${lock ? "opacity-60" : ""}`}
               >
                 <button
                   type="button"
@@ -208,7 +233,7 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
                 >
                   <ChevronRight size={11} className={open ? "rotate-90" : ""} />
                 </button>
-                <Icon size={11} className={`shrink-0 ${layer.component ? "text-purple-300" : "text-sky-300"}`} />
+                <Icon size={11} className={`shrink-0 ${layer.component ? "text-white/80" : "text-white/80"}`} />
                 {naming === layer.key ? (
                   <NameField
                     name={layerName(layer.el) ?? ""}
@@ -219,23 +244,27 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
                   />
                 ) : (
                   <span className="min-w-0 flex-1 truncate">
-                    <span className={layer.component || layerName(layer.el) ? "font-semibold" : ""}>{layer.label}</span>
-                    {layer.copies.length > 1 && <span className="text-white/55"> ×{layer.copies.length}</span>}
+                    <span className={`${layer.component || layerName(layer.el) ? "font-semibold" : ""} ${gone ? "text-white/50" : ""}`}>{layer.label}</span>
                     {layer.text && layer.text !== layer.label && <span className="text-white/50"> {layer.text}</span>}
                   </span>
                 )}
-                {off.length > 0 && (
-                  <span title={`Hidden on ${off.join(", ")}`} className="shrink-0 text-amber-200/80">
-                    <EyeOff size={11} role="img" aria-label={`Hidden on ${off.join(", ")}`} />
-                  </span>
+                {more && (
+                  <button
+                    type="button"
+                    onClick={() => setWhole((w) => new Set(w).add(more.of))}
+                    className="shrink-0 rounded px-1 text-[10px] text-white/70 underline-offset-2 hover:text-white hover:underline"
+                  >
+                    Show {more.count} more
+                  </button>
                 )}
                 {canName(layer) && naming !== layer.key && (
                   <button
                     type="button"
                     tabIndex={-1}
                     aria-label={`Rename ${layer.label}`}
+                    title="Name it in this list. The page stays the same"
                     onClick={() => setNaming(layer.key)}
-                    className="rounded p-0.5 text-white/55 opacity-0 hover:text-white focus:opacity-100 group-hover:opacity-100"
+                    className="hidden rounded p-0.5 text-white/55 hover:text-white group-hover:block"
                   >
                     <Pencil size={11} />
                   </button>
@@ -246,20 +275,39 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
                     tabIndex={-1}
                     aria-pressed={Boolean(lock)}
                     aria-label={`${lock ? "Unlock" : "Lock"} ${layer.label}`}
-                    title={lock ? "Unlock it" : "Lock it: it can't be picked, moved or changed on the canvas"}
+                    title={lock ? "Unlock it" : "Lock it: it can't be picked, moved or changed"}
                     onClick={() => {
                       setLocked(layer.el, !lock);
                       onLocked();
                     }}
-                    className={`rounded p-0.5 hover:text-white ${lock ? "text-amber-300" : "text-white/55 opacity-0 focus:opacity-100 group-hover:opacity-100"}`}
+                    className={`rounded p-0.5 hover:text-white ${lock ? "text-white" : "hidden text-white/55 group-hover:block"}`}
                   >
                     {lock ? <Lock size={11} /> : <LockOpen size={11} />}
+                  </button>
+                )}
+                {layer.key !== "0" && onSwitch && (
+                  <button
+                    type="button"
+                    role="switch"
+                    tabIndex={-1}
+                    disabled={Boolean(lock)}
+                    aria-checked={!gone}
+                    aria-label={`Show ${layer.label}`}
+                    title={[
+                      lock ? "It's locked." : `${gone ? "Show" : "Hide"} it${within ? `, and the ${within.label} it's in` : ""}.`,
+                      sizes.length && sizes.length < 3 ? `Now hidden on ${sizes.join(" and ")}.` : "",
+                      layer.copies.length > 1 ? `All ${layer.copies.length} share their code, so it counts for each.` : "",
+                    ].filter(Boolean).join(" ")}
+                    onClick={() => flip(gone ? off : [layer], gone)}
+                    className={`rounded p-0.5 enabled:hover:text-white ${gone ? "text-white" : "text-white/55"}`}
+                  >
+                    {gone ? <EyeOff size={12} /> : <Eye size={12} />}
                   </button>
                 )}
                 {place && (
                   <span
                     aria-hidden="true"
-                    className={`pointer-events-none absolute right-0 rounded-sm ${place.why ? "border-red-500 bg-red-500" : "border-sky-400 bg-sky-400"}`}
+                    className={`pointer-events-none absolute right-0 rounded-sm ${place.why ? "border-red-500 bg-red-500" : "border-white bg-white"}`}
                     style={
                       place.position === "inside-end"
                         ? { left: 0, top: 0, bottom: 0, borderWidth: 1.5, background: "transparent" }
@@ -277,6 +325,8 @@ export function Layers({ root, version, parts, onSelect, onMove, onRename, onLoc
           ? `${drag.place.why}.`
           : parts.length > 1
             ? `${parts.length} selected. They move, copy, group and delete together.`
+            : naming
+              ? "A name for this list only. Visitors don't see it."
             : onMove
               ? "Drag to reorder or nest. Shift-click for several, double-click to name."
               : "Click a layer to select it."}
@@ -302,7 +352,8 @@ function NameField({ name, onDone }: { name: string; onDone: (name: string | nul
       value={value}
       maxLength={40}
       aria-label="Layer name"
-      placeholder="Its name"
+      placeholder="Name in this list"
+      title="Only for this list and your team: visitors never see it. To change a text, double-click it on the page."
       onFocus={(e) => e.target.select()}
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => finish(value.trim())}
@@ -310,7 +361,7 @@ function NameField({ name, onDone }: { name: string; onDone: (name: string | nul
         if (e.key === "Enter") finish(value.trim());
         e.stopPropagation();
       }}
-      className="min-w-0 flex-1 rounded border border-sky-400/60 bg-neutral-900 px-1 text-white outline-none"
+      className="min-w-0 flex-1 rounded border border-white/60 bg-neutral-900 px-1 text-white outline-none"
     />
   );
 }

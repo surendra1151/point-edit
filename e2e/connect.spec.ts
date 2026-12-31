@@ -82,7 +82,7 @@ const write = (page: Page) => page.getByRole("button", { name: /^Write/ }).click
 test("a list shows the app's data, and each of its views can be looked at", async ({ page }) => {
   await page.context().route("**/api/lamps", (r) => r.fulfill({ json: LAMPS }));
   await open(page);
-  await layer(page, /^ul|List/i).first().click();
+  await layer(page, /^List\b/).first().click();
   await region(page, "Data").getByRole("button", { name: "Connect data" }).click();
   const form = page.getByRole("form", { name: "Connect data" });
   const data = form.getByLabel("Data", { exact: true });
@@ -100,7 +100,7 @@ test("a list shows the app's data, and each of its views can be looked at", asyn
   await expect(real(page)).not.toContainText("First sample");
 
   const now = read(SHOP);
-  await layer(page, /^ul|List/i).first().click();
+  await layer(page, /^List\b/).first().click();
   const preview = region(page, "Shows").getByLabel("Preview", { exact: true });
   for (const [option, words] of [["Loading", "Loading…"], ["loaded", "This couldn't be loaded"], ["nothing", "There's nothing here yet."]]) {
     await preview.selectOption((await preview.locator("option", { hasText: option }).getAttribute("value"))!);

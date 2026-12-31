@@ -172,7 +172,7 @@ describe("Babel notes for components", () => {
 
   it("leaves notes on the dev server only, never in a build", async () => {
     const run = async (command: "serve" | "build", options = {}) => {
-      const plugin = pointEdit(options);
+      const plugin = pointEdit({ enabled: true, ...options });
       (plugin.configResolved as (c: unknown) => void)({ command, root: ROOT, mode: "test", envDir: os.tmpdir() });
       const result = await (plugin.transform as (c: string, id: string) => Promise<{ code: string } | null>)(`const A = () => <div><Button /></div>;`, `${ROOT}/src/A.tsx`);
       return result?.code ?? "";
@@ -194,10 +194,11 @@ const routes = new Map<string, Middleware>();
 
 function startPlugin(options: Parameters<typeof pointEdit>[0] = {}) {
   routes.clear();
-  const plugin = pointEdit(options);
+  const plugin = pointEdit({ enabled: true, ...options });
   const server = {
     config: { root: tmp, mode: "development", envDir: tmp },
     // Route-less middleware (the unlock link) isn't an endpoint.
+    watcher: { on: () => {}, emit: () => {} },
     middlewares: { use: (route: string, fn: Middleware) => typeof route === "string" && routes.set(route, fn) },
   };
   (plugin.configureServer as (s: unknown) => void)(server);
@@ -281,7 +282,7 @@ describe("dev AI endpoint", () => {
 
 describe("runtime config", () => {
   const html = (command: "serve" | "build", options = {}) => {
-    const plugin = pointEdit({ repoUrl: "https://github.com/me/app", ...options });
+    const plugin = pointEdit({ enabled: true, repoUrl: "https://github.com/me/app", ...options });
     (plugin.configResolved as (c: unknown) => void)({ command, root: "/secret/path" });
     const [script] = (plugin.transformIndexHtml as () => { children: string }[])();
     return JSON.parse(script.children.replace(/^window.__POINT_EDIT__=|;$/g, ""));
@@ -317,7 +318,7 @@ describe("runtime config", () => {
 
   it("leaves Dev Mode out of a build where it's off, page script included", () => {
     const resolved = (command: "serve" | "build", options = {}) => {
-      const plugin = pointEdit(options);
+      const plugin = pointEdit({ enabled: true, ...options });
       (plugin.configResolved as (c: unknown) => void)({ command, root: "/" });
       return {
         id: (plugin.resolveId as (id: string) => string | undefined)("@point-edit/react"),
@@ -350,15 +351,50 @@ describe("runtime config", () => {
     expect(html("serve", { team: "sales" }).enabled).toBe(false);
   });
 
+  it("is off until it's switched on: no marks, no endpoints, nothing in a build, and one line that says how", async () => {
+    const at = (options: Parameters<typeof pointEdit>[0], command: "serve" | "build" = "serve") => {
+      const said: string[] = [];
+      const log = (line: string) => void said.push(line);
+      const used: unknown[] = [];
+      const plugin = pointEdit(options);
+      const config = { command, root: ROOT, mode: "development", envDir: os.tmpdir(), base: "/", server: {}, logger: { info: log, warn: log } };
+      (plugin.configResolved as (c: unknown) => void)(config);
+      if (command === "serve")
+        (plugin.configureServer as (s: unknown) => void)({
+          config,
+          watcher: { on: () => {} },
+          middlewares: { use: (...a: unknown[]) => used.push(a) },
+          httpServer: { once: (_: string, go: () => void) => go(), address: () => ({ port: 5173 }) },
+        });
+      const tags = (plugin.transformIndexHtml as () => { children: string }[])();
+      const code = (plugin.transform as (c: string, id: string) => Promise<unknown>)("const A = () => <div />;", `${ROOT}/src/A.tsx`);
+      return { said: said.join("\n"), used: used.length, enabled: tags[0]?.children.includes('"enabled":true') ?? false, code };
+    };
+    for (const options of [undefined, {}, { network: true, tagInProduction: true }]) {
+      const off = at(options);
+      expect(off).toMatchObject({ used: 0, enabled: false });
+      expect(off.said).toContain("pointEdit({ enabled: true })");
+      expect(await off.code).toBeNull();
+      expect(await at(options, "build").code).toBeNull();
+    }
+    expect(at({ enabled: false })).toMatchObject({ used: 0, said: "" });
+    expect(at({ production: true }, "build").said).toContain("needs enabled: true");
+    const on = at({ enabled: true });
+    expect(on.enabled).toBe(true);
+    expect(on.used).toBeGreaterThan(5);
+    expect(on.said).toContain("http://localhost:5173/?pointedit");
+    expect(await on.code).not.toBeNull();
+  });
+
   it("escapes < so the inline script can't be broken out of", () => {
-    const plugin = pointEdit({ production: true, repoUrl: "</script><script>alert(1)</script>" });
+    const plugin = pointEdit({ enabled: true, production: true, repoUrl: "</script><script>alert(1)</script>" });
     (plugin.configResolved as (c: unknown) => void)({ command: "build", root: "/" });
     const [script] = (plugin.transformIndexHtml as () => { children: string }[])();
     expect(script.children).not.toContain("</script>");
   });
 
   it("does not tag production builds unless asked", async () => {
-    const plugin = pointEdit();
+    const plugin = pointEdit({ enabled: true });
     (plugin.configResolved as (c: unknown) => void)({ command: "build", root: ROOT });
     const transform = plugin.transform as (code: string, id: string) => Promise<unknown>;
     expect(await transform("const A = () => <div />;", `${ROOT}/src/A.tsx`)).toBeNull();
@@ -366,7 +402,7 @@ describe("runtime config", () => {
 
   it("tags the dev server's pages only while Dev Mode is on", async () => {
     const tagged = async (command: "serve" | "build", options: Parameters<typeof pointEdit>[0]) => {
-      const plugin = pointEdit(options);
+      const plugin = pointEdit({ enabled: true, ...options });
       (plugin.configResolved as (c: unknown) => void)({ command, root: ROOT });
       const transform = plugin.transform as (code: string, id: string) => Promise<{ code: string } | null>;
       return Boolean((await transform("const A = () => <div />;", `${ROOT}/src/A.tsx`))?.code.includes("data-pe-id"));

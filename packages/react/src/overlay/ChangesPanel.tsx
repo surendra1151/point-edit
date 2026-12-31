@@ -39,10 +39,10 @@ export type ApplyActions = {
 };
 
 const STATUS_STYLES: Record<ChangeRecord["status"], string> = {
-  previewing: "bg-amber-400/20 text-amber-200",
-  kept: "bg-emerald-500/20 text-emerald-300",
-  sent: "bg-violet-500/20 text-violet-200",
-  applied: "bg-sky-500/20 text-sky-200",
+  previewing: "bg-white/20 text-white",
+  kept: "bg-white/20 text-white",
+  sent: "bg-white/20 text-white/80",
+  applied: "bg-white/20 text-white/80",
   discarded: "bg-white/10 text-white/50",
   undone: "bg-white/10 text-white/50",
 };
@@ -75,7 +75,7 @@ export function ChangeItem({
           <>
             {" · "}
             {onOpen ? (
-              <button type="button" onClick={onOpen} className="inline-flex items-center gap-0.5 font-mono text-sky-300 hover:underline" title="Open in editor">
+              <button type="button" onClick={onOpen} className="inline-flex items-center gap-0.5 font-mono text-white/80 hover:underline" title="Open in editor">
                 {change.file.split("/").pop()}:{change.line}
                 <ExternalLink size={10} />
               </button>
@@ -110,7 +110,7 @@ export function ChangeItem({
           )}
           <div className="mt-2 flex gap-2">
             {changed.now && onRebase && (
-              <button type="button" onClick={onRebase} className="rounded bg-amber-400 px-2 py-0.5 font-semibold text-black hover:bg-amber-300">
+              <button type="button" onClick={onRebase} className="rounded bg-white px-2 py-0.5 font-semibold text-black hover:bg-neutral-200">
                 Re-apply on the new code
               </button>
             )}
@@ -125,7 +125,7 @@ export function ChangeItem({
       {change.status === "kept" && !changed && onOptions && (
         <div className="mt-2 text-[11px] text-white/70">
           <p>A library draws this element. The AI can write the change with the component&apos;s own options; you review it before it&apos;s saved.</p>
-          <button type="button" onClick={onOptions} className="mt-1.5 inline-flex items-center gap-1.5 rounded bg-amber-400 px-2 py-0.5 font-semibold text-black hover:bg-amber-300">
+          <button type="button" onClick={onOptions} className="mt-1.5 inline-flex items-center gap-1.5 rounded bg-white px-2 py-0.5 font-semibold text-black hover:bg-neutral-200">
             <Sparkles size={12} /> Write with AI
           </button>
         </div>
@@ -161,7 +161,7 @@ const AGENT_TEXT: Record<NonNullable<ChangeRecord["agent"]>["status"], string> =
 function AgentLine({ change }: { change: ChangeRecord }) {
   const agent = change.agent!;
   const tone =
-    agent.status === "verified" ? "text-emerald-300" : agent.status === "failed" ? "text-amber-200" : "text-violet-200/90";
+    agent.status === "verified" ? "text-white" : agent.status === "failed" ? "text-amber-200" : "text-white/80";
   return (
     <div className={`mt-1.5 text-[11px] ${tone}`} role="status">
       <p className="flex items-center gap-1.5">
@@ -187,14 +187,14 @@ function ConnectAgent() {
       <summary className="cursor-pointer select-none hover:text-white/80">Connect your agent (MCP)</summary>
       <p className="mt-1.5">Claude Code:</p>
       <div className="mt-1 flex items-start gap-1.5">
-        <code className="min-w-0 flex-1 break-all rounded bg-black/40 px-2 py-1 font-mono text-[10px] text-sky-200">{command}</code>
+        <code className="min-w-0 flex-1 break-all rounded bg-black/40 px-2 py-1 font-mono text-[10px] text-white/80">{command}</code>
         <CopyButton label="Copy command" text={() => command} className="rounded border border-white/20 p-1 hover:bg-white/10" />
       </div>
       <p className="mt-1.5">
-        Cursor, Codex and others: add an HTTP MCP server with URL <code className="font-mono text-sky-200">{url}</code>
+        Cursor, Codex and others: add an HTTP MCP server with URL <code className="font-mono text-white/80">{url}</code>
         {header && (
           <>
-            {" "}and header <code className="break-all font-mono text-sky-200">{header}</code>
+            {" "}and header <code className="break-all font-mono text-white/80">{header}</code>
           </>
         )}
         . Then ask: “apply the Point-and-Edit changes”.
@@ -212,7 +212,7 @@ export function DiffView({ diff }: { diff: string }) {
         text={() => diff}
         className="absolute right-1 top-1 z-[1] rounded bg-neutral-900 p-1 text-white/60 ring-1 ring-white/10 hover:text-white"
       />
-      <pre className="max-h-56 overflow-auto rounded bg-black/40 py-1 font-mono text-[10.5px] leading-[1.45]">
+      <pre className="max-h-56 overflow-auto [scrollbar-color:#ffffff40_transparent] rounded bg-black/40 py-1 font-mono text-[10.5px] leading-[1.45]">
       {/* As wide as the longest line, so the row colors reach its end when scrolled. */}
       <div className="w-max min-w-full">
       {diff
@@ -223,9 +223,9 @@ export function DiffView({ diff }: { diff: string }) {
             key={i}
             className={`whitespace-pre px-2 ${
               line.startsWith("@@")
-                ? "text-sky-300/70"
+                ? "text-white/80"
                 : line.startsWith("+")
-                  ? "bg-emerald-500/15 text-emerald-200"
+                  ? "bg-white/15 text-white"
                   : line.startsWith("-")
                     ? "bg-red-500/15 text-red-200"
                     : "text-white/55"
@@ -245,7 +245,7 @@ function Review({ plan, ids, onWrite, onCancel }: { plan: ApplyPlan; ids: string
   const failed = plan.outcomes.filter((o) => !o.ok).length;
   return (
     <section aria-label="Review changes before writing" className="border-b border-white/10 px-4 py-3">
-      <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-amber-300/80">Review before writing</h3>
+      <h3 className="mb-1 text-xs font-semibold text-white">Review before writing</h3>
       <p className="mb-2 text-[11px] text-white/60">
         {ids.length} change{ids.length === 1 ? "" : "s"} in {plan.files.length} file{plan.files.length === 1 ? "" : "s"}. Nothing is
         written until you confirm.
@@ -277,9 +277,9 @@ function Review({ plan, ids, onWrite, onCancel }: { plan: ApplyPlan; ids: string
                 className="flex w-full items-center gap-1.5 text-left font-mono text-[11px] text-white/80 hover:text-white"
               >
                 {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                <FileCode2 size={12} className="text-sky-300" />
+                <FileCode2 size={12} className="text-white/80" />
                 <span className="min-w-0 flex-1 truncate">{f.file}</span>
-                <span className="text-emerald-300">+{f.additions}</span>
+                <span className="text-white">+{f.additions}</span>
                 <span className="text-red-300">−{f.deletions}</span>
               </button>
               {expanded && (
@@ -292,7 +292,7 @@ function Review({ plan, ids, onWrite, onCancel }: { plan: ApplyPlan; ids: string
         })}
       </ul>
       <div className="mt-3 flex gap-2">
-        <button type="button" onClick={onWrite} className="rounded bg-amber-400 px-2.5 py-1 text-xs font-semibold text-black hover:bg-amber-300">
+        <button type="button" onClick={onWrite} className="rounded bg-white px-2.5 py-1 text-xs font-semibold text-black hover:bg-neutral-200">
           Write {plan.files.length} file{plan.files.length === 1 ? "" : "s"}
         </button>
         <button type="button" onClick={onCancel} className="rounded border border-white/20 px-2.5 py-1 text-xs hover:bg-white/10">
@@ -325,7 +325,7 @@ export default function ChangesPanel({
       type="button"
       onClick={apply.onReview}
       title="Put what you changed on a branch and open a pull request for review"
-      className="inline-flex items-center gap-1.5 rounded border border-emerald-300/40 px-2.5 py-1 text-xs text-emerald-100 hover:bg-emerald-400/10"
+      className="inline-flex items-center gap-1.5 rounded border border-white/40 px-2.5 py-1 text-xs text-white hover:bg-white/10"
     >
       <GitPullRequest size={12} /> Send for review
     </button>
@@ -347,7 +347,7 @@ export default function ChangesPanel({
       {state.stage === "done" && (
         <section aria-label="Apply result" className="flex items-start gap-2 border-b border-white/10 px-4 py-3 text-xs">
           {state.verified === state.ids.length ? (
-            <CheckCircle2 size={15} className="mt-px shrink-0 text-emerald-300" />
+            <CheckCircle2 size={15} className="mt-px shrink-0 text-white" />
           ) : (
             <CircleAlert size={15} className="mt-px shrink-0 text-amber-300" />
           )}
@@ -382,7 +382,7 @@ export default function ChangesPanel({
 
       {sent.length > 0 && (
         <>
-          <h3 className="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wider text-violet-300/80">With your agent</h3>
+          <h3 className="px-4 pt-3 text-[11px] font-semibold uppercase tracking-wider text-white/80">With your agent</h3>
           <ul aria-label="Changes with your agent">
             {sent.map((c) => (
               <ChangeItem key={c.id} change={c} onUndo={() => apply.onWithdraw(c)} onOpen={c.file ? () => apply.onOpen(c) : undefined} />
@@ -422,7 +422,7 @@ export default function ChangesPanel({
             onClick={apply.onPlan}
             disabled={apply.writable === 0 || state.stage === "busy"}
             title={apply.writable === 0 ? "None of these can be written exactly. What you can do instead is with each change." : undefined}
-            className="rounded bg-amber-400 px-2.5 py-1 text-xs font-semibold text-black hover:bg-amber-300 disabled:opacity-40"
+            className="rounded bg-white px-2.5 py-1 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-40"
           >
             Apply to code{apply.writable > 0 && apply.writable < kept.length ? ` (${apply.writable})` : ""}
           </button>
@@ -436,7 +436,7 @@ export default function ChangesPanel({
                   ? `Starts ${AGENT_LABELS[agent.auto]} in your project; you see the diff after and can undo it`
                   : "Start Claude Code or Codex on it, or share it with your own agent over MCP; the page checks the edit"
               }
-              className="inline-flex items-center gap-1.5 rounded border border-violet-300/40 px-2.5 py-1 text-xs text-violet-100 hover:bg-violet-400/10 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded border border-white/40 px-2.5 py-1 text-xs text-white/80 hover:bg-white/10 disabled:opacity-40"
             >
               <Bot size={12} /> Send to {agent?.auto ? AGENT_LABELS[agent.auto] : "agent"}
             </button>

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { buildComponentTree } from "../src/inspect/pageMap";
-import { insertionAt, respace, spacingAt, usagesOf, type Rect } from "../src/overlay/compose/elements";
+import { respace } from "@point-edit/core";
+import { insertionAt, spacingAt, usagesOf, type Rect } from "../src/overlay/compose/elements";
 
 const at = (selector: string) => document.querySelector(selector)!;
 

@@ -25,7 +25,7 @@ npx point-edit@beta init             # set it up
 npm run dev
 ```
 
-Press **Shift+D** in your app. Custom setup? [Add the plugin and component by hand](https://surendra1151.github.io/point-edit/start/install#set-it-up-by-hand).
+Click the **Dev Mode** button in your app, or press **Shift+D**. `init` turns it on in your Vite config with `pointEdit({ enabled: true })`; without that it stays off. Custom setup? [Add the plugin and component by hand](https://surendra1151.github.io/point-edit/start/install#set-it-up-by-hand).
 
 If the npm beta isn't available, use the [local build](packages/cli#local-tarballs).
 
@@ -34,7 +34,7 @@ If the npm beta isn't available, use the [local build](packages/cli#local-tarbal
 | | |
 | --- | --- |
 | **Start** | [What it is](https://surendra1151.github.io/point-edit/start/what-is-it) · [Install](https://surendra1151.github.io/point-edit/start/install) · [Your first edit](https://surendra1151.github.io/point-edit/start/first-edit) |
-| **Guides** | [Canvas and Live page](https://surendra1151.github.io/point-edit/guides/canvas) · [Inspect](https://surendra1151.github.io/point-edit/guides/inspect) · [Fix CSS problems](https://surendra1151.github.io/point-edit/guides/diagnose) · [Change with AI](https://surendra1151.github.io/point-edit/guides/change-with-ai) · [Edit parts](https://surendra1151.github.io/point-edit/guides/edit-parts) · [Edit the code](https://surendra1151.github.io/point-edit/guides/edit-code) · [Add elements](https://surendra1151.github.io/point-edit/guides/add-elements) · [Create components](https://surendra1151.github.io/point-edit/guides/create-components) · [Design system](https://surendra1151.github.io/point-edit/guides/design-system) · [Review and undo](https://surendra1151.github.io/point-edit/guides/review-and-undo) |
+| **Guides** | [The workspace](https://surendra1151.github.io/point-edit/guides/canvas) · [Inspect](https://surendra1151.github.io/point-edit/guides/inspect) · [Fix CSS problems](https://surendra1151.github.io/point-edit/guides/diagnose) · [Change with AI](https://surendra1151.github.io/point-edit/guides/change-with-ai) · [Edit parts](https://surendra1151.github.io/point-edit/guides/edit-parts) · [Edit the code](https://surendra1151.github.io/point-edit/guides/edit-code) · [Add elements](https://surendra1151.github.io/point-edit/guides/add-elements) · [Create components](https://surendra1151.github.io/point-edit/guides/create-components) · [Design system](https://surendra1151.github.io/point-edit/guides/design-system) · [Review and undo](https://surendra1151.github.io/point-edit/guides/review-and-undo) |
 | **AI and agents** | [Set up AI](https://surendra1151.github.io/point-edit/ai/setup) · [Claude Code and Codex](https://surendra1151.github.io/point-edit/ai/agents) · [Your own agent](https://surendra1151.github.io/point-edit/ai/mcp) |
 | **Teams** | [Team roles](https://surendra1151.github.io/point-edit/teams/roles) · [Send for review](https://surendra1151.github.io/point-edit/teams/send-for-review) · [Who can open it](https://surendra1151.github.io/point-edit/teams/access) |
 | **Reference** | [Plugin options](https://surendra1151.github.io/point-edit/reference/plugin) · [Component](https://surendra1151.github.io/point-edit/reference/component) · [Environment variables](https://surendra1151.github.io/point-edit/reference/environment) · [Commands](https://surendra1151.github.io/point-edit/reference/commands) · [Shortcuts](https://surendra1151.github.io/point-edit/reference/shortcuts) · [Production builds](https://surendra1151.github.io/point-edit/reference/production) |
@@ -58,7 +58,7 @@ npm run build
 npm run dev -w examples/react-vite
 ```
 
-Open Vite’s local URL, press **Shift+D**, then **C** from the canvas. Select the heading to see the source. No AI key required.
+Open Vite’s local URL, press **Shift+D**. Select the heading, and open **Code** to see the source. No AI key required.
 
 - Run `npm run docs` to read the [documentation](apps/docs) on your computer.
 - Try [all three example applications](examples) or run `npm run dev` for the full dashboard.

@@ -1,6 +1,7 @@
 import { cantGo, LAYER_ATTR, type GroupLayout, type PlacePosition } from "@point-edit/core";
 import { POINT_EDIT } from "../../config";
-import { sourceOf } from "../../inspect/componentInfo";
+import { listedIn, sourceOf } from "../../inspect/componentInfo";
+import { kindName } from "../../inspect/title";
 import { drawnBy, isMore } from "../../inspect/notes";
 import { readSaved, save } from "../../inspect/storage";
 import { carryOf, copiesOf, flowsAcross, holderOf, LEAF, nameOf, tagged, taggedAt, tagsUp, type Carry, type Insertion } from "./elements";
@@ -15,10 +16,10 @@ export type Layer = {
   /** Stays the same while the page redraws. */
   key: string;
   label: string;
-  /** The start of what it says. */
+  /** The start of what it says, or the first words of a list's item. */
   text: string;
   component: boolean;
-  /** Every element this code shows here, such as each item of a list. */
+  /** Itself and the others the same code shows beside it, such as each item of a list. */
   copies: Element[];
   children: Layer[];
 };
@@ -31,20 +32,36 @@ const ownerOf = (el: Element) => {
 /** The layer's own name, when it was given one. */
 export const layerName = (el: Element) => el.getAttribute(LAYER_ATTR) || null;
 
+/** The first words in it, which tell one item of a list from the next. */
+function firstWords(el: Element): string {
+  const walker = el.ownerDocument.createTreeWalker(el, 4 /* text */);
+  while (walker.nextNode()) {
+    const said = walker.currentNode.textContent!.replace(/\s+/g, " ").trim();
+    if (said) return said.length > 24 ? `${said.slice(0, 23)}…` : said;
+  }
+  return "";
+}
+
+/** Worked out only as far as it's looked at: a long list's items are many. */
 export function layersOf(root: Element): Layer {
   const layer = (el: Element, key: string, copies: Element[], outer: string | null): Layer => {
     const component = ownerOf(el) !== outer;
-    const children = inside(el, key, ownerOf(el));
-    // What holds others would only repeat their words.
-    const spoken = children.length ? "" : (/“(.*)”$/.exec(nameOf(el))?.[1] ?? "");
+    let children: Layer[] | undefined;
+    const kids = () => (children ??= inside(el, key, ownerOf(el)));
     return {
       el,
       key,
-      label: layerName(el) ?? (component ? sourceOf(el)!.component : (drawnBy(el) ?? el.tagName.toLowerCase())),
-      text: spoken,
+      label: layerName(el) ?? (component ? sourceOf(el)!.component : (drawnBy(el) ?? kindName(el))),
       component,
       copies,
-      children,
+      get children() {
+        return kids();
+      },
+      get text() {
+        if (copies.length > 1) return firstWords(el);
+        // What holds others would only repeat their words.
+        return kids().length ? "" : (/“(.*)”$/.exec(nameOf(el))?.[1] ?? "");
+      },
     };
   };
   const inside = (parent: Element, key: string, owner: string | null): Layer[] => {
@@ -58,27 +75,24 @@ export function layersOf(root: Element): Layer {
       }
     };
     collect(parent);
-    // One row for what a list repeats. A component used several times keeps a row for each use.
-    const groups = new Map<string, Element[]>();
-    kids.forEach((el, i) => {
-      const id = ownerOf(el) === owner ? idOf(el) : `${idOf(el)}@${i}`;
-      groups.set(id, [...(groups.get(id) ?? []), el]);
-    });
-    return [...groups.values()].map((copies, i) => layer(copies[0], `${key}/${i}`, copies, owner));
+    const alike = new Map<string, Element[]>();
+    // A component used several times by hand isn't a list.
+    const codes = kids.map((el, i) => (ownerOf(el) === owner || listedIn(el)?.root === el ? idOf(el) : `${idOf(el)}@${i}`));
+    kids.forEach((el, i) => alike.set(codes[i], [...(alike.get(codes[i]) ?? []), el]));
+    return kids.map((el, i) => layer(el, `${key}/${i}`, alike.get(codes[i])!, owner));
   };
   return layer(root, "0", [root], null);
 }
 
 /** The keys down to an element's layer, itself last; empty when it isn't there. */
 export function pathTo(layer: Layer, el: Element | null): string[] {
-  if (!el) return [];
-  if (layer.copies.includes(el)) return [layer.key];
-  if (!layer.copies.some((c) => c.contains(el))) return [];
+  if (!el || !layer.el.contains(el)) return [];
+  if (layer.el === el) return [layer.key];
   for (const child of layer.children) {
     const rest = pathTo(child, el);
     if (rest.length) return [layer.key, ...rest];
   }
-  // In another copy of something repeated, which has no row of its own.
+  // Something with no row of its own, such as what a library draws.
   return [layer.key];
 }
 
@@ -88,7 +102,8 @@ export function matching(layer: Layer, query: string): Layer | null {
   if (!q) return layer;
   const children = layer.children.map((c) => matching(c, q)).filter((c): c is Layer => c !== null);
   const own = `${layer.label} ${layer.el.tagName} ${layer.text}`.toLowerCase().includes(q);
-  return own || children.length ? { ...layer, children } : null;
+  const { el, key, label, component, copies, text } = layer;
+  return own || children.length ? { el, key, label, component, copies, text, children } : null;
 }
 
 // ── Locks ─────────────────────────────────────────────────────────────────────
@@ -150,7 +165,7 @@ export function allowed(at: Insertion, parts: Element[] = [], carry?: Carry): In
   if (at.refused) return at;
   const holder = holderOf(at);
   const why = holder && barred(holder, carry ? [carry] : parts.map(carryOf), parts);
-  return why ? { ...at, free: undefined, refused: true, why } : at;
+  return why ? { ...at, free: undefined, loose: undefined, refused: true, why } : at;
 }
 
 /** Whether something can be dropped into it in the tree. */
@@ -159,9 +174,10 @@ export const canHold = (el: Element) => !LEAF.has(el.tagName.toUpperCase());
 /** Dropping `parts` on a layer: the same rules as on the picture, without its geometry. */
 export function placeAt(layer: Layer, position: PlacePosition, parts: Element[]): Insertion {
   const beside = position === "before" || position === "after";
-  // Beside what a list repeats is beside the list.
-  const listed = beside && layer.copies.length > 1;
-  const anchor = listed && position === "after" ? layer.copies[layer.copies.length - 1] : layer.el;
+  // Beside what a list repeats is beside the list, but for another of its items.
+  const fellow = parts.length === 1 && layer.copies.includes(parts[0]);
+  const listed = beside && layer.copies.length > 1 && !fellow;
+  const anchor = listed ? layer.copies[position === "after" ? layer.copies.length - 1 : 0] : layer.el;
   const r = anchor.getBoundingClientRect();
   const at: Insertion = {
     anchor,

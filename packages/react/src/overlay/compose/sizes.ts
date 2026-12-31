@@ -197,8 +197,47 @@ export const typical = ({ name, from, to }: Size) => {
   return usual >= from && usual < to ? usual : from || to - 1;
 };
 
+/** Hides it on every size, whatever else it has, so taking it away brings back what it was. */
+export const OFF = "!hidden";
+/** Whether it can't be seen at a size: switched off, or hidden there by its classes. */
+export const isOff = (el: Element, size: Size | undefined, screens: AppScreens) => {
+  const own = ownClasses(el);
+  return own.includes(OFF) || (size !== undefined && valueAt(own, "display", typical(size), screens) === "hidden");
+};
+/** The classes to switch it off everywhere, or on again: as it was, and in any case shown at the size looked at. */
+export function switchTo(classes: string[], on: boolean, size: Size | undefined, screens: AppScreens): { classes: string[] } | { why: string } {
+  if (!on) {
+    const bang = of(classes, "display", screens.names).some((c) => c.important && c.raw !== OFF);
+    return bang ? { why: "How it's shown is set with !important here, so hide it in the code" } : { classes: [...new Set([...classes, OFF])] };
+  }
+  const own = classes.filter((c) => c !== OFF);
+  const hidden = (s: Size, list: string[]) => valueAt(list, "display", typical(s), screens) === "hidden";
+  if (!size || !hidden(size, own)) return { classes: own };
+  // Hidden on each size one by one: on means on all of them.
+  const all = sizesOf(screens);
+  const back = all.every((s) => hidden(s, own)) ? all : [size];
+  let list = own;
+  for (const s of back) {
+    const r = showAt(list, s, true, screens);
+    if ("why" in r) return r;
+    list = r.classes;
+  }
+  return { classes: list };
+}
+
 /** The classes to show or hide it at one size. Hiding only adds, so showing it again brings back what it was. */
 export function showAt(classes: string[], size: Size, shown: boolean, screens: AppScreens): { classes: string[] } | { why: string } {
+  if (classes.includes(OFF)) {
+    // Switched off as a whole: that becomes hidden on each of the other sizes.
+    if (!shown) return { classes };
+    let own = classes.filter((c) => c !== OFF);
+    for (const other of sizesOf(screens)) {
+      const r = showAt(own, other, other.name === size.name, screens);
+      if ("why" in r) return r;
+      own = r.classes;
+    }
+    return { classes: own };
+  }
   if (!shown) return setFor(classes, "display", "hidden", size, screens);
   const all = of(classes, "display", screens.names);
   const cuts = cutsOf([...all, size]);

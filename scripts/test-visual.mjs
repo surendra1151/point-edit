@@ -44,6 +44,7 @@ try {
     ['<input value="" onChange={() => {}} />', /discards input/],
     ['<button type="button" onClick={() => {throw Error("private")}}>Try</button>', /runtime error/],
     ['<div style={{height:50}} />', /No visible pixels/],
+    ['<button type="button"><span role="none"><a href="#x">Delete</a></span></button>', /another control inside it/],
     ['<div>{(() => { throw new Error("private") })()}</div>', /runtime error/],
   ]) {
     const check = await verifyVisual(root, path.join(root, "src/Greeting.tsx"), answer(body).code, new Map(), "");
@@ -51,6 +52,38 @@ try {
     assert.match(check.problems.join(" "), pattern);
     assert.doesNotMatch(check.problems.join(" "), /private/);
   }
+  // A font or a picture from elsewhere is left out here. That says nothing about the component, however often it's tried.
+  fs.writeFileSync(path.join(root, "src/index.css"), Array.from({ length: 12 }, (_, i) => `@font-face { font-family: Own; src: url(./own-${i}.woff2); unicode-range: U+${i}0-${i}F }`).join("\n") + "\nbody { font-family: Own }");
+  for (const body of ["<p>0123 Hello</p>", '<div><img alt="Us" src="https://example.test/us.png" width={40} height={40} /><p>Hello</p></div>'])
+    for (const check of await Promise.all([1, 2, 3].map(() => verifyVisual(root, path.join(root, "src/Greeting.tsx"), answer(body).code, new Map(), ""))))
+      assert.deepEqual(check.problems, []);
+  // A field for a code takes digits only.
+  assert.deepEqual((await verifyVisual(root, path.join(root, "src/Code.tsx"), `import { useState } from "react";\nexport default function Code() { const [v, set] = useState(""); return <input aria-label="Code" value={v} onChange={(e) => set(e.target.value.replace(/\\D/g, ""))} />; }`, new Map(), "")).problems, []);
+  // Open from the start is fine when it can be closed.
+  const panel = (close) => `import { useEffect, useRef, useState } from "react";\nexport default function Panel({ onClose = () => {} }: { onClose?: () => void }) { const ref = useRef<HTMLDialogElement>(null); const [open, setOpen] = useState(true); useEffect(() => { if (open) ref.current?.showModal(); else ref.current?.close(); }, [open]); return <><p>Shop</p><dialog ref={ref}><p>Cart</p><button type="button" onClick={() => ${close}}>Close</button></dialog></>; }`;
+  assert.match((await verifyVisual(root, path.join(root, "src/Panel.tsx"), panel("onClose()"), new Map(), "")).problems.join(" "), /open from the start and its "Close" button doesn't close it/);
+  assert.deepEqual((await verifyVisual(root, path.join(root, "src/Panel.tsx"), panel("setOpen(false)"), new Map(), "")).problems, []);
+  // A menu opens at its button, also where a grid stretches the component.
+  const menu = (box, list = "") => `import { useState } from "react";
+export default function Menu() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ position: "relative", ${box} }}>
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>Pick</button>
+      {open && <div role="menu" style={{ position: "absolute", top: "100%", left: 0, ${list} }}><button type="button" role="menuitem">One</button></div>}
+    </div>
+  );
+}
+`;
+  await Promise.all([
+    [menu('display: "inline-block"'), /in a grid or a row that stretches/],
+    [menu('width: "fit-content", alignSelf: "start"', "marginTop: 120"), /opens 120px away/],
+    [menu('width: "fit-content", alignSelf: "start"'), null],
+  ].map(async ([code, pattern]) => {
+    const check = await verifyVisual(root, path.join(root, "src/Menu.tsx"), code, new Map(), "");
+    if (pattern) assert.match(check.problems.join(" "), pattern);
+    else assert.deepEqual(check.problems, []);
+  }));
   for (const [body, expected] of [
     ['<div><button type="button" aria-labelledby="missing">Go</button></div>', "no rendered target"],
     ['<div role="tablist"><button type="button" role="tab" aria-selected={true} aria-controls="missing">A</button></div>', "no rendered target"],

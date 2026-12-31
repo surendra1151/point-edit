@@ -1,6 +1,6 @@
 import type { NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import { LAYER_ATTR, type AppScreens, type GroupLayout, type PartEdit, type PlacePosition } from "@point-edit/core";
+import { LAYER_ATTR, NARROW, roomFrom, type AppScreens, type GroupLayout, type PartEdit, type PlacePosition } from "@point-edit/core";
 import { parseCode, walk } from "../code/checks.js";
 import { giveRow } from "./aside.js";
 import { locate, moveJsx, type Spot } from "./move.js";
@@ -62,16 +62,6 @@ export function shift(code: string, file: string, start: number, end: number, ch
 
 const space = (px: number) => (px % 4 === 0 && px <= 384 ? String(px / 4) : `[${px}px]`);
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end", baseline: "baseline" };
-
-/** Narrower than this, two things that don't fit side by side stay so only when that's how they were put. */
-const NARROW = 600;
-/** The app's own name for the size from which there's room for two: the one nearest to a tablet. */
-const roomFrom = (screens: AppScreens | undefined, width: number) =>
-  screens && !screens.why
-    ? Object.entries(screens.names)
-        .filter(([, px]) => px >= NARROW && px <= Math.min(width, 1100))
-        .sort((a, b) => Math.abs(a[1] - 768) - Math.abs(b[1] - 768))[0]?.[0]
-    : undefined;
 
 /** The opening tag of a new group. `outer`: classes that place it in what's around it. */
 export function groupTag(layout: GroupLayout, tailwind: boolean, screens?: AppScreens, outer: string[] = []): string {

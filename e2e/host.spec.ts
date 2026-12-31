@@ -19,7 +19,7 @@ async function open(page: Page, view: "page" | "canvas" = "page") {
     });
   }, view);
   await page.goto("/?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
 }
 
 /** The overlay as it runs in a project without Tailwind. */
@@ -137,7 +137,7 @@ test("an icon is selected whole, and a new selection opens on Inspect", async ({
   await page.locator("main h2").first().dispatchEvent("click");
   await dock(page).getByRole("tab", { name: /Changes/ }).click();
   await page.locator("#icon path").dispatchEvent("click");
-  await expect(dock(page).getByText("<svg>").first()).toBeVisible();
+  await expect(dock(page).getByText(/^Icon/).first()).toBeVisible();
   await expect(dock(page).getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
 });
 
@@ -187,32 +187,6 @@ test("asking again over a preview sends the same facts, so the answer is the sam
   expect(asked[2].again).toBe(true);
 });
 
-test("approving shows and says so at once, goes back when it can't be saved, and undo answers there too", async ({ page }) => {
-  let answer = (_: string) => {};
-  await page.route("**/__point-edit/design", async (route) => {
-    if ((route.request().postDataJSON() as { action: string }).action !== "approve") return route.continue();
-    const error = await new Promise<string>((done) => (answer = done));
-    await route.fulfill({ status: 422, json: { ok: false, error } });
-  });
-  await open(page, "canvas");
-  await page.getByRole("tab", { name: "Design system" }).click();
-  const view = page.getByRole("region", { name: "Design system" });
-  const card = view.getByRole("article", { name: "ProjectCard" });
-  const count = view.getByRole("button", { name: /^Approved \d/ });
-  // The whole project is read first.
-  await expect(card).toBeVisible({ timeout: 20_000 });
-  await expect(count).toHaveText("Approved 0");
-  await card.getByRole("button", { name: "Approve ProjectCard" }).click();
-  // The dev server hasn't answered yet.
-  await expect(count).toHaveText("Approved 1");
-  await expect(page.getByRole("status").filter({ hasText: "Approved ProjectCard." })).toBeVisible();
-  answer("The disk is full.");
-  await expect(page.getByRole("status").filter({ hasText: "ProjectCard wasn't approved: The disk is full." })).toBeVisible();
-  await expect(count).toHaveText("Approved 0");
-  await page.locator("body").press("ControlOrMeta+z");
-  await expect(page.getByRole("status").filter({ hasText: "Nothing to undo." })).toBeVisible();
-});
-
 test("without Tailwind, an element dropped in empty space goes into the layout and says how it looks", async ({ page }) => {
   await withoutTailwind(page);
   const asked: { element: { kind: string }; free?: unknown }[] = [];
@@ -257,8 +231,9 @@ test("without Tailwind, an element dropped in empty space goes into the layout a
 });
 
 test("the design system offers only names that exist, and checks a new name as it's typed", async ({ page }) => {
-  const open2 = async () => {
-    await page.getByRole("tab", { name: "Design system" }).click();
+  const open2 = async (first = true) => {
+    // It stays open over a reload.
+    if (first) await page.getByRole("button", { name: "Styles", exact: true }).click();
     await expect(page.getByRole("region", { name: "Corners" }).getByRole("button", { name: "New corner" })).toBeVisible({ timeout: 20_000 });
     await page.getByRole("button", { name: "New corner" }).click();
     return page.getByRole("dialog", { name: "New corner" });
@@ -274,7 +249,7 @@ test("the design system offers only names that exist, and checks a new name as i
 
   await withoutTailwind(page);
   await page.reload();
-  const none = await open2();
+  const none = await open2(false);
   await expect(none).toContainText("this project doesn't have one");
   await none.getByRole("button", { name: "Cancel" }).click();
   const card = page.getByRole("article", { name: "rounded-md", exact: true });
@@ -339,6 +314,54 @@ test("text from a prop says so on double-click, and opens no field", async ({ pa
   await expect(card).toHaveText("Atlas");
 });
 
+/** Every frame from the first: whether the app could be seen, uncovered, before the canvas was there. */
+const watchOpening = (page: Page) =>
+  page.addInitScript(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = [] as string[]);
+    const look = () => {
+      const app = document.querySelector("#root")?.childElementCount;
+      const at = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      if (app && at) seen.push(at.id === "pe-cover" ? "cover" : at.closest("[data-pe-overlay]") ? "canvas" : "app");
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+const seen = (page: Page) => page.evaluate(() => [...new Set((window as unknown as { seen: string[] }).seen)]);
+
+test("opening Dev Mode's address goes straight to the canvas, without showing the app first", async ({ page }) => {
+  await watchOpening(page);
+  const canvas = page.getByRole("region", { name: "Canvas" });
+  for (const go of [() => page.goto("/?pointedit"), () => page.reload()]) {
+    await go();
+    await expect(canvas).toBeVisible();
+    await expect(page.locator("#pe-cover")).toHaveCount(0);
+    expect(await seen(page)).toEqual(["cover", "canvas"]);
+  }
+  // The app as it is was open last: that's what shows.
+  await page.evaluate(() => localStorage.setItem("pe:view", "preview"));
+  await page.reload();
+  await expect(page.getByRole("group", { name: "View" })).toBeVisible();
+  expect(await seen(page)).not.toContain("cover");
+  // The app's own address is never covered.
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible();
+  expect(await seen(page)).toEqual(["app"]);
+});
+
+test("the cover goes when Dev Mode can't open, so the reason can be seen", async ({ page }) => {
+  const cover = page.locator("#pe-cover");
+  // Not let in: just the app.
+  await page.route("**/__point-edit/session", (route) => route.fulfill({ status: 403, json: { ok: false } }));
+  await page.goto("/?pointedit");
+  await expect(cover).toHaveCount(0, { timeout: 3000 });
+  await page.unroute("**/__point-edit/session");
+  // The app stops before Dev Mode: what it shows is there to see.
+  await page.route("**/src/main.tsx*", (route) => route.fulfill({ contentType: "text/javascript", body: "throw new Error('no')" }));
+  await page.goto("/?pointedit");
+  await expect(cover).toHaveCount(1);
+  await expect(cover).toHaveCount(0, { timeout: 8000 });
+});
+
 test("while the app loads, the page says so, and Dev Mode comes back after a reload", async ({ page }) => {
   let slow = true;
   await page.route("**/src/main.tsx*", async (route) => {
@@ -346,7 +369,7 @@ test("while the app loads, the page says so, and Dev Mode comes back after a rel
     await route.continue();
   });
   const note = page.getByText(/Loading your app… \d+ s\. Dev Mode opens when it's ready\./);
-  const openBar = page.getByRole("button", { name: "Canvas", exact: true });
+  const openBar = page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" });
   // Not for someone who hasn't opened Dev Mode.
   await page.goto("/", { waitUntil: "commit" });
   await expect(page.getByRole("button", { name: "Open Dev Mode" })).toBeVisible({ timeout: 15_000 });

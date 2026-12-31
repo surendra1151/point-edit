@@ -1,7 +1,8 @@
 import { pageDocument } from "../inspect/page";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Check, Code2, Copy, Loader2, RotateCcw, Sparkles, TriangleAlert, X } from "lucide-react";
-import type { CodeChangeRequest, CodeChangeResponse, CodeCheck, CodeEndpointRequest, CodeWriteResponse } from "@point-edit/core";
+import { MOVED_ON, type CodeChangeRequest, type CodeChangeResponse, type CodeCheck, type CodeEndpointRequest, type CodeWriteResponse } from "@point-edit/core";
+import { asSent } from "../inspect/versions";
 import { POINT_EDIT, runtimeConfig } from "../config";
 import { agentAvailable, shareTasks } from "../patch/agent";
 import { DiffView } from "./ChangesPanel";
@@ -33,7 +34,9 @@ export type CodeJob = {
   file: string;
   /** Who writes and undoes it, when it isn't the code endpoint (which needs AI on). */
   endpoint?: string;
-  run: () => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
+  run: (text?: string) => Promise<Plan | { ok: false; error: string; checks?: CodeCheck[] }>;
+  /** What a new element says: it can be changed before writing, and `run` gets it. */
+  text?: string;
   /** Measured in the page before writing (a new element's fit). A failure blocks Write until you choose to place it anyway. */
   layout?: CodeCheck;
   /** Offered instead of writing: put it somewhere else. */
@@ -66,7 +69,7 @@ async function post<T extends { ok: boolean }>(body: CodeEndpointRequest, endpoi
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: asSent(body),
     });
     return ((await res.json().catch(() => null)) as T | null) ?? { ok: false, error: `The dev server answered ${res.status}.` };
   } catch {
@@ -111,7 +114,7 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
             title={[...c.problems, ...(c.advice ?? []), c.note].filter(Boolean).join("\n") || undefined}
             className={`rounded px-1.5 py-0.5 ${
               c.status === "pass"
-                ? "bg-emerald-400/15 text-emerald-200"
+                ? "bg-white/15 text-white"
                 : c.status === "fail"
                   ? "bg-red-400/20 text-red-200"
                   : "bg-white/5 text-white/55"
@@ -122,7 +125,7 @@ export function Checklist({ checks, reviewed }: { checks: CodeCheck[]; reviewed?
         ))}
         {reviewed && (
           <li
-            className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-emerald-400/15 text-emerald-200" : "bg-white/5 text-white/55"}`}
+            className={`rounded px-1.5 py-0.5 ${reviewed === "approve" ? "bg-white/15 text-white" : "bg-white/5 text-white/55"}`}
           >
             AI review {reviewed === "approve" ? MARK.pass : MARK.skipped}
           </li>
@@ -177,10 +180,31 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
   const targetFile = ("plan" in state && state.plan.file) || writtenFile || job?.file || offer?.file || "";
   const [handed, setHanded] = useState<string | null>(null);
 
+  const [text, setText] = useState(job?.text ?? "");
+  /** The text the plan on show has. */
+  const planned = useRef(text);
+  const latest = useRef(0);
+  const run = async () => {
+    const mine = ++latest.current;
+    const result = await job!.run(job!.text === undefined ? undefined : text);
+    if (mine === latest.current && result.ok) planned.current = text;
+    return { result, stale: mine !== latest.current };
+  };
+  // The code on show follows what's typed.
+  useEffect(() => {
+    if (state.stage !== "review" || text === planned.current) return;
+    const timer = window.setTimeout(async () => {
+      const { result, stale } = await run();
+      if (!stale) setState(result.ok ? { stage: "review", plan: result } : { stage: "error", error: result.error, retry: true });
+    }, 400);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, state.stage]);
+
   const start = async () => {
     setState({ stage: "working" });
     const result = job
-      ? await job.run()
+      ? (await run()).result
       : offer
         ? await requestCodeChange(offer)
         : { ok: false as const, error: "Nothing to change." };
@@ -190,7 +214,8 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
         : {
             stage: "error",
             error: result.error,
-            retry: true,
+            // Its places in the file are from before: it has to be asked for anew.
+            retry: result.error !== MOVED_ON,
             checks: "checks" in result ? (result.checks as CodeCheck[] | undefined) : undefined,
           },
     );
@@ -205,7 +230,15 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const write = async (plan: Plan) => {
+  const write = async (shown: Plan) => {
+    let plan = shown;
+    // Typed just now: the code on show doesn't have it yet.
+    if (text !== planned.current) {
+      setState({ stage: "writing", plan });
+      const { result } = await run();
+      if (!result.ok) return setState({ stage: "error", error: result.error, retry: true });
+      plan = result;
+    }
     const file = plan.file ?? targetFile;
     setWrittenFile(file);
     setState({ stage: "writing", plan });
@@ -320,14 +353,14 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
     <section
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       aria-label="Code change"
-      className="fixed bottom-[124px] left-1/2 w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-amber-400/40 bg-neutral-950/95 p-3 text-white shadow-2xl backdrop-blur"
+      className="fixed bottom-[124px] left-1/2 w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl pe-panel p-3 text-white"
       style={{ zIndex: POINT_EDIT.zIndex + 2 }}
     >
       <div className="flex items-start gap-2">
         {state.stage === "offer" || state.stage === "error" ? (
-          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-300" />
+          <TriangleAlert size={15} className="mt-0.5 shrink-0 text-white" />
         ) : (
-          <Code2 size={15} className="mt-0.5 shrink-0 text-amber-300" />
+          <Code2 size={15} className="mt-0.5 shrink-0 text-white" />
         )}
         <div className="min-w-0 flex-1 text-sm">
           {state.stage === "offer" && offer && (
@@ -354,6 +387,19 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
                 {state.plan.model}
                 {state.plan.attempts > 1 ? ` · passed on try ${state.plan.attempts}` : ""}
               </p>
+              {job?.text !== undefined && (
+                <label className="mt-2 flex items-center gap-2 text-xs text-white/70">
+                  Text
+                  <input
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    disabled={state.stage === "writing"}
+                    autoFocus
+                    className="min-w-0 flex-1 rounded-md border border-white/15 bg-black/30 px-2.5 py-1.5 text-sm text-white outline-none focus:border-white/50"
+                  />
+                </label>
+              )}
               <Checklist
                 checks={layout ? [...state.plan.checks, layout] : state.plan.checks}
                 reviewed={state.plan.review.verdict}
@@ -383,7 +429,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
               {state.plan.context.length > 0 && (
                 <p className="mt-1 text-[11px] text-white/55">Following: {state.plan.context.join(" · ")}</p>
               )}
-              <div className="mt-2 max-h-[38vh] overflow-auto">
+              <div className="mt-2 max-h-[38vh] overflow-auto [scrollbar-color:#ffffff40_transparent]">
                 {state.plan.files.map((f) => (
                   <DiffView key={f.file} diff={f.diff} />
                 ))}
@@ -425,7 +471,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
       </div>
 
       {handed && (
-        <p role="status" className="mt-2 text-[11px] text-emerald-200">
+        <p role="status" className="mt-2 text-[11px] text-white">
           {handed}
         </p>
       )}
@@ -435,7 +481,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
             <button type="button" onClick={onClose} className={`${button} text-white/70 hover:bg-white/10`}>
               Cancel
             </button>
-            <button type="button" onClick={() => void start()} className={`${button} bg-amber-400 text-black hover:bg-amber-300`}>
+            <button type="button" onClick={() => void start()} className={`${button} bg-white text-black hover:bg-neutral-200`}>
               <Code2 size={13} /> Change the code
             </button>
           </>
@@ -484,7 +530,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
               disabled={state.stage === "writing" || blocked}
               title={blocked ? "It doesn't fit; tick “Place it anyway” to write it regardless" : undefined}
               onClick={() => state.stage === "review" && void write(state.plan)}
-              className={`${button} ${layout?.status === "fail" ? "bg-red-500 text-white hover:bg-red-400" : "bg-amber-400 text-black hover:bg-amber-300"} disabled:opacity-60`}
+              className={`${button} ${layout?.status === "fail" ? "bg-red-500 text-white hover:bg-red-400" : "bg-white text-black hover:bg-neutral-200"} disabled:opacity-60`}
             >
               <Check size={13} /> {job?.endpoint && state.plan.files.length > 1 ? `Write ${state.plan.files.length} files` : `Write to ${file}`}
             </button>
@@ -500,7 +546,7 @@ export default function CodeChangeCard({ offer, job, spent, onClose: close, onWr
               <RotateCcw size={13} /> Undo
             </button>
             {state.off && job?.again && (
-              <button type="button" onClick={() => void correct(state)} title="Undoes this and asks the AI again, with what the page showed" className={`${button} bg-amber-400 text-black hover:bg-amber-300`}>
+              <button type="button" onClick={() => void correct(state)} title="Undoes this and asks the AI again, with what the page showed" className={`${button} bg-white text-black hover:bg-neutral-200`}>
                 <Sparkles size={13} /> Try another way
               </button>
             )}

@@ -1,3 +1,4 @@
+import { attribute } from "./literals.js";
 import { ELEMENT_KINDS, isLayoutKind, type ElementKind, type ElementSpec } from "@point-edit/core";
 
 /**
@@ -33,6 +34,12 @@ export const ELEMENT_TEMPLATES: Record<ElementKind, Template> = {
     tag: "input",
     attrs: 'type="text" aria-label="New field" placeholder="Type here"',
     className: "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm",
+  },
+  select: {
+    tag: "select",
+    attrs: 'aria-label="New dropdown"',
+    className: "w-48 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm",
+    text: "First option\nSecond option\nThird option",
   },
   image: {
     tag: "img",
@@ -72,6 +79,12 @@ export const ELEMENT_TEMPLATES: Record<ElementKind, Template> = {
     className: "flex min-h-32 flex-col gap-4 px-4 py-8",
     style: '{ display: "flex", flexDirection: "column", gap: 16, minHeight: 128, padding: "32px 16px" }',
   },
+  // Written by blocks.ts.
+  card: { tag: "div", className: "" },
+  accordion: { tag: "div", className: "" },
+  tabs: { tag: "div", className: "" },
+  modal: { tag: "div", className: "" },
+  tooltip: { tag: "span", className: "" },
 };
 
 const LABEL: Record<ElementKind, string> = {
@@ -80,6 +93,7 @@ const LABEL: Record<ElementKind, string> = {
   button: "button",
   link: "link",
   input: "field",
+  select: "dropdown",
   image: "image",
   badge: "badge",
   divider: "divider",
@@ -89,6 +103,11 @@ const LABEL: Record<ElementKind, string> = {
   column: "column",
   grid: "grid",
   section: "section",
+  card: "card",
+  accordion: "accordion",
+  tabs: "tabs",
+  modal: "modal",
+  tooltip: "tooltip",
 };
 export const elementLabel = (kind: ElementKind) => LABEL[kind];
 
@@ -118,8 +137,15 @@ const cleanText = (value: string) =>
     .trim()
     .slice(0, 200);
 
+const optionsOf = (text: string) => text.split("\n").map(cleanText).filter(Boolean).slice(0, 50);
+/** Words as a JSX child. What would mean something there goes in as a string. */
+export const jsxText = (text: string) => (/[{}<>&]/.test(text) ? `{${JSON.stringify(text)}}` : text);
+/** One of a dropdown's options. */
+export const optionJsx = (text: string, value?: string) => `<option${value === undefined ? "" : ` ${attribute("value", value)}`}>${jsxText(text)}</option>`;
+
 /** The words a new element starts with. */
 export const elementText = (spec: ElementSpec) =>
+  spec.kind === "select" ? (optionsOf(spec.text ?? "").length ? optionsOf(spec.text!) : optionsOf(ELEMENT_TEMPLATES.select.text!)).join("\n") :
   (spec.text != null && cleanText(spec.text)) || (ELEMENT_TEMPLATES[spec.kind].text ?? "");
 
 export function isElementSpec(value: unknown): value is ElementSpec {
@@ -138,9 +164,18 @@ export function elementJsx(spec: ElementSpec, tailwind = true): string {
   if (tag === "input" || tag === "img" || tag === "hr") return `${open} />`;
   // Closed apart from its opening tag, so what's dropped in has a line to go on.
   if (isLayoutKind(spec.kind)) return `${open}></${tag}>`;
+  if (spec.kind === "select") return `${open}>${elementText(spec).split("\n").map((o) => optionJsx(o)).join("")}</${tag}>`;
   if (t.children) return `${open}>${t.children}</${tag}>`;
   return `${open}>${elementText(spec)}</${tag}>`;
 }
+
+/** A draft of one element: a component that shows only it. */
+export const elementComponent = (name: string, jsx: string, importText?: string) => `${importText ? `${importText}\n\n` : ""}export default function ${name}() {
+  return (
+    ${jsx}
+  );
+}
+`;
 
 /** Code for a blank component: one empty container to drop elements into (it has a size, so you can see it and drop on it). */
 export function blankComponent(name: string, tailwind = true): string {

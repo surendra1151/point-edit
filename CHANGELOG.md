@@ -4,18 +4,97 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 ## Unreleased
 
+- **Every component counts, also in a large set.** With more than about 300 names, those late in the alphabet, such as Tabs and Tooltip, were never offered to the AI or the chat. A part made of others that isn't used yet, such as a pagination, was left out too.
+- **Fixed: good drafts were refused at random in projects with their own font files.** A blocked font or picture counted as "Render failed or timed out", so the AI went on fixing what wasn't broken.
+- **Notifications use your library.** The AI now also knows which function shows one, not only where they appear.
+- **Fixed: the page could keep old code when a file was saved twice in a moment,** such as by a formatter on save. The dev server left out the second change, mostly on Linux.
+- **Fixed: the second of two quick changes to a draft could be left out,** with "That part was just redrawn".
+- **A part picked right after opening a draft stays picked.** The whole draft was selected instead at times.
+- **A panel that opens just after the canvas no longer covers its cards.**
+- **Making a component no longer reloads the page now and then,** which closed the draft that was open.
+- **Asking for something similar twice is faster.** When another draft has the name, the new one gets a number instead of being written all over again.
+- **More is noticed in a new component:** a Close button that doesn't close, a button inside a button, and a loading placeholder drawn by hand where you have one. A field that only takes digits is no longer called broken.
+- **Fixed: Dropdown in Add missed your own component** when its file also has one for the options.
+- **Card, Accordion, Tabs, Modal and Tooltip in Add.** Ready-made and working, also by keyboard, with no AI. You get your own component or your library's when there is one, even if you haven't used it yet. Otherwise they're written in the look of your app. "Add a modal below the table" works in the command bar too.
+- **New elements use your theme.** With nothing similar to copy, a new heading, text or link now takes your theme's colors, not a fixed gray and indigo.
+- **Fixed: a new element as a draft didn't use your component library.** It fell back to plain elements for libraries installed as a package.
+- **The AI knows every part of your library.** It used to hear about the first few by name. It now also knows which one everyday words mean ("frequently asked questions" is an accordion, "a dropdown to pick a country" is a select), and has a short guide for building about 30 kinds of elements where you have none.
+- **More hand-built copies are caught.** When the AI writes its own accordion, tooltip, slider, checkbox, date field, breadcrumb or others though your project has one, it's asked to use yours. Components in your own `ui` folder count before their first use.
+- **Change the words of something closed.** Pick what's in a closed modal or accordion in Layers, and there's a **Text** field on the right.
+- **Fixed: a second quick change to a dropdown's options was sometimes refused.** The list now waits until the first one is really in the code.
+- **Fixed: a new draft's words weren't always ready to type over** when it was drawn again at that moment.
+- **Fixed: a wrong "sticks out" warning** for what's in a closed part or waits to fade in.
+- **Design one element by itself.** **New element** in Add opens a button, badge, field or other element as a draft: a basic one, one like what's selected, or one you describe. Keep it as a draft under Elements, or use **Add to…** and click where on the page it goes. It's written there as a normal element, with no new file.
+- **Save an element as reusable.** It gets a file of its own and shows under **Reusable** in Add. Change its look once, and it changes everywhere; each use keeps its own words and actions. Places that look the same can use it too. It's offered the second time you add the same element.
+- **Dropdown in Add.** A ready-made one with the look of your app's dropdowns or fields, or your own Select component. Select it to rename, reorder, add or delete its **Options** in the inspector, also for dropdowns you already have. "Add a dropdown with Red, Green and Blue" needs no AI.
+- **Fixed: a new button, field or dropdown could be as tall as the card beside it.** A grid or a row stretches what's in it. It now keeps its own height there, also when you move one there.
+- **Fixed: the inspector could close after Save as reusable** when the page took a moment to redraw.
+- **Fixed: a new element could be missing on phones.** It copied the look of a similar one together with where that one is hidden. Now it shows on every screen size.
+- **Fixed: a new dropdown could open far below its button.** It happened where a grid or a row stretches the component, and the checks only tried it by itself. A menu that opens away from its button is now sent back to the AI with what to change. A dropdown is also asked to look like a field, with an arrow, not like a main button.
+- **"Add a button" adds a button.** In the command bar it used to start a new component. It now goes where you say ("below Save changes") or by what's selected, and otherwise opens as a draft. Simple ones need no AI.
+- **Type a new element's text right away.** After you add a heading, text, button, link, badge or box, its words are selected on the page: type over them. When the change is shown for review first, there's a **Text** field, and the code follows what you type.
+- **Drop next to a narrow part.** The empty space beside a button, field or other narrow part now puts what you drag next to it, not above or below.
+- **Screen sizes are only for a page.** A component or an element opened by itself has no Desktop, Tablet and Phone switch. The inspector has **Screen sizes** there only for a part that already differs between them.
+- **Fixed: the page could miss a file's update**, and then every change was refused until you reloaded. It now gets the file again by itself. A change asked for from older code is never written.
+- **Fixed: a change could land on the neighbor.** When two parts had just traded places, such as after an undo, the next change could go to the other one.
+- **Fixed: a new element wasn't always the one selected** after it was added next to another of its kind.
+- **Fixed: a button or other element opened by itself seemed to move, but didn't.** Dragging only slid the view, and Move did nothing. Move is now disabled there, and a drag offers to show it on the page, selected, to move it there.
+- **Panels change size.** Maximize the left panel, the page or the right panel, and the other two make room for it. Or drag the line between them.
+- **Messages show at the top** and close by themselves, with a line that shows how long they stay. The pointer on one holds it.
+- **Fixed: what you describe in Add wasn't sent.** Press Enter or **Add it with AI**, and it goes where the panel says. The AI is now asked for what you wrote, not for a box.
+- **`?pointedit` goes straight to the canvas.** Your app no longer shows for a moment first, on opening or on a reload.
+- **No more Approve buttons in the design system.** What your app uses is already part of it. AI and the pick lists now put the most used values and components first. Old files in `.point-edit/design/` are ignored, and you can delete them. The MCP tools no longer return `approved`.
+- **Similar values are put together, to keep one.** Keep one, or pick another value for all of them, and they change everywhere after a review. Or say they're different, and it stops asking.
+- **Breaking: it's off until you turn it on.** Set `pointEdit({ enabled: true })` in your Vite config to get the Dev Mode button, Shift+D and `?pointedit`. Before, it was on as soon as it was installed. `point-edit init` writes the setting for you, `point-edit doctor` says when it's missing, and the dev server prints the address to open.
+
+### One workspace
+
+- **The page opens first**, in the middle. Click a part to select it, drag it to move it, pull its corner to resize it, double-click its text to change it. The board of components is a tab beside it.
+- **Edit and Preview** replace Canvas and Live page. Preview is only your app; turn on **Select** there to pick something that only shows while you use it.
+- **Pages, Layers, Add and Styles** share one place on the left, one at a time, and fold to a strip of icons.
+- **+ on the page**, between two parts or in an empty box, and **@** anywhere list what you can add. What you add is selected, ready to change.
+- With a page or component open, a click on an element in Add puts it after what's selected.
+- **Code** has a tab of its own in the inspector.
+- Layers have plain names, such as Button or Row, instead of tags.
+- **Draft cards** can be dragged anywhere on the board, and onto a component's card to use them there.
+- Alt+Up and Alt+Down move a part past its neighbor. The arrow buttons are gone.
+- A new badge copies the look of a badge, not of any small text.
+
+### Look
+
+- A new look in black, white and gray, with raised panels and a small picture of each element you can add. Color only marks warnings and errors. Outlines have a dark line with a white edge, so they show on light and dark apps.
+- The inspector says what you selected in plain words, such as Button “Save”, in Welcome.
+- **Breaking:** Dev Mode has its own address, `?pointedit`. Opening it adds that to the address and closing it takes it away, so the plain address is always just your app, also after a refresh.
+- The mouse wheel zooms the canvas too, as in an open preview. Hold Shift, scroll sideways or drag the background to move it.
+- Closing the inspector on the canvas leaves the open preview as it is.
+
+### AI
+
+- When the first model's account has no credits left, the next model you set up answers instead. Without another, the message says that credits ran out.
+
+### Fixed
+
+- **The eye in Layers switches a part off and on**, on every row. Off hides it on all screen sizes; on brings it back as it was. It was only a sign before.
+- **Layers show every item of a list**, such as each link of a menu, by its first words. There was one row for all of them, which always picked the first.
+- The page view has a **✕**, which goes to the canvas with all components.
+- The picture on the canvas shows a change right away. It waited 0.7 seconds before.
+- The outline around a part of a sticky sidebar or a fixed banner is where the part is, also when the page was scrolled before editing.
+- Changes made faster than the page can show them are no longer lost. The next one waits for the page instead of saying "The file changed since the page showed it".
+- Duplicating the link of a menu item adds one item to its list. It used to add a second link to every item.
+
 ### Drag and drop
 
 - Dropping or moving something on the canvas is checked and saved at once. The review still opens when it changes several files, shows in several places, or doesn't fit.
 - A place HTML doesn't allow, such as text straight in a list, a button in a button or a box in a paragraph, can't be dropped on. The dev server refuses it too.
 - **Drop on any side:** at the left or right of a part, both go in a new row; at the top or bottom of a part in a row, in a new column. The row wraps or stacks on small screens.
-- **Guides while dragging:** the size of the box something goes in, with its padding, gap and margins in color, and the space it will take. It turns orange before the drop if it would overlap something, stick out or be cut off.
+- **Guides while dragging:** the size of the box something goes in, with its padding, gap and margins shaded, and the space it will take. It turns orange before the drop if it would overlap something, stick out or be cut off.
 - **Places that can't take it are striped:** a list for a button, a locked layer, a component inside itself, or where the data a part uses doesn't exist. Point at one to read why. A drop there does nothing.
 - Dropped next to something a list makes, a part goes beside the whole list or into every item, and the line says which. Next to something shown on a condition, it goes outside the condition.
 - New buttons, fields, headings and so on use your project's own component when it has one.
 - **Redo:** Cmd/Ctrl+Shift+Z, or Ctrl+Y.
-- **Open the whole page** from the canvas toolbar. The view scrolls on while you drag near its edge, and Esc gives up a drag.
-- **Breaking:** a drop in empty space joins the layout. Hold Alt/Option to place it exactly where you drop it.
+- The view scrolls on while you drag near its edge, and Esc gives up a drag.
+- **Breaking:** a drop joins the layout. Hold Alt/Option to place it exactly where you drop it, also over other parts.
+- **Empty space:** a part dropped below the others stays where you let go, up and down and across, and snaps to the sides, the center and the edges of other parts, with a guide line. In a row with room left it does too. It's normal spacing in the layout, not a fixed position, and a large distance is only for larger screens.
 - A copy gets an `id` and `name` of its own, and leaves the `ref` and `key` behind. Files with Windows line endings keep them.
 
 - **Layout blocks:** Row, Column, Grid and Section. An empty one shows a dashed outline on the canvas until something is in it.

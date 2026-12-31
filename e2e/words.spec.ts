@@ -27,7 +27,7 @@ test.afterEach(() => {
 async function open(page: Page, view: "page" | "canvas", query = "") {
   await page.addInitScript((v) => localStorage.setItem("pe:view", v), view);
   await page.goto(`/words.html?pointedit${query}`);
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
 }
 /** On the words, not in the empty rest of the line. */
 const LETTERS = { x: 20, y: 8 };

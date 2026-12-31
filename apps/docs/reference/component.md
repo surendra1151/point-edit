@@ -11,7 +11,7 @@ import { PointEdit } from "@point-edit/react";
 </>
 ```
 
-It works out from the plugin whether Dev Mode is on, so it shows nothing in a normal production build.
+It works out from the plugin whether Dev Mode is on, so it shows nothing until you set `enabled: true` there, and nothing in a normal production build.
 
 ## Props
 

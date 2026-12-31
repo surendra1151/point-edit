@@ -175,8 +175,8 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
   }
 
   /**
-   * A plan for the design system: code and stylesheets of the project, and its
-   * own approval files. `before` is what the change was worked out from.
+   * A plan for the design system: code and stylesheets of the project.
+   * `before` is what the change was worked out from.
    */
   function planDesign(entries: { file: string; before: string; after: string | null }[]): ApplyPlan | { error: string } {
     return planTexts(entries, /\.(?:[cm]?[jt]sx?|css)$/);
@@ -192,9 +192,8 @@ export function createApplyService(root: string, onWrite?: (changes: FileChange[
     for (const { file, before, after } of entries) {
       const absolute = path.resolve(root, file);
       const parts = path.relative(root, absolute).split(path.sep);
-      const approval = parts.length === 3 && parts[0] === ".point-edit" && parts[1] === "design" && file.endsWith(".json");
       const code = kind.test(file) && !parts.some((part) => part.startsWith(".") || part === "node_modules");
-      if (!isInProject(root, absolute) || (!approval && !code)) return { error: `${file} can't be changed from here.` };
+      if (!isInProject(root, absolute) || !code) return { error: `${file} can't be changed from here.` };
       if (before !== after) changes.push({ absolute, file, before, after });
     }
     if (!changes.length) return { error: "Nothing would change." };

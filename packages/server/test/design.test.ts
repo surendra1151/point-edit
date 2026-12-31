@@ -166,57 +166,12 @@ describe("styles", () => {
   });
 });
 
-describe("approvals", () => {
-  const files = () => fs.readdirSync(path.join(root, ".point-edit/design"));
-
-  it("are one file each, and can be taken back", async () => {
-    const service = createDesignService(root);
-    await ask(service, { action: "approve", kind: "radius", name: "md", approved: true });
-    const s = await ask(service, { action: "approve", kind: "component", name: "Card", file: "src/Card.tsx", approved: true });
-    expect(files()).toHaveLength(2);
-    expect(component(s, "Card").approved).toMatchObject({ changed: false, at: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) });
-    // An approved value isn't a mistake, however rare.
-    expect(style(s, "radius", "md")!.like).toBeUndefined();
-    const after = await ask(service, { action: "approve", kind: "radius", name: "md", approved: false });
-    expect(style(after, "radius", "md")!.approved).toBeUndefined();
-
-    // Taken back before the first is saved: the last one asked for stands.
-    const [, last] = await Promise.all([true, false].map((approved) => ask(service, { action: "approve", kind: "radius", name: "md", approved })));
-    expect(style(last, "radius", "md")!.approved).toBeUndefined();
-    expect(style(await ask(service, { action: "read" }), "radius", "md")!.approved).toBeUndefined();
-    expect(files()).toHaveLength(1);
-  });
-
-  it("notice changes, but not reformatting or moving", async () => {
-    const service = createDesignService(root);
-    await ask(service, { action: "approve", kind: "component", name: "Card", file: "src/Card.tsx", approved: true });
-    await ask(service, { action: "approve", kind: "color", name: "brand", approved: true });
-    const code = fs.readFileSync(path.join(root, "src/Card.tsx"), "utf8");
-    write("src/ui/Card.tsx", code.replace("    <div", "      <div"));
-    fs.rmSync(path.join(root, "src/Card.tsx"));
-    let s = await ask(service, { action: "read" });
-    expect(component(s, "Card")).toMatchObject({ file: "src/ui/Card.tsx", approved: { changed: false } });
-    write("src/ui/Card.tsx", code.replace("p-4", "p-6"));
-    write("src/index.css", CSS.replace("#e11d48", "#0000ff"));
-    s = await ask(service, { action: "read" });
-    expect(component(s, "Card").approved!.changed).toBe(true);
-    expect(style(s, "color", "brand")!.approved!.changed).toBe(true);
-    s = await ask(service, { action: "approve", kind: "component", name: "Card", file: "src/ui/Card.tsx", approved: true });
-    expect(component(s, "Card").approved!.changed).toBe(false);
-    expect(files()).toHaveLength(2);
-  });
-
-  it("refuse what isn't in the code, and never write outside their folder", async () => {
-    const service = createDesignService(root);
-    expect(await service.handle({ action: "approve", kind: "color", name: "../../evil", approved: true })).toMatchObject({ ok: false });
-    expect(await service.handle({ action: "approve", kind: "../x" as "color", name: "brand", approved: true })).toMatchObject({ ok: false });
-    expect(fs.existsSync(path.join(root, ".point-edit"))).toBe(false);
-  });
-
-  it("skip a file left in conflict by a merge", async () => {
-    write(".point-edit/design/color-brand-000000.json", "<<<<<<< HEAD\n{");
-    expect(style(await read(), "color", "brand")!.approved).toBeUndefined();
-  });
+it("ignores approvals left by an older version", async () => {
+  write(".point-edit/design/color-brand-000000.json", JSON.stringify({ kind: "color", name: "brand", is: "#000", at: "2026-12-14" }));
+  const s = await read();
+  expect(JSON.stringify(s)).not.toContain("approved");
+  expect(await createDesignService(root).handle({ action: "approve", kind: "color", name: "brand", approved: true } as unknown as DesignRequest)).toMatchObject({ ok: false });
+  expect(fs.readdirSync(path.join(root, ".point-edit/design"))).toHaveLength(1);
 });
 
 describe("changes", () => {
@@ -335,14 +290,38 @@ describe("changes", () => {
     expect(at("src/theme.css")).toBe(THEME);
   });
 
-  it("delete an unused value with its approval", async () => {
-    const s = service();
-    await ask(s, { action: "approve", kind: "color", name: "unused", approved: true });
-    const p = await plan({ do: "delete", kind: "color", name: "unused" }, s);
-    expect(p.files).toHaveLength(2);
+  it("delete an unused value", async () => {
+    const p = await plan({ do: "delete", kind: "color", name: "unused" });
+    expect(p.files).toHaveLength(1);
     await p.write();
     expect(at("src/theme.css")).toBe(THEME.replace("  --color-unused: #00ff00;\n", ""));
-    expect(fs.readdirSync(path.join(root, ".point-edit/design"))).toEqual([]);
+  });
+
+  it("keep one of several alike: the others become it in one change", async () => {
+    write("src/Alike.tsx", `export const A = () => <i className="bg-brand text-slate-500" style={{ color: "#64748b" }} />;\n`);
+    const p = await plan({ do: "replace", kind: "color", name: "slate-500", also: ["#64748b", "slate-500"], with: "brand" });
+    expect(p.summary).toContain("Use brand instead of slate-500, #64748b in");
+    await p.write();
+    expect(at("src/Alike.tsx")).toContain(`className="bg-brand text-brand" style={{ color: "var(--color-brand)" }}`);
+    expect((await plan({ do: "replace", kind: "color", name: "slate-50", also: ["brand"], with: "brand" })).error).toContain("same one");
+  });
+
+  it("give the one that's kept another value in the same change", async () => {
+    // One of the theme's own: its value is changed where it's written.
+    write("src/Alike.tsx", `export const A = () => <i className="bg-brand" style={{ color: "#64748b" }} />;\n`);
+    const own = await plan({ do: "replace", kind: "color", name: "#64748b", with: "brand", value: "#123456" });
+    expect(own.summary).toContain("Change brand to #123456 and use it instead of #64748b");
+    await own.write();
+    // Its value comes from another variable, so that one changes.
+    expect(at("src/theme.css")).toContain("--color-brand: var(--primary);");
+    expect(JSON.stringify(snapshot())).toContain("--primary: #123456;");
+    expect(at("src/Alike.tsx")).toContain(`color: "var(--color-brand)"`);
+    // One of Tailwind's: the theme gets a value of its own for it.
+    write("src/Alike.tsx", `export const A = () => <i className="bg-slate-500" style={{ color: "#64748b" }} />;\n`);
+    await (await plan({ do: "replace", kind: "color", name: "#64748b", with: "slate-500", value: "#64748b" })).write();
+    expect(at("src/theme.css")).toContain("--color-slate-500: #64748b;");
+    expect(at("src/Alike.tsx")).toContain(`color: "var(--color-slate-500)"`);
+    expect((await plan({ do: "replace", kind: "color", name: "slate-50", with: "brand", value: "red; }" })).error).toContain("isn't a color");
   });
 
   it("delete one in use only with another to take its place, in tests and variables too", async () => {

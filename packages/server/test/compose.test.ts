@@ -269,6 +269,24 @@ describe("compose service", () => {
     expect(third[2].content).toContain("dangerouslySetInnerHTML");
   });
 
+  it("gives a new one a number when another draft has the name, without asking again", async () => {
+    const code = PRICING.replace("<h3>", '<h3 title="PricingCard">');
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => draftReply("PricingCard", code));
+    vi.stubGlobal("fetch", fetchMock);
+    const compose = createComposeService(root, { ...config, aiReview: false }, createApplyService(root));
+    const made = async () => {
+      const r = await compose.handle({ action: "draft", description: "a pricing card" });
+      return r.ok && "draft" in r ? r.draft! : null;
+    };
+    expect((await made())?.code).toBe(code);
+    const second = await made();
+    expect(second).toMatchObject({ name: "PricingCard2", file: "src/components/PricingCard2.tsx", attempts: 1 });
+    // The component, and not the words in it.
+    expect(second?.code).toBe(code.replace(/function PricingCard\b/, "function PricingCard2"));
+    expect((await made())?.name).toBe("PricingCard3");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("places a draft inside another draft, previews it, and creates both files together", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -416,6 +434,15 @@ describe("elements", () => {
       position: "inside-end",
     });
     expect(intoImage).toMatchObject({ ok: false, error: expect.stringContaining("<img> can't hold anything") });
+  });
+
+  it("asks for what was described when no kind of element was picked", async () => {
+    for (const [any, says] of [[true, "Add a new element"], [undefined, "Add a new box"]] as const) {
+      const fetchMock = vi.fn(async () => new Response("{}", { status: 500 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await service().handle({ action: "element", element: { kind: "box" }, target: { file: "src/components/Welcome.tsx", line: 3, column: 5, component: "Welcome" }, position: "after", request: "a Save button", any });
+      expect(JSON.stringify(fetchMock.mock.calls)).toContain(says);
+    }
   });
 
   it("places elements and components at a distance from the container's borders", async () => {

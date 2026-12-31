@@ -1,6 +1,6 @@
 # Inspect an element
 
-Select anything on the canvas or the live page. The inspector shows where it comes from.
+Select anything. The **Code** tab on the right shows where it comes from.
 
 ![The inspector shows the component chain, the source file and the code](/shots/inspect.webp)
 

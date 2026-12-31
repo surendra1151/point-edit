@@ -20,8 +20,9 @@ const save = (page: Page) => editor(page).getByRole("button", { name: /^Save/ })
 async function editHeading(page: Page) {
   await page.addInitScript(() => localStorage.setItem("pe:view", "page"));
   await page.goto("/?pointedit");
-  await expect(page.getByRole("button", { name: "Canvas", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "Edit" })).toBeVisible();
   await page.getByRole("heading", { name: "Overview" }).dispatchEvent("click");
+  await page.getByRole("tab", { name: "Code", exact: true }).click();
   await page
     .getByRole("figure", { name: /^Code of/ })
     .getByRole("button", { name: "Edit" })
@@ -160,6 +161,7 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
     await page.reload();
     await page.getByRole("button", { name: `Open ${name} full size` }).click();
     const full = page.getByRole("region", { name: `Draft ${name}, full size` });
+    await page.getByRole("tab", { name: "Code", exact: true }).click();
     await page
       .getByRole("figure", { name: /^Code of/ })
       .getByRole("button", { name: "Edit" })
@@ -187,7 +189,7 @@ test("a draft's code is edited on the canvas and its card follows", async ({ pag
     await expect.poll(async () => (await part.boundingBox())!.height).toBeGreaterThan(before.height * 1.3);
     await page.mouse.click(before.x + 20, before.y + 20);
     const big = (await part.boundingBox())!;
-    const outline = full.locator('[style*="rgb(251, 191, 36)"]');
+    const outline = full.locator('[data-outline="selected"]');
     await expect.poll(async () => Math.abs((await outline.boundingBox())!.width - big.width)).toBeLessThan(2);
   } finally {
     await page.evaluate(

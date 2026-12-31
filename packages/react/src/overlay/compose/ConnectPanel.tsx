@@ -21,7 +21,7 @@ type Props = {
 };
 
 const section = "border-t border-white/10 px-4 py-3";
-const tick = "size-4 accent-amber-400";
+const tick = "size-4 accent-white";
 const KINDS: Record<DataSource["kind"], string> = { here: "already here", hook: "hook or store", request: "request", value: "in the code" };
 const VIEWS: Record<DataView, string> = { loading: "while it's loading", error: "when it fails", empty: "when there's nothing" };
 /** A list and one thing are told apart by this in the same menu. */

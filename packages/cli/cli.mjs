@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
-import { apply, plan, version } from "./setup.mjs";
+import { apply, plan, version, isOn } from "./setup.mjs";
 
 const [command, ...flags] = process.argv.slice(2);
 const usage = `Point-and-Edit ${version}
@@ -67,7 +67,8 @@ async function main() {
     );
     if (missing.length && !install) console.log("Next run " + manager + " install.");
   } else console.log("Already configured.");
-  console.log("Start or restart with " + start + ". Press Shift+D and select a component.");
+  if (!isOn(process.cwd())) return console.log("Point-and-Edit is off. To use it, set pointEdit({ enabled: true }) in your Vite config.");
+  console.log("Start or restart with " + start + ". Click the Dev Mode button in your app, or press Shift+D.");
 }
 main().catch((error) => {
   console.error("Point-and-Edit: " + error.message);

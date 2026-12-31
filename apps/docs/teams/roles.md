@@ -20,7 +20,7 @@ Use `developer`, `design` or `product`. Without it, you're a developer.
 | Change text in the code | ✓ | ✓ | ✓ |
 | Change styles and sizes in the code | ✓ | ✓ | – |
 | Move, duplicate and delete parts; create components | ✓ | ✓ | – |
-| Add, edit and approve the design system | ✓ | ✓ | – |
+| Add to and edit the design system | ✓ | ✓ | – |
 | See the code | ✓ | ✓ | – |
 | Edit the code, AI code changes, and delete pages | ✓ | – | – |
 | Send to an agent | ✓ | – | – |
@@ -34,6 +34,7 @@ List what each team may do:
 
 ```ts
 pointEdit({
+  enabled: true,
   teams: {
     marketing: ["preview", "text", "review"],
     product: false, // no Dev Mode for this team

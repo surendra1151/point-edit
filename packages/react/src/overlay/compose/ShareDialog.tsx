@@ -54,7 +54,7 @@ export function ShareDialog({ draft, onShared, onClose }: Props) {
           <>
             <p>
               {info.update ? "This updates the draft's branch on " : "This pushes the draft to a new branch and opens a pull request on "}
-              <code className="break-words font-mono text-amber-200">{info.repo}</code>. Everyone with access to that repository can
+              <code className="break-words font-mono text-white">{info.repo}</code>. Everyone with access to that repository can
               see it.
             </p>
             <p>Only these files go. Your own branch and changes stay as they are.</p>
@@ -103,7 +103,7 @@ export function ShareDialog({ draft, onShared, onClose }: Props) {
             type="button"
             disabled={state === "sharing"}
             onClick={() => void share()}
-            className={`${dialogButton} inline-flex items-center gap-1.5 bg-amber-400 text-black hover:bg-amber-300 disabled:opacity-60`}
+            className={`${dialogButton} inline-flex items-center gap-1.5 bg-white text-black hover:bg-neutral-200 disabled:opacity-60`}
           >
             {state === "sharing" ? <Loader2 size={12} className="animate-spin" /> : <GitPullRequest size={12} />}
             {info.update ? "Push update" : "Open pull request"}
@@ -114,7 +114,7 @@ export function ShareDialog({ draft, onShared, onClose }: Props) {
             href={info.url}
             target="_blank"
             rel="noreferrer"
-            className={`${dialogButton} inline-flex items-center gap-1.5 bg-amber-400 text-black hover:bg-amber-300`}
+            className={`${dialogButton} inline-flex items-center gap-1.5 bg-white text-black hover:bg-neutral-200`}
           >
             <ExternalLink size={12} /> {info.opened ? "View pull request" : "Continue"}
           </a>

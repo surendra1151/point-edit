@@ -1,6 +1,8 @@
 # Create components
 
-Click **New component** on the canvas, or type `/create a pricing card with three plans`.
+Click **Add**, then **New component**, or type `/create a pricing card with three plans`.
+
+For a single thing, such as a button or a badge, use [**New element**](/guides/add-elements#design-one-by-itself) instead.
 
 ![The command bar asks what to add, with a field to start blank](/shots/new-component.webp)
 
@@ -28,7 +30,7 @@ Type a name and click **Start blank** for an empty box, then [add elements](/gui
 
 ## Drafts
 
-A new component is a **draft** first. It's shown on the canvas with your page's real styles, and none of your own files change.
+A new component is a **draft** first. It's shown with your page's real styles, and none of your own files change.
 
 Each draft is a real component file in `.point-edit/drafts/`. Commit the folder to keep drafts, or open them in your editor.
 

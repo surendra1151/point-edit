@@ -104,6 +104,8 @@ export type CodeWriteResponse =
   /** `applyId`: the write is still in the code and can be undone. */
   | { ok: false; error: string; undone?: boolean; again?: boolean; applyId?: string };
 
+/** Global that holds which version of each file the page was made from, by its path (dev server only). */
+export const PAGE_CODE_KEY = "__POINT_EDIT_CODE__";
 /** Global that holds the notes the Vite plugin leaves for components (dev server only), read by the overlay. */
 /** Parts that show on a condition, by `file:line:column`: true or false shows or hides one for now, whatever its condition says. */
 export const SHOWN_KEY = "__POINT_EDIT_SHOWN__";

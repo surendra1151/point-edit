@@ -56,7 +56,7 @@ describe("canvas detection", () => {
     const el = make(`<canvas data-engine="three.js r170"></canvas>`);
     const spy = vi.spyOn(el, "getContext");
     expect(canvasKind(el)).toBe("three");
-    expect(canvasDetail(el)).toContain("3D picking is planned for v0.2");
+    expect(canvasDetail(el)).toContain("three.js draws its shapes");
     expect(spy).not.toHaveBeenCalled();
   });
 

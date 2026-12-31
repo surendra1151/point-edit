@@ -14,7 +14,7 @@ import react from "@vitejs/plugin-react";
 import pointEdit from "@point-edit/vite-plugin";
 
 export default defineConfig({
-  plugins: [pointEdit(), react()],
+  plugins: [pointEdit({ enabled: true }), react()],
 });
 ```
 
@@ -32,7 +32,7 @@ Needs Vite 5 or newer and Node 18 or newer. For AI answers, put `POINT_EDIT_API_
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `enabled` | `true` | `false` turns Dev Mode off everywhere. |
+| `enabled` | `false` | The switch: `true` turns Dev Mode on, with its button in your app. |
 | `production` | `false` | Ships Dev Mode in production builds. Anyone who can load the page can open it, so keep such builds private. |
 | `tagInProduction` | `false` | Adds source tags to production builds. |
 | `network` | `false` | Lets other computers in, with an access token. |

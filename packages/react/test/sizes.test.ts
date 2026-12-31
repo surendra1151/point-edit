@@ -3,7 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
-import { STANDARD, sameAs, setFor, showAt, sizeAt, sizesOf, valueAt, type Prop } from "../src/overlay/compose/sizes";
+import { STANDARD, sameAs, setFor, showAt, sizeAt, sizesOf, switchTo, valueAt, type Prop } from "../src/overlay/compose/sizes";
 
 const sizes = sizesOf(STANDARD);
 const [phone, tablet, desktop] = sizes;
@@ -86,6 +86,25 @@ describe("showing", () => {
     const none = sizes.reduce((c, s) => show(c, s, false), "flex gap-2");
     expect(none).toContain("flex gap-2");
     expect(sizes.reduce((c, s) => show(c, s, true), none)).toBe("flex gap-2");
+  });
+  it("is switched off everywhere and on again as it was, whatever sizes it had", () => {
+    const flip = (classes: string, on: boolean, size = desktop) => {
+      const r = switchTo(classes.split(" "), on, size, STANDARD);
+      return "why" in r ? r.why : r.classes.join(" ");
+    };
+    for (const was of ["p-2", "p-2 flex", "hidden md:flex", "block sm:flex lg:grid", "inline xl:hidden"]) {
+      const off = flip(was, false);
+      for (const at of [390, 700, 820, 1100, 1440]) expect(valueAt(off.split(" "), "display", at, STANDARD), was).toBe("hidden");
+      if (was !== "inline xl:hidden") expect(flip(off, true)).toBe(was);
+    }
+    // The app hides it on a phone: on there shows it there too.
+    expect(flip("hidden md:flex !hidden", true, phone)).toBe("flex");
+    // Hidden size by size: on means on all of them.
+    expect(flip(sizes.reduce((c, s) => show(c, s, false), "flex gap-2"), true)).toBe("flex gap-2");
+    // One size on again, of something switched off.
+    const one = show("flex !hidden", tablet, true).split(" ");
+    expect([390, 820, 1440].map((at) => valueAt(one, "display", at, STANDARD))).toEqual(["hidden", "flex", "hidden"]);
+    expect(flip("!flex", false)).toContain("!important");
   });
   it("shows what the app itself hid the way it looks elsewhere", () => {
     expect(show("hidden md:flex", phone, true)).toBe("flex");

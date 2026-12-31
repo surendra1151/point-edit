@@ -1,7 +1,7 @@
 import path from "node:path";
 import traverseModule, { type NodePath } from "@babel/traverse";
 import type * as t from "@babel/types";
-import { atPosition, cleanPosition, inFlow, type FreePosition, type PlacePosition } from "@point-edit/core";
+import { atPosition, cleanPosition, inFlow, respace, type FreePosition, type PlacePosition } from "@point-edit/core";
 import { parseCode } from "../code/checks.js";
 import {
   addImport,
@@ -120,12 +120,6 @@ export function jsxAt(spot: Spot): string {
   return "error" in hit ? "" : spot.code.slice(hit.path.node.start!, hit.path.node.end!);
 }
 
-/** Swaps the margins for ones that fit the new neighbours. */
-function respace(classes: string, spacing: string): string {
-  const margins = spacing.split(/\s+/).filter((c) => /^-?m[tby]-[\w./[\]]+$/.test(c));
-  return [...classes.split(/\s+/).filter((c) => c && !/^-?m[tby]-/.test(c)), ...margins].join(" ");
-}
-
 /**
  * The moved code with classes for its new place. A free position goes on the
  * element itself when its classes are plain text, else on a wrapper (a
@@ -148,6 +142,43 @@ function restyle(code: string, element: t.JSXElement, slot: t.Node, indent: stri
   if (!free && spacing !== undefined) value = respace(value, spacing);
   if (value === cls.value) return own;
   return `${code.slice(slot.start!, cls.start)}"${value}"${code.slice(cls.end, slot.end!)}`;
+}
+
+/** The one element a component shows, when that's all there is to it: no state, conditions or values worked out first. */
+export function onlyElement(code: string, file: string): Point | null {
+  const main = parseCode(code, file).program.body.find((s) => s.type === "ExportDefaultDeclaration")?.declaration;
+  if (main?.type !== "FunctionDeclaration" || main.params.length || main.body.body.length !== 1) return null;
+  const [only] = main.body.body;
+  if (only.type !== "ReturnStatement" || only.argument?.type !== "JSXElement") return null;
+  const { line, column } = only.argument.loc!.start;
+  return { line, column: column + 1 };
+}
+
+/** The code without what the element at `spot` does when it's used, such as `onClick`. */
+export function withoutHandlers(spot: Spot): Spot {
+  const hit = locate(parseCode(spot.code, spot.file), spot);
+  if ("error" in hit) return spot;
+  const gone: { start: number; end: number }[] = [];
+  hit.path.traverse({
+    JSXAttribute(p) {
+      if (/^on[A-Z]/.test(String(p.node.name.name))) gone.push({ start: p.node.start!, end: p.node.end! });
+    },
+  });
+  // Its own place stays: everything taken out comes after its start.
+  return { ...spot, code: gone.sort((a, b) => b.start - a.start).reduce((code, g) => code.slice(0, g.start).replace(/\s+$/, "") + code.slice(g.end), spot.code) };
+}
+
+/** An element as a component of its own, with the imports it needs. */
+export function toComponent(from: Spot, file: string, name: string): { code: string } | { error: string; locals?: string[] } {
+  const shell = `export default function ${name}() {\n  return (\n    <div>\n    </div>\n  );\n}\n`;
+  const moved = moveJsx(from, { file, code: shell, at: "root" }, "inside-end", true, "");
+  if ("error" in moved) return moved;
+  const at = onlyElement(moved.to, file);
+  const holder = at && findJsxAt(parseCode(moved.to, file), at.line, at.column)?.node;
+  const only = holder?.children.find((c) => c.type === "JSXElement");
+  if (!holder || !only) return { error: "Couldn't copy that element." };
+  const jsx = moved.to.slice(only.start!, only.end!).replace(/\n {2}/g, "\n");
+  return { code: moved.to.slice(0, holder.start!) + jsx + moved.to.slice(holder.end!) };
 }
 
 /** Why an element can't leave the place it's written in. */

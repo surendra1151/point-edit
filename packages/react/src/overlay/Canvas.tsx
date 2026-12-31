@@ -1,12 +1,14 @@
+import { ASKED, nameFor, readUsed, writeUsed } from "./compose/reuse";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AppWindow, ChevronRight, EyeOff, Files, MoreHorizontal, Layers as LayersIcon, Link2, Maximize, Minus, Plus, Search, SquarePlus, Shapes } from "lucide-react";
-import { atPosition, LAYER_ATTR, type AppPage, type AppPages, type AppScreens, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
+import { ChevronRight, EyeOff, MoreHorizontal, Link2, Maximize, Minus, Plus, Search } from "lucide-react";
+import { atPosition, draftTitle, isAbsolute, joining, LAYER_ATTR, respace, type AppPage, type AppPages, type AppScreens, type ComposeEnd, type ComposeRequest, type ComposeSpot, type Draft, type ElementKind, type NewPage, type PlacePosition, type WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../config";
 import { readSaved, save } from "../inspect/storage";
 import { CARD_H, CARD_W, connector, layoutBoard, layoutGroups, type PlacedCard } from "../inspect/board";
 import { flattenUi } from "../inspect/markers";
 import { later } from "./later";
+import { wheelFactor } from "./zoom";
 import FocusView, { type DropResolver } from "./FocusView";
 import type { DropCheck } from "./compose/guides";
 import CardMenu, { type CardAction, type CardChoice, type Pick } from "./compose/CardMenu";
@@ -14,6 +16,7 @@ import { layoutAt } from "./compose/layout";
 import { ELEMENT_SIZE, componentSize, isPlacedFreely, sizeOf, type DropSize } from "./compose/free";
 import {
   asideLayout,
+  besideNow,
   carryOf,
   checkBox,
   checkFit,
@@ -21,6 +24,8 @@ import {
   classesOf,
   copiesOf,
   type Carry,
+  freeOf,
+  holderOf,
   type Insertion,
   isTrying,
   kindLabel,
@@ -30,34 +35,48 @@ import {
   matchStyle,
   nameOf,
   type Rect,
-  respace,
+  firstText,
+  kindOf,
+  outerOf,
+  ownHeight,
+  standIn,
+  waiting,
+  newAt,
   sideOf,
   spacingAt,
   stepFrom,
+  tagFor,
   taggedAt,
   tryOut,
   usagesOf,
 } from "./compose/elements";
 import { Layers } from "./compose/LayersPanel";
-import { canUngroup, lockedAt } from "./compose/layers";
+import { allowed, canUngroup, emptyIn, lockedAt } from "./compose/layers";
+import { LeftPanel, savedSide, SIDE_KEY, type Side } from "./compose/LeftPanel";
+import { Divider, PanelsContext, usePanels, Widen, type Right } from "./compose/panels";
+import { Toast } from "./compose/Toast";
+import { asksElement, describedAs, elementAsk, partsNamed, type ElementAsk } from "./compose/elementAsk";
+import { AddMenu } from "./compose/AddMenu";
+import { Hint } from "./compose/Hint";
+import { ViewSwitch } from "./ViewSwitch";
 import { arrived, follow, go, heldUp, isAt, made, madeBy, making as aboutToMake, movedTo, notMade, pageNow, pathFor, settled, type Made } from "./compose/pageMoves";
 import type { PageAsk } from "./compose/PageOptions";
 import type { PartTools } from "./compose/parts";
 import { catchUp, lastWrite, REDONE_EVENT, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import { refind, useEdits } from "./compose/useEdits";
 import { sizedOf } from "./compose/resize";
-import { differs, hiddenOn, sizeAt, sizesOf, STANDARD } from "./compose/sizes";
+import { differs, hiddenOn, isOff, sizeAt, sizesOf, STANDARD } from "./compose/sizes";
 import { ask } from "./editing";
 import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
-import { DragChip, ElementMenu, ElementPalette, type PaletteItem } from "./compose/Palette";
+import { DragChip, ElementMenu, ElementPalette, itemLabel, type PaletteItem } from "./compose/Palette";
 import { buildComponentTree, buildUiTree, filterTree, findPath, type MapNode } from "../inspect/pageMap";
 import { Thumbnail } from "./Thumbnail";
 import { onPageChange, pageDocument, pageWindow } from "../inspect/page";
 import { PageFrame, SizeSwitch, usePageDocument, useScreenSize } from "./ScreenSize";
 import { isRedo, isTyping, onEscape, onKeyDown } from "../inspect/events";
 import { draftIdOf, sourceOf, twinOf } from "../inspect/componentInfo";
-import { drawnBy } from "../inspect/notes";
+import { drawnBy, ownText } from "../inspect/notes";
 import type { CodeJob } from "./CodeChangeCard";
 import {
   compose,
@@ -75,25 +94,25 @@ import { Conversation } from "./compose/Chat";
 import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, type Page } from "./compose/chatStore";
 
 /**
- * Dev Mode's canvas: the page laid out as cards on a pan-and-zoom board, like
- * frames in a design tool. Each card is a live copy of one component, and the
+ * Where the app is edited: the open page in the middle, and on the left its
+ * pages, layers, what can be added, and its styles. Besides the page there's
+ * a board of all its components, like frames in a design tool. Each card is a live copy of one component, and the
  * cards form the component tree: the app on top, what it renders beneath,
  * joined by lines. Double-click (or the open button) enters a component to
  * see its headings, buttons and fields as cards. Loaded on demand.
  */
 
-// Loads when the Design system tab is opened.
 const SettingsPanel = later(() => import("./compose/SettingsPanel"));
 const ConnectPanel = later(() => import("./compose/ConnectPanel"));
 const SizesPanel = later(() => import("./compose/SizesPanel"));
 const LayoutPanel = later(() => import("./compose/LayoutPanel"));
 const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
-const PagesDialog = later(async () => ({ default: (await import("./compose/PagesDialog")).PagesDialog }));
+const PagesPanel = later(async () => ({ default: (await import("./compose/PagesDialog")).PagesPanel }));
 const DesignView = later(
   () => import("./design/DesignView"),
-  <p role="status" className="absolute inset-0 grid place-items-center bg-[#18181b] text-xs text-white/60">
-    Opening the design system…
+  <p role="status" className="p-3 text-white/60">
+    Reading your code…
   </p>,
 );
 
@@ -101,12 +120,17 @@ type Props = {
   selected: Element | null;
   onPick: (node: MapNode) => void;
   /** A part picked inside a full-size screen: select exactly that element. */
-  onSelectElement: (el: Element) => void;
+  onSelectElement: (el: Element | null, how?: { scope?: "component" | "instance" }) => void;
   query: string;
   onQueryChange: (query: string) => void;
+  /** Shows the running app. */
   onShowPage: () => void;
+  /** "@" was typed in the command bar; `onAdding` says it was taken. */
+  adding: boolean;
+  onAdding: () => void;
   /** Space the inspector dock takes on the right, so fitting avoids it. */
-  rightInset: number;
+  /** What's open on the right. */
+  right: Right;
   /** Shows a plan (placing, wiring or creating a draft) in the overlay's review card. `ids` fill in with the drafts it writes. */
   onReview: (job: CodeJob | null, ids: string[]) => void;
   /** The review that's open: the drafts in it, which aren't shown once it wrote them. */
@@ -122,6 +146,8 @@ type Props = {
   chatSlot: HTMLElement | null;
   /** Where in the inspector the selected part's settings show. */
   settingsSlot: HTMLElement | null;
+  /** Where the panel on the right has its button to maximize it. */
+  widenSlot: HTMLElement | null;
   /** Words typed over that a language file holds. */
   onWords: (found: WordsFound, typed: string) => void;
   /** Changes in the page that aren't in the code. */
@@ -199,13 +225,16 @@ function usePageVersion(page: Document): number {
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let timer = 0;
+    let last = -REFRESH_MS;
     setVersion((v) => v + 1);
+    // The first change shows at once; one after another, at most so often.
     const changed = () => {
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
+        last = performance.now();
         setVersion((v) => v + 1);
-      }, REFRESH_MS);
+      }, Math.max(20, last + REFRESH_MS - performance.now()));
     };
     // Something dragged is measured in the page for a moment; that's no change.
     const observer = new MutationObserver(() => isTrying() || changed());
@@ -280,12 +309,12 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
       aria-expanded={inside ? !folded : undefined}
       aria-label={node.label}
       data-card={node.key}
-      className={`group absolute flex flex-col overflow-visible rounded-xl border bg-neutral-900 shadow-xl ${active ? "border-amber-400 ring-2 ring-amber-400/60" : "border-white/10 hover:border-white/40"} ${node.hidden ? "opacity-50" : ""}`}
+      className={`group absolute flex flex-col overflow-visible rounded-xl border bg-neutral-900 shadow-xl ${active ? "border-white ring-2 ring-white/60" : "border-white/10 hover:border-white/40"} ${node.hidden ? "opacity-50" : ""}`}
       style={{ left: card.x, top: card.y, width: CARD_W, height: CARD_H }}
       onDoubleClick={() => canEnter && onEnter(node)}
     >
       <div
-        className={`flex h-[34px] items-center gap-1.5 border-b border-white/10 rounded-t-[11px] px-2.5 text-xs ${active ? "bg-amber-400/15 text-amber-100" : "text-white/85"}`}
+        className={`flex h-[34px] items-center gap-1.5 border-b border-white/10 rounded-t-[11px] px-2.5 text-xs ${active ? "bg-white/15 text-white" : "text-white/85"}`}
       >
         <button type="button" onClick={() => onPick(node)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
           <span className={`truncate font-medium ${mono ? "font-mono" : ""}`}>{node.label}</span>
@@ -334,7 +363,7 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
           aria-label={`Drag to link ${node.label}`}
           title="Drag onto another card to use this component there"
           onPointerDown={(e) => onStartLink(e, node)}
-          className="absolute -right-2.5 top-[70px] flex h-5 w-5 items-center justify-center rounded-full border border-white/30 bg-neutral-900 text-white/60 opacity-0 transition-opacity hover:border-amber-300 hover:text-amber-300 group-hover:opacity-100"
+          className="absolute -right-2.5 top-[70px] flex h-5 w-5 items-center justify-center rounded-full border border-white/30 bg-neutral-900 text-white/60 opacity-0 transition-opacity hover:border-white hover:text-white group-hover:opacity-100"
         >
           <Link2 size={10} />
         </button>
@@ -343,10 +372,43 @@ function Card({ card, active, version, background, mono, canEnter, onPick, onEnt
   );
 }
 
+/**
+ * The page behind stays at its top while its picture is worked on: what stays
+ * put as a page scrolls (a sticky sidebar) is then where the picture has it.
+ * First among its siblings, so it's there before they measure.
+ */
+function PageAtTop() {
+  useLayoutEffect(() => {
+    const was = { left: scrollX, top: scrollY };
+    const go = (to: { left: number; top: number }) => scrollTo({ ...to, behavior: "instant" });
+    const back = () => {
+      if (scrollX || scrollY) go({ left: 0, top: 0 });
+    };
+    back();
+    addEventListener("scroll", back, { passive: true });
+    return () => {
+      removeEventListener("scroll", back);
+      go(was);
+    };
+  }, []);
+  return null;
+}
+
 /** Long enough for a double-click to enter the card instead of opening it full size. */
 const FOCUS_DELAY = 260;
-const MODE_KEY = "pe:board";
-type Mode = "components" | "elements" | "design";
+const MODE_KEY = "pe:open";
+type Mode = "page" | "components" | "elements";
+/** How wide the panel on the right is. */
+const SPOTS_KEY = "pe:drafts";
+type Spots = Record<string, { x: number; y: number }>;
+/** Where draft cards were put on the board. */
+const savedSpots = (): Spots => {
+  try {
+    return (JSON.parse(readSaved(SPOTS_KEY) ?? "{}") as Spots | null) ?? {};
+  } catch {
+    return {};
+  }
+};
 
 /** What the Elements view groups by, in this order. Regions (header, main, sections) are layout, not elements. */
 const ELEMENT_GROUPS: [string, string[]][] = [
@@ -362,11 +424,13 @@ const ELEMENT_GROUPS: [string, string[]][] = [
 export default function Canvas({
   selected,
   onPick,
-  onSelectElement,
+  onSelectElement: onSelected,
   query,
   onQueryChange,
   onShowPage,
-  rightInset,
+  adding,
+  onAdding,
+  right,
   onReview,
   open,
   draftsVersion,
@@ -375,6 +439,7 @@ export default function Canvas({
   onChat,
   chatSlot,
   settingsSlot,
+  widenSlot,
   onSay,
   onWords,
   unsaved,
@@ -385,21 +450,27 @@ export default function Canvas({
   const background = useMemo(() => pageBackground(page), [page]);
   const [entered, setEntered] = useState<string | null>(null);
   const designOn = Boolean(runtimeConfig().designEndpoint);
-  // Components: the component tree. Elements: every UI element as its own card, grouped by type.
-  // Design: the components and styles the whole project uses, whatever is on this page.
+  // Page: the whole page, to work on. Components: the component tree, as cards.
+  // Elements: every UI element as its own card, grouped by type.
   const [mode, setModeState] = useState<Mode>(() => {
     const saved = readSaved(MODE_KEY);
-    return saved === "elements" || (saved === "design" && designOn) ? saved : "components";
+    return saved === "elements" || saved === "components" ? saved : "page";
   });
   const setMode = (next: Mode) => {
     setModeState(next);
     setEntered(null);
-    if (next === "design") {
-      setPalette(false);
-      setLayers(false);
-    }
+    setFocus(null);
+    setDraftOpen(null);
+    if (next === "page") onQueryChange("");
     save(MODE_KEY, next);
   };
+  // A search is for the cards.
+  useEffect(() => {
+    if (query.trim() && mode === "page") setMode("components");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+  /** Brought into view when the page opens. */
+  const [sought, setSought] = useState<Element | null>(null);
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const viewRef = useRef(view);
@@ -460,14 +531,20 @@ export default function Canvas({
   const composeOn = Boolean(runtimeConfig().composeEndpoint);
   const { drafts, upsert, forget } = useDrafts(draftsVersion);
   const hiddenDrafts = open?.written ? open.ids : [];
+  /** What's asked for in a reusable one is for all of them. */
+  const onSelectElement = (el: Element | null) => {
+    const id = ((el?.getRootNode() as Partial<ShadowRoot> | undefined)?.host as HTMLElement | undefined)?.dataset.draftPreview;
+    onSelected(el, drafts.some((d) => d.id === id && d.saved) ? { scope: "component" } : undefined);
+  };
   const shownDrafts = drafts.filter((d) => !hiddenDrafts.includes(d.id));
+  /** Elements are under Elements, components under Components. */
+  const boardDrafts = shownDrafts.filter((d) => Boolean(d.element) === Boolean(groups));
   const chat = useChat();
   const [folded, setFolded] = useState(false);
   const startChat = (near?: string) => {
     openChat(near);
     setFolded(false);
-    setPalette(false);
-    setLayers(false);
+    setSide(null);
   };
   const [linkMenu, setLinkMenu] = useState<{
     source: End;
@@ -485,6 +562,16 @@ export default function Canvas({
   } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const screen = useScreenSize(setNote);
+  // Sizes are the page's: one part by itself has no screen to be wide on, so it's shown as on the window's own.
+  const sized = mode !== "page" && screen.width !== null;
+  useEffect(() => {
+    if (sized) screen.pick(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sized]);
+  /** Just added, with words that are only a stand-in. */
+  const [fresh, setFresh] = useState<Element | null>(null);
+  /** Something is open at full size, where its words can be typed over. */
+  const opened = useRef(false);
   /** The widths the app's classes go by. */
   const [screens, setScreens] = useState<AppScreens>(STANDARD);
   const [sizing, setSizing] = useState<{ el: Element; only: boolean } | null>(null);
@@ -493,8 +580,12 @@ export default function Canvas({
   }, [composeOn]);
   const laneX = (board?.width ?? 0) + 120;
   const DRAFT_SLOT = 520;
-  const draftPos = (i: number) => ({ x: laneX, y: i * (DRAFT_SLOT + DRAFT_GAP) });
+  /** Where a draft was put, else in a column beside the cards. */
+  const [spots, setSpots] = useState(savedSpots);
+  const draftPos = (i: number) => spots[boardDrafts[i]?.id] ?? { x: laneX, y: i * (DRAFT_SLOT + DRAFT_GAP) };
+  const [grab, setGrab] = useState<{ id: string; dx: number; dy: number; x: number; y: number; over: string | null } | null>(null);
 
+  const draftEnd = (d: Draft): End => ({ draftId: d.id, label: draftTitle(d), draft: true, plain: Boolean(d.element) });
   /** A page or draft element as a compose end; draft previews are tagged with their preview file. */
   const endOf = useCallback(
     (el: Element): End | null => {
@@ -508,7 +599,7 @@ export default function Canvas({
           draftId: inDraft,
           line: src.line,
           column: src.column,
-          label: d ? `${label} in ${d.name}` : label,
+          label: d ? `${label} in ${draftTitle(d)}` : label,
           draft: true,
         };
       }
@@ -537,7 +628,8 @@ export default function Canvas({
   useEffect(() => {
     if (!creating) return;
     onCreating();
-    if (mode === "design") setMode("components");
+    const thing = !chat && !creating.fresh && asksElement(creating.text) && elementAsk(creating.text);
+    if (thing) return addAsked(thing);
     if (!chat || creating.fresh) startChat(nearSelected);
     setFolded(false);
     if (creating.text) tell(creating.text);
@@ -549,7 +641,7 @@ export default function Canvas({
     (key: string): End | null => {
       if (key.startsWith("draft:")) {
         const d = drafts.find((x) => x.id === key.slice(6));
-        return d ? { draftId: d.id, label: d.name, draft: true } : null;
+        return d ? draftEnd(d) : null;
       }
       const node = byKey.get(key)?.node;
       if (!node?.source) return null;
@@ -597,17 +689,54 @@ export default function Canvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(linkDrag), endForCard, byKey]);
 
-  const strip = ({ label: _l, draft: _d, element: _e, ...end }: End) => end;
+  // A draft's card goes where it's dragged; let go over a component's card, it's used there instead.
+  useEffect(() => {
+    if (!grab) return;
+    const under = (e: PointerEvent) => {
+      const shadow = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
+      const hits = (shadow && "elementsFromPoint" in shadow ? shadow : document).elementsFromPoint(e.clientX, e.clientY);
+      const key = hits.map((h) => h.closest("[data-card]")?.getAttribute("data-card")).find((k) => k && !k.startsWith("draft:"));
+      return groups ? null : (key ?? null);
+    };
+    const to = (e: PointerEvent) => {
+      const at = toBoard(e.clientX, e.clientY);
+      return { x: Math.round(at.x - grab.dx), y: Math.round(at.y - grab.dy) };
+    };
+    const move = (e: PointerEvent) => setGrab((g) => g && { ...g, ...to(e), over: under(e) });
+    const up = (e: PointerEvent) => {
+      setGrab(null);
+      if (Math.hypot(to(e).x - grab.x, to(e).y - grab.y) * viewRef.current.k < 5) return;
+      const key = under(e);
+      const target = key && endForCard(key);
+      const draft = drafts.find((d) => d.id === grab.id);
+      if (target && draft) return setLinkMenu({ source: draftEnd(draft), target, at: { x: e.clientX + 8, y: e.clientY + 8 } });
+      const next = { ...spots, [grab.id]: to(e) };
+      setSpots(next);
+      save(SPOTS_KEY, JSON.stringify(next));
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, { once: true, capture: true });
+    const free = onEscape(() => setGrab(null));
+    return () => {
+      free();
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+    };
+    // Which card it is stays the same for the whole drag.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [grab?.id]);
+
+  const strip = ({ label: _l, draft: _d, element: _e, plain: _p, ...end }: End) => end;
   /** Runs a compose request that returns a reviewable plan through the review card. */
-  const review = (file: string, run: () => ReturnType<typeof compose>, extra: Partial<CodeJob> = {}) => {
+  const review = (file: string, run: (text?: string) => ReturnType<typeof compose>, extra: Partial<CodeJob> = {}) => {
     const ids: string[] = [];
     onReview(
       {
         keep: () => edits.keep(),
         ...extra,
         file,
-        run: async () => {
-          const r = await run();
+        run: async (text) => {
+          const r = await run(text);
           if (r.ok && r.action === "plan") {
             ids.push(...r.drafts);
             return r;
@@ -624,10 +753,8 @@ export default function Canvas({
       ids,
     );
   };
-  const [pagesOpen, setPagesOpen] = useState(false);
   /** A change to the app's pages, looked at first; `then` is the page to open after it. */
   const changePages = (request: Parameters<typeof compose>[0], then?: Omit<Made, "from">) => {
-    setPagesOpen(false);
     review("", () => compose(request), then && {
       preview: { off: () => aboutToMake({ ...then, from: location.pathname + location.search + location.hash }), on: notMade },
       afterWrite: async () => {
@@ -697,9 +824,16 @@ export default function Canvas({
   type Drop = Partial<Insertion> & { anchor: Element; position: PlacePosition; scope: Element };
   /** Where something was just dropped, until the page shows it. */
   const [landing, setLanding] = useState<Insertion | null>(null);
-  const [palette, setPalette] = useState(false);
-  /** The layers panel; it shares its place with the elements. */
-  const [layers, setLayers] = useState(false);
+  /** What's open on the left. */
+  const able = (s: Side) => ({ pages: composeOn && can("canvas"), layers: tagged, add: composeOn, styles: designOn })[s];
+  const [side, setSide] = useState<Side | null>(() => savedSide((s) => (s === "layers" ? true : able(s))));
+  const layers = side === "layers";
+  const openSide = (next: Side | null) => {
+    setSide(next);
+    save(SIDE_KEY, next ?? "");
+  };
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [addMenu, setAddMenu] = useState<{ at: { x: number; y: number }; where: string; drop?: Drop } | null>(null);
   /** Counts locks and unlocks, which nothing on the page shows. */
   const [, setLocks] = useState(0);
   /** Parts selected besides the main one, for as long as that stays selected. */
@@ -715,6 +849,8 @@ export default function Canvas({
     sx: number;
     sy: number;
     flip: boolean;
+    /** Not held: it follows the pointer until a click puts it down. */
+    carried?: boolean;
   } | null>(null);
   const [elementMenu, setElementMenu] = useState<{
     kind: ElementKind;
@@ -754,27 +890,63 @@ export default function Canvas({
     return end && { ...strip(end), ...("file" in end && { tag: drawnBy(anchor) ?? anchor.tagName.toLowerCase() }), outside: drop.outside };
   };
   /** Writes a drop at once. What reaches further than the one place, or doesn't fit, is shown first. */
-  const put = (drop: Drop, d: { plan: (target: ComposeEnd) => ReturnType<typeof compose>; what: string; done: string; plain?: string; problems: string[] | null }) => {
+  const put = (drop: Drop, d: { added?: boolean; /** What a new element says. */ text?: string; /** Those are its real words, not a stand-in. */ said?: boolean; /** Once it's there. */ then?: () => void; plan: (target: ComposeEnd, text?: string) => ReturnType<typeof compose>; what: string; done: string; plain?: string; problems: string[] | null }) => {
     const scope = scopeFor(drop);
     const job = measured(scope, d.problems);
     const copies = drop.copies ?? copiesOf(drop);
     if (drop.line) setLanding(drop as Insertion);
     setNote(null);
+    const was = selected;
+    const same = was && refind(was, false);
+    const added = newAt(drop.anchor, drop.position, (el) => {
+      // What holds a freely placed part gets a class for that.
+      const [alike, restyled] = [refind(el, false), refind(el, false, false)];
+      return () => alike() ?? restyled();
+    }, Boolean(drop.aside));
+    let planned: ComposeEnd | null = null;
     void edits.drop(drop.anchor, {
       ...d,
       plan: async (anchor) => {
         const target = targetOf(drop, anchor);
+        planned = target;
         return target ? d.plan(target) : { ok: false, error: "That spot has no source tag, so there's nowhere to write it." };
       },
       look: Boolean(d.problems?.length) || copies > 1,
       after: job.afterWrite,
       settled: () => setLanding((l) => (l === drop ? null : l)),
+      placed: async () => {
+        d.then?.();
+        if (!d.added) return;
+        // A draft is drawn on its card and in full: the one that's open can be the later one.
+        let part = added();
+        for (let i = 0; !part && i < 15; i++) {
+          await new Promise((r) => setTimeout(r, 60));
+          part = added();
+        }
+        // What's new is what's worked on next, unless something else was picked by now.
+        const now = place.current.selected;
+        if (now !== was && now !== same?.()) return;
+        if (!part || taggedAt(part) !== part) return;
+        onSelectElement(part);
+        setSought(part);
+        // Its words are only a stand-in: they're there to be typed over.
+        if (d.text !== undefined && !d.said && opened.current) setFresh(part);
+      },
       review: (plan) => {
         const issues = [...plan.review.issues];
         if (copies > 1 && !plan.note)
           issues.push({ severity: "warning", message: `This code shows in ${copies} places on the page, so all of them change.` });
         if (plan.files.length > 1) issues.push({ severity: "warning", message: `It changes ${plan.files.length} files.` });
-        review(plan.file ?? "", async () => ({ ...plan, review: { ...plan.review, issues } }), job);
+        const noted = (p: typeof plan) => ({ ...p, review: { ...p.review, issues: [...p.review.issues, ...issues.slice(plan.review.issues.length)] } });
+        review(
+          plan.file ?? "",
+          async (text) => {
+            if (text === undefined || text === d.text || !planned) return noted(plan);
+            const r = await d.plan(planned, text);
+            return r.ok && r.action === "plan" ? noted(r) : r;
+          },
+          { ...job, text: d.text },
+        );
       },
     });
   };
@@ -787,47 +959,62 @@ export default function Canvas({
         : Array.from(drop.anchor.children);
     const { matched, ...spec } = matchStyle(kind, near, [drop.scope, pageDocument()]);
     // Vertical spacing follows the new neighbours, not the element whose look it copies.
-    const { free } = drop;
+    const look = classesOf(spec).join(" ");
     const aside = rowFor(drop, ELEMENT_SIZE[kind], false);
-    const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position);
-    if (free) spec.className = atPosition(classesOf(spec).join(" "), free.classes);
-    else if (spacing !== undefined) spec.className = respace(classesOf(spec).join(" "), spacing);
+    const free = freeOf(drop, look, tagFor(spec)) ?? (aside ? undefined : ownHeight(drop, () => standIn(spec), spacingAt(drop.anchor, drop.position)));
+    const spacing = free ? undefined : joining(look, aside ? "" : spacingAt(drop.anchor, drop.position), true);
+    if (free) spec.className = atPosition(look, free.classes);
+    else if (spacing !== undefined) spec.className = respace(look, spacing);
     return { spec, matched, free, aside };
   };
   /** A part for a new place: its row, its spacing, and what would go wrong. Null problems: they can't be told. */
   const partFor = (el: Element, drop: Drop, copy?: boolean, took?: (place: Rect) => void) => {
-    const { free } = drop;
+    const own = el.getAttribute("class") ?? "";
     const aside = rowFor(drop, sizeOf(el), !LEAF.has(el.tagName.toUpperCase()));
-    const spacing = free ? undefined : aside ? "" : spacingAt(drop.anchor, drop.position, el);
+    const away = Boolean(aside) || holderOf(drop) !== el.parentElement;
+    const free =
+      freeOf(drop, usagesOf(el) ? undefined : own, el.tagName) ??
+      (away && !aside && !usagesOf(el) && !el.contains(drop.anchor) ? ownHeight(drop, () => el.cloneNode(true) as Element, spacingAt(drop.anchor, drop.position, el)) : undefined);
+    const spacing = free ? undefined : joining(own, aside ? "" : spacingAt(drop.anchor, drop.position, el), away);
     const sameTree = el.getRootNode() === drop.anchor.getRootNode();
     const problems = sameTree && !el.contains(drop.anchor) ? checkMove(el, drop.anchor, drop.position, scopeFor(drop), { copy, spacing, free, aside, took }) : null;
     return { free, aside, spacing, problems };
   };
   /** A component from the palette: measured as it is on the page, else as a box of its size. */
-  const componentAt = (el: Element | null, label: string, drop: Drop, size: DropSize, took?: (place: Rect) => void) => {
-    const { free } = drop;
-    const aside = rowFor(drop, size, true);
+  const componentAt = (el: Element | null, label: string, drop: Drop, size: DropSize, took?: (place: Rect) => void, outer?: ReturnType<typeof outerOf>) => {
+    // An element joins the layout there itself, a component with what's around it.
+    const aside = rowFor(drop, size, !outer || !LEAF.has(outer.tag.toUpperCase()));
+    const own = () => {
+      if (el) return el.cloneNode(true) as Element;
+      const plain = document.createElement(outer!.tag.replace(/\W/g, ""));
+      plain.className = outer!.classes;
+      return plain;
+    };
+    const free = (outer && !drop.free ? freeOf(drop, outer.classes, outer.tag) : freeOf(drop)) ?? (outer && !aside ? ownHeight(drop, own, spacingAt(drop.anchor, drop.position)) : undefined);
     const known = el && el.getRootNode() === drop.anchor.getRootNode();
     const problems =
-      free || !known
+      isAbsolute(free) || !known
         ? checkBox(drop.anchor, drop.position, size, scopeFor(drop), label, { free, aside, took })
-        : checkMove(el, drop.anchor, drop.position, scopeFor(drop), { copy: true, aside, took });
+        : checkMove(el, drop.anchor, drop.position, scopeFor(drop), { copy: true, free, aside, took });
     // A box says where it goes, but not how what's in it adapts to the width there.
-    return { aside, problems: free || known ? problems : null };
+    return { free, aside, problems: isAbsolute(free) || known ? problems : null };
   };
-  const addElement = async (kind: ElementKind, drop: Drop) => {
+  const addElement = async (kind: ElementKind, drop: Drop, asked = elementRequest, any = false, words?: string) => {
     setElementMenu(null);
     if (drop.refused) return setNote(`${drop.why}. Try another place.`);
     const end = endOf(drop.anchor);
     if (!end) return setNote("That spot has no source tag, so there's nowhere to write the element.");
-    const request = elementRequest.trim() || undefined;
+    const request = asked.trim() || undefined;
+    // It was for this one: the next is plain again.
+    if (request) setElementRequest("");
     const { spec, matched, free, aside } = elementFor(kind, drop);
-    const where = free
+    if (words) spec.text = words;
+    const where = drop.free
       ? "in"
       : drop.aside
         ? sideOf(drop).toLowerCase()
         : { before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[drop.position];
-    const what = `${kindLabel(kind)} ${where} ${end.label}`;
+    const what = `${any ? "part" : kindLabel(kind)} ${where} ${end.label}`;
     const body = {
       action: "element" as const,
       element: spec,
@@ -836,6 +1023,7 @@ export default function Canvas({
       free,
       aside,
       request,
+      any: any || undefined,
       label: end.label,
     };
     const plain =
@@ -845,7 +1033,7 @@ export default function Canvas({
           ? " It copies the look of a similar element on the page."
           : "";
     const add = (problems: string[] | null) =>
-      put(drop, { plan: (target) => compose({ ...body, target }), what: `Added the ${what}`, done: `Added the ${what}.`, plain, problems });
+      put(drop, { added: true, text: kind === "select" ? undefined : (spec.text ?? firstText(kind)), said: Boolean(words), plan: (target, text) => compose({ ...body, target, element: text === undefined ? spec : { ...spec, text } }), what: `Added the ${what}`, done: `Added the ${what}.`, plain, problems });
 
     if (changesDraft(end, drop.position)) {
       if (request) {
@@ -869,7 +1057,7 @@ export default function Canvas({
   const paletteSource = (key: string): { source: End; el: Element | null } | null => {
     if (key.startsWith("draft:")) {
       const d = drafts.find((x) => x.id === key.slice(6));
-      return d ? { source: { draftId: d.id, label: d.name, draft: true }, el: draftRootEl(d.id) } : null;
+      return d ? { source: draftEnd(d), el: draftRootEl(d.id) } : null;
     }
     const picked = components.get(key);
     const end = picked && endOf(picked.el);
@@ -883,6 +1071,35 @@ export default function Canvas({
     // It would render itself, forever. A draft can be put on the page it's shown over.
     return { ...carryOf(from.el), own: "draftId" in from.source ? undefined : from.el };
   };
+  /** The outer element of a draft that is one element. */
+  const elementOf = (source: End) => {
+    const draft = "draftId" in source ? drafts.find((d) => d.id === source.draftId && d.element) : undefined;
+    return draft && outerOf(draft.code);
+  };
+  // ── An element saved as a component of the project ─────────────────────────
+  const [saving, setSaving] = useState<{ draft: Draft; added: { file: string; count: number }[] } | null>(null);
+  const addedAt = async (draft: Draft) => {
+    const r = await compose({ action: "copies", draftId: draft.id });
+    return r.ok && r.action === "copies" ? r.files : r.ok ? [] : r.error;
+  };
+  const saveReusable = async (draft: Draft) => {
+    const added = await addedAt(draft);
+    if (typeof added === "string") return setNote(added);
+    setNote(null);
+    setSaving({ draft, added });
+  };
+  /** An element that was just added again, and what was said then: the time to offer it. */
+  const [again, setAgain] = useState<{ draft: Draft; said: string; times: number } | null>(null);
+  const usedAgain = async (draft: Draft, said: string) => {
+    const used = readUsed();
+    if (used[draft.id] === ASKED) return;
+    const times = (used[draft.id] ?? 0) + 1;
+    const added = times > 1 ? await addedAt(draft) : [];
+    // Asked once: after that it's on the draft itself.
+    const offer = typeof added !== "string" && added.reduce((n, f) => n + f.count, 0) > 1;
+    if (offer) setAgain({ draft, said, times });
+    writeUsed({ ...used, [draft.id]: offer ? ASKED : times });
+  };
   /** A component or draft dropped into a full-size view. */
   const [already, setAlready] = useState<{ label: string; move: () => void; copy: () => void } | null>(null);
   const placeComponent = (key: string, drop: Drop, size: DropSize, asked = false) => {
@@ -895,7 +1112,6 @@ export default function Canvas({
     // It would render itself, forever.
     if (!("draftId" in source) && el?.contains(beside ? drop.anchor.parentElement : drop.anchor))
       return setNote(`${source.label} can't go inside itself.`);
-    const { free } = drop;
     // It's on the page already: dropping it may mean moving it, so ask instead of quietly adding a second one.
     if (!asked && el && !("draftId" in source) && !changesDraft(target, drop.position))
       return setAlready({
@@ -903,16 +1119,23 @@ export default function Canvas({
         move: () => void moveElement(el, drop, { label: source.label }),
         copy: () => placeComponent(key, drop, size, true),
       });
-    const { aside, problems } = componentAt(el, source.label, drop, size);
-    const what = `Added ${source.label} ${drop.aside ? sideOf(drop).toLowerCase() : "to"} ${target.label}`;
+    const draft = "draftId" in source ? drafts.find((d) => d.id === source.draftId && d.element) : undefined;
+    const outer = draft && outerOf(draft.code);
+    const { free, aside, problems } = componentAt(el, source.label, drop, size, undefined, outer);
+    const spacing = outer && !free ? joining(outer.classes, aside ? "" : spacingAt(drop.anchor, drop.position), true) : undefined;
+    const what = `Added ${draft ? `the ${source.label.toLowerCase()}` : source.label} ${drop.aside ? sideOf(drop).toLowerCase() : drop.position === "before" || drop.position === "after" ? drop.position : "to"} ${target.label}`;
+    const done = `${what}.${draft ? ` ${draft.saved ? "It" : "Its draft"} stays in Elements.` : ""}`;
+    const inDraft = changesDraft(target, drop.position);
     const go = (problems: string[] | null) =>
       put(drop, {
-        plan: (target) => compose({ action: "place", source: strip(source), target, position: drop.position, free, aside }),
+        added: true,
+        plan: (target) => compose({ action: "place", source: strip(source), target, position: drop.position, free, aside, spacing }),
         what,
-        done: `${what}.`,
+        done,
         problems,
+        then: draft && !draft.saved && !inDraft ? () => void usedAgain(draft, done) : undefined,
       });
-    if (changesDraft(target, drop.position) && problems?.length)
+    if (inDraft && problems?.length)
       return setConfirm({
         title: `${source.label} doesn't fit there`,
         problems,
@@ -1028,7 +1251,9 @@ export default function Canvas({
 
   /** What a drag asks while it's over a screen. */
   const check: DropCheck = {
+    screens,
     reach: async (parts, holders) => {
+      setNote(null);
       const end = (el: Element) => {
         const at = endOf(el);
         return at && strip(at);
@@ -1053,7 +1278,7 @@ export default function Canvas({
         problems = await checkFit(at.anchor, at.position, spec, scopeFor(at), free, aside, took);
       } else if (item && elementDrag) {
         const from = paletteSource(item.key);
-        if (from) problems = tryOut(() => componentAt(from.el, from.source.label, at, elementDrag.size, took)).problems;
+        if (from) problems = tryOut(() => componentAt(from.el, from.source.label, at, elementDrag.size, took, elementOf(from.source))).problems;
       }
       // Another place in its own list is only another order.
       const reorder = moving && withinList(moving, at.anchor, at.position) !== null;
@@ -1084,6 +1309,13 @@ export default function Canvas({
     const main = taggedAt(selected);
     // One screen's parts go together, and never what holds them.
     const screen = openDraft ? draftRootEl(openDraft.id, true) : focusEl;
+    if (picking && !add) {
+      const target = part && endOf(part);
+      if (!target) return;
+      setPicking(null);
+      setNote(null);
+      return setLinkMenu({ source: picking, target, at: { x: area().left + 40, y: area().top + 80 } });
+    }
     if (!add || !part || !main || part === screen || main === screen || !main.isConnected) {
       setOthers(null);
       return onSelectElement(el);
@@ -1095,6 +1327,32 @@ export default function Canvas({
     setOthers({ main: next[0], more: next.slice(1) });
     onSelectElement(next[0]);
   };
+  // Saved as reusable, or not anymore: another file draws it, so what was selected in it is gone.
+  const savedOnes = drafts.filter((d) => d.saved).map((d) => d.id).join(" ");
+  const savedBefore = useRef(savedOnes);
+  /** What was selected until a redraw took it: the panel lets go of it after a moment, and drawing can take longer. */
+  const lost = useRef<Element | null>(null);
+  useEffect(() => {
+    if (selected) lost.current = selected;
+    else if (lost.current?.isConnected) lost.current = null;
+  }, [selected]);
+  useEffect(() => {
+    if (savedBefore.current === savedOnes) return;
+    const [now, was] = [savedOnes.split(" "), savedBefore.current.split(" ")];
+    savedBefore.current = savedOnes;
+    const draft = drafts.find((d) => now.includes(d.id) !== was.includes(d.id));
+    const part = place.current.selected ?? lost.current;
+    if (!draft || !part) return;
+    let tries = 100;
+    const timer = window.setInterval(() => {
+      const now = place.current.selected;
+      if (!tries-- || (now && now !== part)) return window.clearInterval(timer);
+      const root = part.isConnected ? null : (draftRootEl(draft.id, true) ?? draftRootEl(draft.id));
+      if (root) onSelectElement(root);
+    }, 80);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedOnes]);
 
   const [sharing, setSharing] = useState<Draft | null>(null);
   /** What's selected and open, for after the page has redrawn. */
@@ -1248,7 +1506,8 @@ export default function Canvas({
   const [picking, setPicking] = useState<End | null>(null);
   const pickPlace = (source: End) => {
     setPicking(source);
-    setNote(`Click the card ${source.label} goes next to or into. Esc keeps it as a draft.`);
+    setDraftOpen(null);
+    setNote(`Click the ${mode === "page" ? "part of the page" : "card"} ${source.label} goes next to or into. Esc keeps it as a draft.`);
   };
   useEffect(() => {
     if (!picking) return;
@@ -1262,9 +1521,13 @@ export default function Canvas({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [picking]);
   const placeDrafted = (draft: Draft, to: Destination<Spot>) => {
-    const source: End = { draftId: draft.id, label: draft.name, draft: true };
+    const source = draftEnd(draft);
     if (to === "draft")
-      return setNote(`Drafted ${draft.name}. Drag its handle onto a card, or use its Link to, to put it on the page.`);
+      return setNote(
+        mode === "page"
+          ? `Drafted ${draft.name}. Close it, then add it like any other part: it's under Add, in Components.`
+          : `Drafted ${draft.name}. Drag it onto a card, or use its Link to, to put it on the page.`,
+      );
     if (to === "pick") return pickPlace(source);
     const { at, position } = to;
     setNote(null);
@@ -1302,7 +1565,7 @@ export default function Canvas({
     reopen.current = null;
     if (to) lastPlace.current = { id: draft.id, to };
     // Picking needs the page's cards in view, not the draft.
-    if (to !== "pick") setReveal(draft.id);
+    if (to !== "pick") showDraft(draft.id);
     if (to) placeDrafted(draft, to);
     // Once for each thing to do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1312,7 +1575,7 @@ export default function Canvas({
   useEffect(() => {
     if (chatWritten) closeChat();
   }, [chatWritten]);
-  const chatState = chat && mode !== "design" ? (chat.busy ? "busy" : "open") : null;
+  const chatState = chat ? (chat.busy ? "busy" : "open") : null;
   useEffect(() => onChat(chatState), [chatState, onChat]);
   useEffect(() => () => onChat(null), [onChat]);
   // The AI's lines that came since this opened, not the ones that were there.
@@ -1326,7 +1589,7 @@ export default function Canvas({
   }, [lineCount]);
 
   const menuPicks = (): { components: Pick[]; targets: Pick[] } => {
-    const draftPicks = shownDrafts.map((d) => ({
+    const draftPicks = shownDrafts.filter((d) => !d.element).map((d) => ({
       key: `draft:${d.id}`,
       label: d.name,
       draft: true,
@@ -1387,6 +1650,13 @@ export default function Canvas({
     review(fileOfEnd(menu.end, "after"), () => compose({ action: "replace", source: strip(source), target: strip(menu.end) }));
   };
 
+  /** Drafts and the page's components, to add. */
+  const addables = () => [
+  ...shownDrafts.map((d) => ({ key: `draft:${d.id}`, label: draftTitle(d), draft: true, element: Boolean(d.element), saved: Boolean(d.saved) })),
+  // One that's saved is there already.
+  ...[...components].filter(([key]) => !drafts.some((d) => d.saved && key === `${d.saved.file}#${d.saved.name}`)).map(([key, c]) => ({ key, label: c.label, draft: false })),
+].filter((c) => c.key !== `draft:${draftOpen}`);
+
   /** The size looked at, and whether a dragged size is for it only: what was picked, else as the part has it already. */
   const sizedPart = taggedAt(selected);
   // A draft is drawn in this window, whatever size the page is shown at.
@@ -1414,18 +1684,18 @@ export default function Canvas({
       onMake: inside && !locked && !draft && !(usagesOf(part!) && !several) ? () => setMaking(all) : null,
       onDuplicate: loose ? () => (several ? edits.duplicateAll(all) : edits.duplicate(part!)) : null,
       onDelete: draft && !inside ? () => edits.removeDraft(draft) : loose ? () => (several ? edits.removeAll(all) : edits.remove(part!)) : null,
-      whole: inside ? null : (draft?.name ?? (root && usagesOf(root) ? sourceOf(root)!.component : null) ?? null),
+      whole: inside ? null : (draft?.saved?.name ?? draft?.name ?? (root && usagesOf(root) ? sourceOf(root)!.component : null) ?? null),
       onText: edits.retype,
       onResize: edits.resize,
       sizing: { screens, only: onlyHere ? sizeHere : undefined },
       say: setNote,
       // A free position has no earlier or later.
-      canStep: (by) => Boolean(inside && !locked && !several && !isPlacedFreely(part!) && stepFrom(part!, by)),
       onStep: (by) => {
-        const to = stepFrom(part!, by);
+        const to = inside && !locked && !several && !isPlacedFreely(part!) ? stepFrom(part!, by) : null;
         const places = to && withinList(part!, to.anchor, to.position);
         if (places) edits.stepItem(part!, places);
         else if (to && root) void moveElement(part!, { ...to, scope: root });
+        return Boolean(to);
       },
       onSend: inside && !locked && !several ? (e) => openMenu(e, part!, nameOf(part!).replace(/^the /, ""), ["copy", "move"]) : null,
       onTidy: () => root && void tidy(root),
@@ -1433,27 +1703,129 @@ export default function Canvas({
     };
   };
 
-  /** A click on a palette tile (or Enter): add it to the open draft, else to the selected card or part. */
+  /** Where something new goes without being dragged: after what's selected, in it when it's an empty box, else at the end of what's open. */
+  const nextSpot = (): Drop | null => {
+    const root = openDraft ? draftRootEl(openDraft.id, true) : focusEl;
+    if (!root) return null;
+    const part = taggedAt(selected);
+    if (part && part !== root && root.contains(part)) {
+      if (emptyIn(root).includes(part)) return { anchor: part, position: "inside-end", scope: root };
+      const id = part.getAttribute(POINT_EDIT.attr);
+      const same = Array.from(part.parentElement?.children ?? []).filter((e) => e.getAttribute(POINT_EDIT.attr) === id);
+      // Beside what a list repeats is beside the list.
+      return { anchor: same.at(-1) ?? part, position: "after", scope: root, ...(same.length > 1 && { outside: true }) };
+    }
+    const main = Array.from(root.querySelectorAll("main, [role=main]")).find((e) => sourceOf(e));
+    return { anchor: main ?? root, position: "inside-end", scope: root };
+  };
+  const saysWhere = ({ anchor, position }: Drop) =>
+    `${{ before: "before", after: "after", "inside-start": "at the start of", "inside-end": "at the end of" }[position]} ${nameOf(anchor)}`;
+  /** The nearest place from there, going out, that can hold it: a list only takes items, say. */
+  const fitting = (item: PaletteItem, drop: Drop): Drop => {
+    const carry = carried(item);
+    for (let at: Drop | null = drop; at; ) {
+      const tried: Insertion = allowed({ ...at, line: at.anchor.getBoundingClientRect() }, [], carry);
+      if (!tried.refused) return at;
+      const holder = holderOf(tried);
+      const out = taggedAt(at.position === "after" || at.position === "before" ? holder : at.anchor);
+      at = out && out !== at.scope && at.scope.contains(out) ? { anchor: out, position: "after", scope: at.scope } : null;
+    }
+    return { ...drop, refused: true, why: `${itemLabel(item)} can't go there` };
+  };
+  /** `any`: what it is, is in what was asked. */
+  const addAt = (item: PaletteItem, drop: Drop, asked?: string, any?: boolean, words?: string) => {
+    setAddMenu(null);
+    const at = fitting(item, drop);
+    if ("kind" in item) void addElement(item.kind, at, asked, any, words);
+    else placeComponent(item.key, at, componentSize(paletteSource(item.key)?.el));
+  };
+  /** The list of what can be added, for "@": by what's selected. */
+  const openAdd = () => {
+    const drop = nextSpot();
+    if (!drop && !(selected && endOf(selected))) return setNote("Open the page first, or select a card to add to.");
+    const mark = (viewport.current?.getRootNode() as ShadowRoot | undefined)?.querySelector('[data-outline="selected"]')?.getBoundingClientRect();
+    const a = area();
+    setAddMenu({
+      at: mark ? { x: Math.max(a.left, mark.left), y: mark.bottom + 8 } : { x: a.left + a.width / 2 - 134, y: a.top + a.height / 3 },
+      where: drop ? saysWhere(drop) : `to ${nameOf(selected!)}`,
+      drop: drop ?? undefined,
+    });
+  };
+
+  // ── A new element by itself ────────────────────────────────────────────────
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Just made, with words that are only a stand-in. */
+  const justMade = useRef<string | null>(null);
+  const makeElement = async (kind: ElementKind, more: { text?: string; request?: string; any?: boolean; from?: Element } = {}) => {
+    setNewMenu(null);
+    const name = more.any ? "element" : kindLabel(kind).toLowerCase();
+    setNote(`${more.request ? "The AI is making" : "Making"} the ${name}…`);
+    const { matched: _m, ...spec } = matchStyle(kind, [], [pageDocument()]);
+    if (spec.className) spec.className = respace(spec.className, "");
+    const from = more.from && endOf(more.from);
+    const r = await compose({ action: "new-element", element: { ...spec, text: more.text }, from: from ? strip(from) : undefined, near: nearSelected, request: more.request, any: more.any });
+    if (!r.ok || r.action !== "new-element") return setNote(r.ok ? null : r.error);
+    upsert(r.draft);
+    setNote(null);
+    setMode("elements");
+    if (!more.text && !more.request && !from && firstText(kind)) justMade.current = r.draft.id;
+    setDraftOpen(r.draft.id);
+  };
+  /** An element asked for in words: where it says, by what's selected, else a draft. */
+  const addAsked = ({ kind, text, request, where }: ElementAsk) => {
+    const part = taggedAt(selected);
+    const top = pageDocument();
+    if (where) {
+      const found = partsNamed(top, where.near);
+      const [anchor] = found;
+      if (found.length === 1) {
+        const inside = where.position.startsWith("inside");
+        // A button holds nothing: "in" or "to" it is after it.
+        const position = inside && LEAF.has(anchor.tagName.toUpperCase()) ? "after" : where.position;
+        return addAt({ kind }, { anchor, position, aside: inside ? undefined : besideNow(anchor, where.side), scope: componentRoot(anchor) }, request ?? "", false, text);
+      }
+      void makeElement(kind, { text, request }).then(() =>
+        setNote(`${found.length ? `“${where.near}” is on the page ${found.length} times` : `There's no “${where.near}” on this page`}, so it's a draft. Use Add to… to pick the place.`),
+      );
+      return;
+    }
+    const whole = !part || isPageRoot(part) || (openDraft?.element && LEAF.has(draftRootEl(openDraft.id, true)?.tagName.toUpperCase() ?? ""));
+    if (whole) return void makeElement(kind, { text, request });
+    addAt({ kind }, nextSpot() ?? { anchor: part, position: "after", scope: componentRoot(part) }, request ?? "", false, text);
+  };
+  /** Takes an element's draft to the page: it goes along with the pointer until a click puts it down. */
+  const addDraftTo = (draft: Draft, e: React.MouseEvent) => {
+    const el = draftRootEl(draft.id, true) ?? draftRootEl(draft.id);
+    const item: PaletteItem = { key: `draft:${draft.id}`, label: draftTitle(draft), draft: true, element: true, saved: Boolean(draft.saved) };
+    const size = el ? componentSize(el) : draft.element && draft.element !== "part" ? ELEMENT_SIZE[draft.element] : componentSize(null);
+    const { clientX: x, clientY: y } = e;
+    setNote(null);
+    // Its preview goes, and what's selected in it.
+    if (selected && el?.contains(selected)) onSelectElement(null);
+    setMode(tagged ? "page" : "components");
+    setElementDrag({ item, size, carry: el ? carryOf(el) : undefined, x, y, sx: x, sy: y, flip: false, carried: true });
+  };
+
+  /** What was described in Add, written by the AI by what's selected. */
+  const askFor = (request: string) => {
+    const spot = nextSpot();
+    if (!spot) return setNote("Open the page first: what you describe goes on it.");
+    addAt({ kind: "box" }, spot, request, true);
+  };
+
+  const openAddAt = (drop: Drop, at: { x: number; y: number }) => setAddMenu({ at, where: saysWhere(drop), drop });
+
+  /** A click on a tile (or Enter): added by what's selected. On the board it asks where in the card. */
   const pickItem = (item: PaletteItem) => {
+    const spot = nextSpot();
+    if (spot) return addAt(item, spot);
     if ("kind" in item) return pickElement(item.kind);
     const source = paletteSource(item.key)?.source;
-    const d = draftOpen && drafts.find((x) => x.id === draftOpen);
-    const target: End | null = d ? { draftId: d.id, label: d.name, draft: true } : selected && endOf(selected);
+    const target = selected && endOf(selected);
     if (!source || !target) return setNote(`Select a card first, or drag ${item.label} where it goes.`);
     setLinkMenu({ source, target, at: { x: 270, y: 110 } });
   };
   const pickElement = (kind: ElementKind) => {
-    if (draftOpen) {
-      // A part selected in it: around that. Else in the draft itself.
-      const root = draftRootEl(draftOpen, true);
-      const part = taggedAt(selected);
-      if (root && part && part !== root && root.contains(part)) {
-        const end = endOf(part);
-        if (end) return setElementMenu({ kind, label: end.label, anchor: part, draft: false, at: { x: 270, y: 110 } });
-      }
-      const d = drafts.find((x) => x.id === draftOpen);
-      if (root && d) return setElementMenu({ kind, label: d.name, anchor: root, draft: true, at: { x: 270, y: 110 } });
-    }
     if (!selected) return setNote(`Select a card or a part first, or drag the ${kindLabel(kind).toLowerCase()} where it goes.`);
     const end = endOf(selected);
     if (!end) return setNote("That part has no source tag to add to.");
@@ -1462,7 +1834,7 @@ export default function Canvas({
 
   useEffect(() => {
     if (!elementDrag) return;
-    const { item, size, carry } = elementDrag;
+    const { item, size, carry, carried: loose } = elementDrag;
     const move = (e: PointerEvent) => setElementDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY, flip: e.altKey } : d));
     const { sx, sy } = elementDrag;
     const up = (e: PointerEvent) => {
@@ -1471,6 +1843,9 @@ export default function Canvas({
       if (Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return pickItem(item);
       const drop = dropZone.current?.(e.clientX, e.clientY, { size, carry, flip: e.altKey });
       if (drop) return void ("kind" in item ? addElement(item.kind, drop) : placeComponent(item.key, drop, size));
+      onCard(e);
+    };
+    const onCard = (e: PointerEvent) => {
       const shadow = viewport.current?.getRootNode() as ShadowRoot | Document | undefined;
       const hits = (shadow && "elementsFromPoint" in shadow ? shadow : document).elementsFromPoint(e.clientX, e.clientY);
       const key = hits
@@ -1498,12 +1873,37 @@ export default function Canvas({
       if (!anchor || !end) return setNote("That card has no source tag to add to.");
       setElementMenu({ kind, label: node.kind === "component" ? node.label : end.label, anchor, draft: false, at });
     };
+    // Going along with the pointer: a press puts it down, on the page or on a card. Anywhere else it's an ordinary click.
+    // Heard inside the overlay: outside it, its events can't be stopped (shieldEvents).
+    const own = viewport.current?.getRootNode() as unknown as HTMLElement;
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || !("key" in item)) return;
+      const drop = dropZone.current?.(e.clientX, e.clientY, { size, carry, flip: e.altKey });
+      const card = !drop && e.composedPath().some((n) => n instanceof Element && n.hasAttribute("data-card"));
+      if (!drop && !card) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      // The rest of this click isn't for what's under it.
+      const quiet = (c: Event) => c.stopImmediatePropagation();
+      own.addEventListener("click", quiet, true);
+      window.addEventListener("pointerup", () => window.setTimeout(() => own.removeEventListener("click", quiet, true)), { once: true, capture: true });
+      // The mark says why not: try another place.
+      if (drop?.refused) return;
+      setElementDrag(null);
+      if (drop) placeComponent(item.key, drop, size);
+      else onCard(e);
+    };
     // Heard first: letting go over a resize handle would stop there.
     window.addEventListener("pointermove", move, true);
-    window.addEventListener("pointerup", up, { once: true, capture: true });
-    const free = onEscape(() => setElementDrag(null));
+    if (loose) own.addEventListener("pointerdown", down, true);
+    else window.addEventListener("pointerup", up, { once: true, capture: true });
+    const free = onEscape(() => {
+      setElementDrag(null);
+      if (loose) setNote(`${itemLabel(item)} stays ${"saved" in item && item.saved ? "" : "a draft, "}in Elements.`);
+    });
     return () => {
       free();
+      own?.removeEventListener("pointerdown", down, true);
       window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", up, true);
     };
@@ -1511,8 +1911,12 @@ export default function Canvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(elementDrag)]);
 
-  // The palette sits on the left; full-size views make room for it.
-  const paletteW = palette || layers ? 252 : 0;
+  // On the page, what's selected always opens in the same place, so the page doesn't move for it.
+  const hints = mode === "page" && tagged && window.innerWidth >= 1200;
+  const panels = usePanels(Boolean(side), right ?? (hints ? "panel" : null), host);
+  const rightInset = panels.right && panels.right + 16;
+  // The panels sit on the left; full-size views make room for them.
+  const paletteW = panels.left;
   // So does the toolbar on top, which wraps in a narrow window.
   const toolbar = useRef<HTMLDivElement | null>(null);
   const [top, setTop] = useState(TOP);
@@ -1533,33 +1937,50 @@ export default function Canvas({
     [rightInset, paletteW, top],
   );
 
+  /** On top: beside the toolbar, else over the view's title. Never on the page, which is being worked on. */
+  const toastAt = () => {
+    const a = area();
+    const tools = toolbar.current;
+    const from = Math.max(a.left, tools ? tools.offsetLeft + tools.offsetWidth + 12 : 0);
+    const room = a.left + a.width - from;
+    if (room < 300) return { x: a.left + a.width / 2, top: a.top + 3, width: Math.min(460, a.width - 16) };
+    const width = Math.min(460, room);
+    return { x: Math.max(a.left + a.width / 2, from + width / 2), top: 20, width };
+  };
+
   const fit = useCallback(() => {
     if (!board) return;
     const a = area();
-    const w = shownDrafts.length ? laneX + DRAFT_W : board.width;
-    const h = Math.max(board.height, shownDrafts.length * (DRAFT_SLOT + DRAFT_GAP));
+    const w = Math.max(board.width, ...boardDrafts.map((_, i) => draftPos(i).x + DRAFT_W));
+    const h = Math.max(board.height, ...boardDrafts.map((_, i) => draftPos(i).y + DRAFT_SLOT + DRAFT_GAP));
     const k = clamp(Math.min(1, a.width / w, a.height / h));
     // Too small to read: a search shows its first match instead of every way to it.
     const q = query.trim().toLowerCase();
     const hit = q && k < READABLE ? board.cards.find((c) => c.node.label.toLowerCase().includes(q)) : undefined;
     if (hit) return setView({ k: READABLE, x: a.left + a.width / 2 - (hit.x + CARD_W / 2) * READABLE, y: a.top + a.height / 2 - (hit.y + CARD_H / 2) * READABLE });
     setView({ k, x: a.left + (a.width - w * k) / 2, y: a.top + Math.max(0, (a.height - h * k) / 2) });
-  }, [board, area, shownDrafts.length, laneX, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board, area, boardDrafts.length, laneX, query, spots]);
 
   // Fit when the canvas opens and whenever you enter or leave a component. Until you pan or
   // zoom yourself, keep fitting as the page finishes rendering and the board grows.
   const fittedFor = useRef<string | undefined>(undefined);
   const touched = useRef(false);
+  // Pressed since the view opened. Until then it also makes room for a panel that opens a moment later;
+  // after that nothing moves away from under the pointer.
+  const pressed = useRef(false);
   useLayoutEffect(() => {
     if (!board) return;
     const sameView = fittedFor.current?.split(":")[0] === viewId;
     if (sameView && touched.current) return;
-    const key = `${viewId}:${board.width}x${board.height}:${shownDrafts.length}`;
+    if (!sameView) pressed.current = false;
+    const room = pressed.current ? fittedFor.current?.split(":")[3] : `${paletteW}-${rightInset}`;
+    const key = `${viewId}:${board.width}x${board.height}:${boardDrafts.length}:${room}`;
     if (fittedFor.current === key) return;
     touched.current = false;
     fittedFor.current = key;
     fit();
-  }, [board, viewId, fit, shownDrafts.length]);
+  }, [board, viewId, fit, boardDrafts.length, paletteW, rightInset]);
 
   // Bring the selected card into view when the selection changes (from the page, /go or the dock).
   useEffect(() => {
@@ -1587,18 +2008,23 @@ export default function Canvas({
     zoomAt(factor, a.left + a.width / 2, a.top + a.height / 2);
   };
 
-  // Wheel pans; pinch or Ctrl/Cmd + wheel zooms around the pointer. Non-passive so the page doesn't scroll.
+  // The wheel zooms around the pointer, as in an open preview; sideways or with Shift it pans. Non-passive so the page doesn't scroll.
   useEffect(() => {
     const node = viewport.current;
     if (!node) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       touched.current = true;
-      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY);
+      if (e.ctrlKey || e.metaKey || (!e.shiftKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX))) zoomAt(wheelFactor(e), e.clientX, e.clientY);
       else setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
     };
+    const onPress = () => void (pressed.current = true);
     node.addEventListener("wheel", onWheel, { passive: false });
-    return () => node.removeEventListener("wheel", onWheel);
+    node.addEventListener("pointerdown", onPress, true);
+    return () => {
+      node.removeEventListener("wheel", onWheel);
+      node.removeEventListener("pointerdown", onPress, true);
+    };
   }, [zoomAt]);
 
   // Drag the background (or anything while holding Space, or with the middle button) to pan.
@@ -1608,7 +2034,7 @@ export default function Canvas({
   const [panning, setPanning] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e) || mode === "design") return;
+      if (isTyping(e) || !boardShown) return;
       if (e.key === " ") {
         space.current = e.type === "keydown";
         return;
@@ -1664,6 +2090,8 @@ export default function Canvas({
     const last = lastSelected.current;
     lastSelected.current = selected;
     if (selected || !focus) return;
+    // The page stays open with nothing selected.
+    if (mode === "page") return;
     // The part was redrawn away, not let go of: what's open stays open.
     if (last && (!last.isConnected || last.ownerDocument !== focus.el.ownerDocument) && focus.el.isConnected) onSelectElement(focus.el);
     else setFocus(null);
@@ -1715,7 +2143,7 @@ export default function Canvas({
   const [reveal, setReveal] = useState<string | null>(null);
   useEffect(() => {
     if (!reveal) return;
-    const i = shownDrafts.findIndex((d) => d.id === reveal);
+    const i = boardDrafts.findIndex((d) => d.id === reveal);
     if (i === -1) return;
     setReveal(null);
     touched.current = true;
@@ -1727,15 +2155,34 @@ export default function Canvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal, shownDrafts]);
   const [draftOpen, setDraftOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (!draftOpen || justMade.current !== draftOpen) return;
+    // Once it's drawn, its words can be typed over. That can take a busy computer a while.
+    const until = Date.now() + 30_000;
+    const timer = window.setInterval(() => {
+      // It can be drawn again right then, so until its words are open, it's the one there now.
+      if (justMade.current === draftOpen && Date.now() < until) return setFresh(draftRootEl(draftOpen, true));
+      window.clearInterval(timer);
+      justMade.current = null;
+    }, 60);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftOpen]);
   const openDraft = draftOpen ? shownDrafts.find((d) => d.id === draftOpen) : undefined;
   // A card goes by its line, which moves when code is added above it: then it's the one that has the element.
   const cardOf = (key: string, el: Element) => {
     const own = byKey.get(key);
     return own?.node.elements.includes(el) ? own : ([...byKey.values()].find(({ node }) => node.elements.includes(el)) ?? own);
   };
+  const showDraft = (id: string) => {
+    if (mode === "page") return setDraftOpen(id);
+    if (groups) setMode("components");
+    setReveal(id);
+  };
   const focusCard = focus ? cardOf(focus.key, focus.el) : undefined;
   const focusEl = focus && focus.el.isConnected ? focus.el : undefined;
   zoomsPreview.current = Boolean((focusCard && focusEl) || openDraft);
+  opened.current = zoomsPreview.current;
   // On a page Dev Mode opened itself: shown full size, or why it isn't there.
   const [landed, setLanded] = useState(arrived);
   const pageThere = tagged && !entered && !groups && nodes.length > 0;
@@ -1782,7 +2229,7 @@ export default function Canvas({
       const at = decodeURI(location.hash.startsWith("#/") ? location.hash.slice(1) : location.pathname).replace(/(.)\/$/, "$1");
       const there = !landed.address || at.toLowerCase().endsWith(decodeURI(landed.address).toLowerCase());
       setNote(!landed.address ? `${landed.label}.` : there ? `This is ${landed.address}.` : `The app went on to ${at} instead of ${landed.address}. Pages behind a login need you signed in.`);
-      if (landed.address && pageCard) pick(pageCard.node);
+      if (landed.address && pageCard && mode !== "page") pick(pageCard.node);
     }, 600);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1793,12 +2240,39 @@ export default function Canvas({
   const pageArea = (el?: Element) => (el ? layoutSize(el).w * layoutSize(el).h : 0);
   const pageNode = tagged ? nodes.reduce<MapNode | undefined>((a, b) => (pageArea(b.elements[0]) > pageArea(a?.elements[0]) ? b : a), undefined) : undefined;
   const pageCard = entered || groups || !pageNode ? undefined : byKey.get(pageNode.key);
+  /** The cards, unless the page is what's worked on. */
+  const boardShown = mode !== "page" || !pageNode;
+  const pageOpen = mode === "page" && Boolean(focusEl) && focusEl === pageNode?.elements[0];
+  // The app was kept from showing until there's something here (see the Vite plugin's page script).
+  const drawn = mode === "page" && pageNode ? pageOpen : Boolean(board);
+  useEffect(() => {
+    const timer = window.setTimeout(() => window.dispatchEvent(new Event("pe:ready")), drawn ? 0 : 1500);
+    return () => window.clearTimeout(timer);
+  }, [drawn]);
+  // The page is there whenever nothing else is open in its place.
+  useEffect(() => {
+    const el = pageNode?.elements[0];
+    if (mode !== "page" || openDraft || focusEl || !pageThere || !pageNode || !el) return;
+    const open = () => setFocus({ key: pageNode.key, el });
+    if (!focus) return open();
+    // It was just redrawn: first whatever was open gets the chance to come back.
+    const timer = window.setTimeout(open, 1200);
+    return () => window.clearTimeout(timer);
+  }, [mode, openDraft, focusEl, focus, pageThere, pageNode]);
+  useEffect(() => {
+    if (!adding || !(boardShown || focusEl || openDraft)) return;
+    onAdding();
+    openAdd();
+    // Once for each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adding, boardShown, Boolean(focusEl)]);
   /** The layers shown: of what's open, else of the component you're in, or the page. */
   const layerRoot = openDraft ? draftRootEl(openDraft.id, true) : (focusEl ?? enteredNode?.elements[0] ?? pageNode?.elements[0]);
+  const layersSize = screens.why ? undefined : sizeAt(sizesOf(screens), (layerRoot?.ownerDocument.defaultView ?? pageWindow()).innerWidth);
   // With the layers open, parts are worked on from the board too.
   const onBoard = !openDraft && !focusEl && layers && selected && selected !== layerRoot && layerRoot?.contains(selected);
 
-  // Delete, Cmd/Ctrl+D, Cmd/Ctrl+G and Cmd/Ctrl+Z on what's selected.
+  // Delete, Cmd/Ctrl+D, Cmd/Ctrl+G and Cmd/Ctrl+Z on what's selected; Alt and an arrow moves it, and @ adds to it.
   const openTools = openDraft
     ? toolsFor(draftRootEl(openDraft.id, true), openDraft)
     : focusCard && focusEl
@@ -1807,15 +2281,25 @@ export default function Canvas({
         ? toolsFor(layerRoot)
         : undefined;
   useEffect(() => {
-    if (deletion || sharing || making || pagesOpen) return;
+    if (deletion || sharing || making) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e) || e.altKey || e.repeat) return;
+      if (isTyping(e) || e.repeat) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
+      if (composeOn && !mod && e.key === "@") {
+        e.preventDefault();
+        return openAdd();
+      }
+      const by = !mod && e.altKey && { arrowup: -1, arrowleft: -1, arrowdown: 1, arrowright: 1 }[key];
+      if (by) {
+        if (openTools?.onStep(by as -1 | 1)) e.preventDefault();
+        return;
+      }
+      if (e.altKey) return;
       // Undo always answers: what it undid, or that there's nothing to undo.
       if (mod && !e.shiftKey && key === "z") edits.undo();
       else if (isRedo(e)) edits.redo();
-      else if (!composeOn || mode === "design") return;
+      else if (!composeOn) return;
       else if (mod && !e.shiftKey && key === "d") {
         if (openTools?.onDuplicate) openTools.onDuplicate();
         else setNote(openTools?.locked ? IS_LOCKED : "Select a part inside the screen to duplicate it.");
@@ -1837,10 +2321,12 @@ export default function Canvas({
     return onKeyDown(onKey);
   });
 
-  const settable = composeOn && mode !== "design" ? taggedAt(selected) : null;
+  const settable = composeOn ? taggedAt(selected) : null;
   const settableEnd = settable && endOf(settable);
+  const closedWords = settable?.isConnected && waiting(settable) && !drawnBy(settable) ? ownText(settable)?.data.replace(/\s+/g, " ").trim() : undefined;
   const settingsPart = settableEnd && (
     <SettingsPanel
+      words={closedWords ? { text: closedWords, onChange: (to) => edits.retype(settable, closedWords, to) } : undefined}
       target={{ ...strip(settableEnd), ...("file" in settableEnd && !settableEnd.usage?.length && { tag: drawnBy(settable) ?? settable.tagName.toLowerCase() }) }}
       item={edits.itemOf(settable, true)}
       version={edits.version}
@@ -1850,6 +2336,7 @@ export default function Canvas({
           ? change(settable, (el) => ({ action: "setting-everywhere", target: strip(endOf(el) ?? settableEnd), name, value }), `set ${name} everywhere`, `Set ${name} in every place.`)
           : edits.setting(settable, name, value)
       }
+      onOptions={(now, options) => edits.options(settable, now, options)}
       onField={(name, value) => edits.field(settable, name, value)}
       onItem={
         edits.itemOf(settable)
@@ -1859,7 +2346,9 @@ export default function Canvas({
     />
   );
 
-  const sizesPart = settable && !more.length && (
+  // For the page, and a draft, which is drawn at a width of its own. A part by itself has them only when it already differs between them.
+  const showSizes = settable && (mode === "page" || openDraft || (!screens.why && (differs(sizedOf(settable), screens) || hiddenOn(settable, screens).length > 0)));
+  const sizesPart = settable && showSizes && !more.length && (
     <SizesPanel
       el={settable}
       sized={sizedOf(settable)}
@@ -1901,7 +2390,7 @@ export default function Canvas({
       version={edits.version}
       locked={lockedAt(settable) ? IS_LOCKED : undefined}
       onEdit={(edit, what, done, inside, sure) => edits.act(settable, edit, what, done, inside, sure)}
-      onShow={(event, show, name, target, owner) => change(settable, () => ({ action: "show", target, owner, event, show }), `${show.how} ${name}`, `It ${show.how === "toggle" ? "opens and closes" : `${show.how}s`} ${name} now. Try it on the live page.`)}
+      onShow={(event, show, name, target, owner) => change(settable, () => ({ action: "show", target, owner, event, show }), `${show.how} ${name}`, `It ${show.how === "toggle" ? "opens and closes" : `${show.how}s`} ${name} now. Try it in Preview.`)}
     />
   );
 
@@ -1918,11 +2407,26 @@ export default function Canvas({
     />
   );
 
+  /** What's selected, to start a new element from. */
+  const liked = newMenu && !openDraft?.element && selected && !isPageRoot(selected) ? taggedAt(selected) : null;
+  /** Where a click in Add puts something. */
+  const spotNow = side === "add" ? nextSpot() : null;
+  const shownAlone = (el: Element) => `${nameOf(el).replace(/^./, (c) => c.toUpperCase())} is shown by itself here, so there is nowhere to move it.`;
+  /** Opens the page with it selected: what's shown by itself has nowhere to move to. */
+  const toPage = (el: Element) => {
+    setMode("page");
+    setSought(el);
+    selectPart(el);
+    setNote(`Now drag ${nameOf(el)} to its new place.`);
+  };
+
   const topLabel = !entered ? null : nodes.length === 1 ? nodes[0].label : "Page";
   const grid = 24 * view.k;
 
   return (
-    <div {...{ [POINT_EDIT.overlayAttr]: "" }} className="fixed inset-0 text-white" style={{ zIndex: POINT_EDIT.zIndex }}>
+    <PanelsContext.Provider value={panels}>
+    <div {...{ [POINT_EDIT.overlayAttr]: "" }} ref={setHost} className="fixed inset-0 text-white" style={{ zIndex: POINT_EDIT.zIndex }}>
+      <PageAtTop />
       {screen.width !== null && <PageFrame screen={screen} />}
       <div
         ref={viewport}
@@ -1933,14 +2437,13 @@ export default function Canvas({
           backgroundImage: "radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)",
           backgroundSize: `${grid}px ${grid}px`,
           backgroundPosition: `${view.x}px ${view.y}px`,
-          visibility: mode === "design" ? "hidden" : undefined,
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
-        {board ? (
+        {board && boardShown ? (
           <div
             role="tree"
             aria-label={
@@ -1972,7 +2475,7 @@ export default function Canvas({
                     key={card.node.key}
                     d={connector(parent, card)}
                     fill="none"
-                    stroke={selectedPath.includes(card.node.key) ? "rgba(251,191,36,0.8)" : "rgba(255,255,255,0.22)"}
+                    stroke={selectedPath.includes(card.node.key) ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.22)"}
                     strokeWidth={1.5 / view.k}
                   />
                 ) : null;
@@ -2026,23 +2529,23 @@ export default function Canvas({
             ))}
           </div>
         ) : null}
-        {board && (shownDrafts.length > 0 || linkDrag) && (
+        {board && boardShown && (shownDrafts.length > 0 || linkDrag) && (
           <div
             role="group"
             aria-label="Drafts"
             className="absolute left-0 top-0 origin-top-left"
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}
           >
-            {shownDrafts.length > 0 && (
+            {boardDrafts.length > 0 && (
               <h3
-                className="absolute whitespace-nowrap text-[22px] font-semibold text-amber-200/90"
+                className="absolute whitespace-nowrap text-[22px] font-semibold text-white"
                 style={{ left: laneX, top: -44 }}
               >
                 Drafts
               </h3>
             )}
-            {shownDrafts.map((draft, i) => {
-              const at = draftPos(i);
+            {boardDrafts.map((draft, i) => {
+              const at = grab?.id === draft.id ? grab : draftPos(i);
               return (
                 <DraftCard
                   key={draft.id}
@@ -2050,6 +2553,8 @@ export default function Canvas({
                   x={at.x}
                   y={at.y}
                   background={background}
+                  onAddTo={draft.element ? (e) => addDraftTo(draft, e) : undefined}
+                  onSave={draft.element && !draft.saved ? () => void saveReusable(draft) : undefined}
                   linkTarget={groups || (selectedEnd && "draftId" in selectedEnd) ? null : selectedEnd}
                   onRevised={(d) => upsert(d)}
                   onDelete={() => edits.removeDraft(draft)}
@@ -2063,6 +2568,12 @@ export default function Canvas({
                     })
                   }
                   onStartDrag={groups ? undefined : (e) => startLink(e, { draftId: draft.id, label: draft.name, draft: true })}
+                  onGrab={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const p = toBoard(e.clientX, e.clientY);
+                    setGrab({ id: draft.id, dx: p.x - at.x, dy: p.y - at.y, x: at.x, y: at.y, over: null });
+                  }}
                   onOpen={() => {
                     setFocus(null);
                     setDraftOpen(draft.id);
@@ -2074,49 +2585,24 @@ export default function Canvas({
               <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1} aria-hidden="true">
                 <path
                   d={`M${linkDrag.from.x},${linkDrag.from.y} L${linkDrag.to.x},${linkDrag.to.y}`}
-                  stroke="rgb(252,211,77)"
+                  stroke="#fff"
                   strokeWidth={2 / view.k}
                   strokeDasharray={`${6 / view.k} ${4 / view.k}`}
                   fill="none"
                 />
-                <circle cx={linkDrag.to.x} cy={linkDrag.to.y} r={5 / view.k} fill="rgb(252,211,77)" />
+                <circle cx={linkDrag.to.x} cy={linkDrag.to.y} r={5 / view.k} fill="#fff" />
               </svg>
             )}
           </div>
         )}
-        {!board && (
+        {!board && boardShown && (
           <p className="absolute inset-x-0 top-1/3 text-center text-sm text-white/50">
             {query ? "Nothing on the page matches." : "Nothing to show yet."}
           </p>
         )}
       </div>
 
-      {mode === "design" && (
-        <DesignView
-          query={query}
-          onPage={components}
-          version={version}
-          background={background}
-          top={(toolbar.current?.offsetHeight ?? 40) + 32}
-          right={rightInset}
-          onReview={(job) => onReview(job, [])}
-          say={setNote}
-          onNewComponent={
-            composeOn
-              ? () => {
-                  setMode("components");
-                  startChat();
-                }
-              : undefined
-          }
-          onShow={(el) => {
-            setMode("components");
-            onSelectElement(el);
-          }}
-        />
-      )}
-
-      {mode !== "design" && focusCard && focusEl && (
+      {focusCard && focusEl && !openDraft && (
         <FocusView
           node={focusCard.node}
           el={focusEl}
@@ -2130,25 +2616,44 @@ export default function Canvas({
           landing={landing}
           check={composeOn ? check : undefined}
           onShowPage={onShowPage}
-          onClose={() => setFocus(null)}
+          page={pageOpen}
+          onToPage={pageOpen ? undefined : () => toPage(focusEl)}
+          onWhole={() => setNote(shownAlone(focusEl))}
+          reveal={pageOpen ? sought : null}
+          fresh={fresh}
+          onFresh={() => setFresh(null)}
+          onAdd={composeOn ? openAddAt : undefined}
+          onClose={() => (pageOpen ? setMode("components") : setFocus(null))}
           tools={sourceOf(focusEl) ? openTools : undefined}
           onMove={composeOn ? (el, drop, also) => moveParts([el, ...also], drop) : undefined}
         />
       )}
 
-      {mode !== "design" && openDraft && (
+      {openDraft && (
         <DraftFocus
           draft={openDraft}
           background={background}
           area={area()}
           selected={selected}
           onSelectElement={selectPart}
-          onClose={() => setDraftOpen(null)}
+          onClose={() => {
+            // It's there on the board, for when it's needed.
+            if (openDraft.element && groups) setReveal(openDraft.id);
+            setDraftOpen(null);
+          }}
+          onAddTo={openDraft.element ? (e) => addDraftTo(openDraft, e) : undefined}
+          onSave={openDraft.element && !openDraft.saved ? () => void saveReusable(openDraft) : undefined}
+          onAdd={openAddAt}
           dragging={elementDrag}
           registerDrop={registerDrop}
           landing={landing}
           check={check}
           tools={openTools}
+          fresh={fresh}
+          onFresh={() => {
+            justMade.current = null;
+            setFresh(null);
+          }}
           onMove={(el, drop, also) => moveParts([el, ...also], drop)}
         />
       )}
@@ -2158,9 +2663,10 @@ export default function Canvas({
         role="toolbar"
         aria-label="Canvas tools"
         style={{ maxWidth: `calc(100vw - 2rem - ${rightInset}px)` }}
-        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-xl border border-white/15 bg-neutral-950/95 px-1.5 py-1.5 text-xs shadow-2xl backdrop-blur"
+        className="absolute left-4 top-4 flex flex-wrap items-center gap-2 rounded-2xl pe-panel px-1.5 py-1.5 text-xs"
       >
-        <nav aria-label="Where you are" className="flex items-center gap-1 pl-1 font-semibold">
+        <ViewSwitch showing="edit" onShow={onShowPage} />
+        <nav aria-label="Where you are" className="flex items-center gap-1 font-semibold">
           {topLabel && !groups ? (
             <>
               <button
@@ -2171,15 +2677,15 @@ export default function Canvas({
                 {topLabel}
               </button>
               <ChevronRight size={12} className="text-white/55" />
-              <span className="text-amber-200">{enteredNode?.label}</span>
+              <span className="text-white">{enteredNode?.label}</span>
             </>
           ) : (
             <div role="tablist" aria-label="Show the page as" className="flex rounded-md bg-white/5 p-0.5">
               {(
                 [
+                  ...(tagged ? [["page", "Page"] as const] : []),
                   ["components", tagged ? "Components" : "Parts"],
                   ["elements", "Elements"],
-                  ...(designOn ? [["design", "Design system"] as const] : []),
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -2196,12 +2702,7 @@ export default function Canvas({
             </div>
           )}
         </nav>
-        {composeOn && can("canvas") && mode !== "design" && (
-          <button type="button" onClick={() => setPagesOpen(true)} title="The app's pages: open one, or add one" className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15">
-            <Files size={13} /> Pages
-          </button>
-        )}
-        <label className="flex min-w-16 max-w-44 flex-1 basis-16 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
+        {boardShown && <label className="flex min-w-16 max-w-44 flex-1 basis-16 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2 py-1">
           <Search size={13} className="text-white/55" />
           <input
             value={query}
@@ -2210,8 +2711,8 @@ export default function Canvas({
             aria-label="Find a part of the page"
             className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder:text-white/55"
           />
-        </label>
-        <div className={`items-center rounded-md bg-white/5 ${mode === "design" ? "hidden" : "flex"}`}>
+        </label>}
+        {boardShown && <div className="flex items-center rounded-md bg-white/5">
           <button
             type="button"
             onClick={() => zoomCentre(0.8)}
@@ -2231,17 +2732,6 @@ export default function Canvas({
           >
             <Plus size={13} />
           </button>
-          {pageCard && (
-            <button
-              type="button"
-              onClick={() => pick(pageCard.node)}
-              aria-label="Open the whole page"
-              title="Open the whole page"
-              className="rounded p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
-            >
-              <AppWindow size={13} />
-            </button>
-          )}
           <button
             type="button"
             onClick={fit}
@@ -2251,51 +2741,12 @@ export default function Canvas({
           >
             <Maximize size={13} />
           </button>
-        </div>
-        {mode !== "design" && <SizeSwitch screen={screen} />}
-        {tagged && mode !== "design" && (
-          <button
-            type="button"
-            aria-pressed={layers}
-            onClick={() => {
-              setLayers((l) => !l);
-              setPalette(false);
-            }}
-            title="What's open as a tree: pick, order, name and lock its parts"
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold ${layers ? "bg-sky-500 text-white" : "bg-white/10 hover:bg-white/15"}`}
-          >
-            <LayersIcon size={13} /> Layers
-          </button>
-        )}
-        {composeOn && mode !== "design" && (
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              aria-pressed={palette}
-              onClick={() => {
-                setPalette((p) => !p);
-                setLayers(false);
-              }}
-              title="Drag elements, components and drafts into a full-size view"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold ${palette ? "bg-sky-500 text-white" : "bg-white/10 hover:bg-white/15"}`}
-            >
-              <Shapes size={13} /> Add element
-            </button>
-            <button
-              type="button"
-              onClick={() => startChat(nearSelected)}
-              title="Tell the AI what to add; it asks what it needs, then drafts it"
-              className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/15"
-            >
-              <SquarePlus size={13} /> New component
-            </button>
-          </div>
-        )}
+        </div>}
+        {pageOpen && !openDraft && <SizeSwitch screen={screen} />}
       </div>
 
       {chat &&
         chatSlot &&
-        mode !== "design" &&
         createPortal(
           <Conversation
             chat={chat}
@@ -2307,21 +2758,37 @@ export default function Canvas({
               closeChat();
               upsert(draft);
               setFocus(null);
-              setReveal(draft.id);
-              setNote(`Started ${draft.name}. Open it full size and drag elements in from Add element.`);
-              setPalette(true);
+              showDraft(draft.id);
+              setNote(`Started ${draft.name}. ${mode === "page" ? "Drag" : "Open it full size and drag"} elements in from Add.`);
+              openSide("add");
             }}
             onClose={closeChat}
           />,
           chatSlot,
         )}
-      {pagesOpen && <PagesDialog unsaved={unsaved} canAdd={can("canvas")} canDelete={can("code")} onOpen={go} onMake={addPage} onChange={changePage} onClose={() => setPagesOpen(false)} />}
       {making && (
         <MakeComponent
           parts={making.length}
           suggested={(making[0].getAttribute(LAYER_ATTR) ?? "").replace(/[^\w ]/g, "").replace(/(?:^| +)(\w)/g, (_, c: string) => c.toUpperCase())}
           onMake={(name) => makeComponent(making, name)}
           onClose={() => setMaking(null)}
+        />
+      )}
+      {saving && (
+        <MakeComponent
+          parts={1}
+          added={saving.added}
+          suggested={nameFor(saving.draft)}
+          everywhere={saving.draft.id in readUsed()}
+          onMake={(name, everywhere) => {
+            const { id } = saving.draft;
+            const root = draftRootEl(id, true) ?? draftRootEl(id);
+            const save = () => compose({ action: "reusable", draftId: id, name, everywhere });
+            // One new file is written at once; the places it's used in are looked at first. From the page the draft isn't drawn.
+            if (!root || everywhere) return review(saving.draft.file, save);
+            change(root, () => ({ action: "reusable", draftId: id, name, everywhere }), `save ${name} as reusable`, `Saved ${name}. It's under Reusable in Add now.`);
+          }}
+          onClose={() => setSaving(null)}
         />
       )}
       {settingsPart && settingsSlot && createPortal(
@@ -2334,42 +2801,109 @@ export default function Canvas({
           </>,
           settingsSlot,
         )}
-      {layers && mode !== "design" && (
-        <Layers
-          root={layerRoot ?? null}
-          version={version + (openDraft?.revision ?? 0)}
-          parts={selected ? [taggedAt(selected) ?? selected, ...more] : []}
-          onSelect={selectPart}
-          onMove={composeOn && can("canvas") ? (parts, drop) => moveParts(parts, drop) : undefined}
-          onRename={composeOn && can("canvas") ? edits.rename : undefined}
-          onLocked={() => setLocks((n) => n + 1)}
-          hiddenOn={(el) => (screens.why ? [] : hiddenOn(el, screens))}
-          onClose={() => setLayers(false)}
+      {(Object.keys({ pages: 1, layers: 1, add: 1, styles: 1 }) as Side[]).some(able) && (
+        <LeftPanel side={side && able(side) ? side : null} able={able} onSide={openSide} top={top} height={area().height} width={paletteW}>
+          {side === "pages" && host && (
+            <PagesPanel unsaved={unsaved} canAdd={can("canvas")} canDelete={can("code")} onOpen={go} onMake={addPage} onChange={changePage} over={host.parentElement ?? host} onFold={() => openSide(null)} />
+          )}
+          {side === "styles" && (
+            <DesignView
+              onPage={components}
+              version={version}
+              background={background}
+              onReview={(job) => onReview(job, [])}
+              say={setNote}
+              over={host?.parentElement ?? host}
+              onFold={() => openSide(null)}
+              onNewComponent={composeOn ? () => startChat() : undefined}
+              onShow={onSelectElement}
+            />
+          )}
+          {layers && (
+            <Layers
+              root={layerRoot ?? null}
+              version={version + (openDraft?.revision ?? 0)}
+              parts={selected ? [taggedAt(selected) ?? selected, ...more] : []}
+              onSelect={selectPart}
+              onMove={composeOn && can("canvas") ? (parts, drop) => moveParts(parts, drop) : undefined}
+              onRename={composeOn && can("canvas") ? edits.rename : undefined}
+              onLocked={() => setLocks((n) => n + 1)}
+              hiddenOn={(el) => (screens.why ? [] : hiddenOn(el, screens))}
+              isOff={(el) => !screens.why && isOff(el, layersSize, screens)}
+              onSwitch={composeOn && can("canvas") && !screens.why ? (els, on) => Promise.all(els.map((el) => edits.switchTo(el, on, layersSize, screens))) : undefined}
+              onClose={() => openSide(null)}
+            />
+          )}
+          {side === "add" && (
+            <ElementPalette
+              request={elementRequest}
+              onRequest={setElementRequest}
+              onAsk={can("canvas") ? askFor : undefined}
+              where={spotNow && saysWhere(spotNow)}
+              components={addables()}
+              onStartDrag={(e, item) => {
+                e.preventDefault();
+                const { clientX: x, clientY: y } = e;
+                const el = "kind" in item ? null : paletteSource(item.key)?.el;
+                const size = "kind" in item ? ELEMENT_SIZE[item.kind] : componentSize(el);
+                setElementDrag({
+                  item,
+                  size,
+                  carry: carried(item),
+                  x,
+                  y, sx: x, sy: y, flip: e.altKey });
+              }}
+              onPick={pickItem}
+              onNew={() => startChat(nearSelected)}
+              onNewElement={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setNewMenu({ x: r.right + 12, y: r.top - 180 });
+              }}
+              onClose={() => openSide(null)}
+            />
+          )}
+        </LeftPanel>
+      )}
+      {hints && !right && <Hint width={panels.right} bottom={BOTTOM} />}
+      {widenSlot && createPortal(<Widen part="right" />, widenSlot)}
+      {side && <Divider side="left" x={area().left - 4} top={top} height={area().height} />}
+      {panels.right > 0 && <Divider side="right" x={window.innerWidth - rightInset - 8} top={top} height={area().height} />}
+      {addMenu && (
+        <AddMenu
+          at={addMenu.at}
+          where={addMenu.where}
+          components={addables()}
+          onPick={(item) => {
+            setAddMenu(null);
+            if (addMenu.drop) addAt(item, addMenu.drop, "");
+            else pickItem(item);
+          }}
+          onAsk={addMenu.drop && can("canvas") ? (request) => addAt({ kind: "box" }, addMenu.drop!, request, true) : undefined}
+          onClose={() => setAddMenu(null)}
         />
       )}
-      {palette && (
-        <ElementPalette
-          request={elementRequest}
-          onRequest={setElementRequest}
-          components={[
-            ...shownDrafts.map((d) => ({ key: `draft:${d.id}`, label: d.name, draft: true })),
-            ...[...components].map(([key, c]) => ({ key, label: c.label, draft: false })),
-          ].filter((c) => c.key !== `draft:${draftOpen}`)}
-          onStartDrag={(e, item) => {
-            e.preventDefault();
-            const { clientX: x, clientY: y } = e;
-            const el = "kind" in item ? null : paletteSource(item.key)?.el;
-            const size = "kind" in item ? ELEMENT_SIZE[item.kind] : componentSize(el);
-            setElementDrag({
-              item,
-              size,
-              carry: carried(item),
-              x,
-              y, sx: x, sy: y, flip: e.altKey });
+      {newMenu && (
+        <AddMenu
+          at={newMenu}
+          title="New element"
+          where="Opens by itself, as a draft"
+          components={[]}
+          like={liked ? { label: nameOf(liked).replace(/^the /, ""), onPick: () => void makeElement(kindOf(liked) ?? "box", { from: liked, any: !kindOf(liked) }) } : undefined}
+          onPick={(item) => "kind" in item && void makeElement(item.kind)}
+          onAsk={(words) => {
+            const ask = describedAs(words);
+            void (ask ? makeElement(ask.kind, ask) : makeElement("box", { request: words, any: true }));
           }}
-          onPick={pickItem}
-          onClose={() => setPalette(false)}
+          onClose={() => setNewMenu(null)}
         />
+      )}
+      {elementDrag?.carried && (
+        <Toast text={`Click where ${itemLabel(elementDrag.item).toLowerCase()} goes. Esc ${"saved" in elementDrag.item && elementDrag.item.saved ? "cancels" : "keeps it as a draft"}.`} stays at={toastAt()} onClose={() => setElementDrag(null)} />
+      )}
+      {grab?.over && (
+        <p role="status" className="pointer-events-none absolute bottom-[136px] left-4 rounded-xl pe-panel px-3 py-2 text-xs">
+          Let go to use it in {byKey.get(grab.over)?.node.label}.
+        </p>
       )}
       {elementDrag && Math.hypot(elementDrag.x - elementDrag.sx, elementDrag.y - elementDrag.sy) >= 5 && (
         <DragChip item={elementDrag.item} x={elementDrag.x} y={elementDrag.y} />
@@ -2459,7 +2993,7 @@ export default function Canvas({
         <section
           role="alertdialog"
           aria-label={`${already.label} is already on the page`}
-          className="absolute bottom-[136px] left-4 w-[380px] rounded-xl border border-amber-400/40 bg-neutral-950/95 p-3 text-xs text-white shadow-2xl"
+          className="absolute bottom-[136px] left-4 w-[380px] rounded-2xl pe-panel p-3 text-xs text-white"
         >
           <p className="font-semibold">{already.label} is already on the page</p>
           <p className="mt-1 text-white/70">Move it here, or add a second one? Either can change the layout; you see the diff first.</p>
@@ -2468,7 +3002,7 @@ export default function Canvas({
               [
                 ["Cancel", () => {}, "text-white/70 hover:bg-white/10"],
                 ["Add a copy", already.copy, "bg-white/10 hover:bg-white/15"],
-                ["Move it", already.move, "bg-amber-400 text-black hover:bg-amber-300"],
+                ["Move it", already.move, "bg-white text-black hover:bg-neutral-200"],
               ] as const
             ).map(([name, go, look]) => (
               <button
@@ -2503,39 +3037,43 @@ export default function Canvas({
       )}
       {/* A question comes first: this would cover its buttons. */}
       {screen.loading && !note && (
-        <p role="status" className="absolute bottom-[136px] left-4 rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl">
+        <p role="status" className="absolute bottom-[136px] left-4 rounded-xl pe-panel px-3 py-2 text-xs text-white/80">
           Loading your app at {screen.width} px…
         </p>
       )}
-      {note && !already && !confirm && !elementMenu && (
-        <p
-          role="status"
-          className="absolute bottom-[136px] left-4 max-w-[420px] rounded-lg border border-white/15 bg-neutral-950/95 px-3 py-2 text-xs text-white/80 shadow-xl"
+      {note && !already && !confirm && !elementMenu && !elementDrag && (
+        <Toast
+          text={note}
+          stays={Boolean(picking)}
+          at={toastAt()}
+          onClose={() => {
+            setNote(null);
+            setPicking(null);
+          }}
         >
-          {note}
+          {focusEl && !pageOpen && note === shownAlone(focusEl) && (
+            <button type="button" onClick={() => toPage(focusEl)} className="shrink-0 font-semibold text-white hover:text-white/80">
+              Move it on the page
+            </button>
+          )}
           {note === edits.undoable && (
-            <button type="button" onClick={edits.undo} className="ml-2 font-semibold text-amber-300 hover:text-amber-200">
+            <button type="button" onClick={edits.undo} className="shrink-0 font-semibold text-white hover:text-white/80">
               Undo
             </button>
           )}
+          {again && note === edits.undoable && note.startsWith(again.said) && (
+            <button type="button" onClick={() => void saveReusable(again.draft)} title={`You've added it ${again.times} times. As a reusable one, a change to its look changes them all`} className="shrink-0 rounded-md bg-white px-2 py-1 font-semibold text-black hover:bg-neutral-200">
+              Used {again.times} times: make it reusable
+            </button>
+          )}
           {note === edits.offer?.message && (
-            <button type="button" onClick={edits.offer.go} title="Undo that, and change it in this place only" className="ml-2 font-semibold text-amber-300 hover:text-amber-200">
+            <button type="button" onClick={edits.offer.go} title="Undo that, and change it in this place only" className="shrink-0 font-semibold text-white hover:text-white/80">
               Only this one
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setNote(null);
-              setPicking(null);
-            }}
-            aria-label="Dismiss"
-            className="ml-2 text-white/55 hover:text-white"
-          >
-            ×
-          </button>
-        </p>
+        </Toast>
       )}
     </div>
+    </PanelsContext.Provider>
   );
 }

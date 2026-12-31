@@ -1,7 +1,13 @@
 import {
+  asDropdown,
   atPosition,
   cantGo,
   inFlow,
+  isAbsolute,
+  isBlockKind,
+  respace,
+  withoutHiding,
+  type BlockKind,
   type ComponentUse,
   type ElementKind,
   type ElementSpec,
@@ -12,6 +18,7 @@ import {
 import { POINT_EDIT, runtimeConfig } from "../../config";
 import { instancesOf, isListed, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
+import { kindName } from "../../inspect/title";
 import { ensureCss } from "../../patch/css";
 
 /** Nearest tagged element at or above `el`. */
@@ -59,6 +66,9 @@ export function usagesOf(el: Element): ComponentUse[] | undefined {
     }
     uses.push({ file: at.file, nth, within: { line: at.line, column: at.column } });
   }
+  // Alone in a draft, nothing around it says so: the draft's own code uses it, not the component's file.
+  const host = (el.getRootNode() as Partial<ShadowRoot>).host as HTMLElement | undefined;
+  if (!uses.length && host?.dataset?.draftFile) return [{ file: host.dataset.draftFile, nth: 0 }];
   return uses.length ? uses : undefined;
 }
 
@@ -76,6 +86,7 @@ export const PALETTE: { kind: ElementKind; label: string }[] = [
   { kind: "button", label: "Button" },
   { kind: "link", label: "Link" },
   { kind: "input", label: "Field" },
+  { kind: "select", label: "Dropdown" },
   { kind: "image", label: "Image" },
   { kind: "badge", label: "Badge" },
   { kind: "list", label: "List" },
@@ -89,7 +100,23 @@ export const LAYOUT_PALETTE: { kind: ElementKind; label: string }[] = [
   { kind: "grid", label: "Grid" },
   { kind: "section", label: "Section" },
 ];
-export const kindLabel = (kind: ElementKind) => [...PALETTE, ...LAYOUT_PALETTE].find((p) => p.kind === kind)?.label ?? kind;
+/** Several parts that work together, ready to fill in. */
+export const BLOCK_PALETTE: { kind: BlockKind; label: string }[] = [
+  { kind: "card", label: "Card" },
+  { kind: "accordion", label: "Accordion" },
+  { kind: "tabs", label: "Tabs" },
+  { kind: "modal", label: "Modal" },
+  { kind: "tooltip", label: "Tooltip" },
+];
+/** About what the server writes, to measure whether it fits. A modal and a tooltip are a button until they open. */
+const BLOCK_LOOK: Record<BlockKind, string> = {
+  card: '<h3>Card title</h3><p style="margin:4px 0 0">Say what this card is about.</p>',
+  accordion: "First question<br><br>Second question<br><br>Third question",
+  tabs: "First tab&emsp;Second tab&emsp;Third tab<br><br>What the first tab shows.",
+  modal: '<button type="button" style="padding:8px 16px">Open modal</button>',
+  tooltip: '<button type="button" style="padding:8px 16px">Hover me</button>',
+};
+export const kindLabel = (kind: ElementKind) => [...PALETTE, ...BLOCK_PALETTE, ...LAYOUT_PALETTE].find((p) => p.kind === kind)?.label ?? kind;
 
 // Must match the server's templates (packages/server/src/compose/elements.ts), so the stand-in is measured as written.
 const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: string }> = {
@@ -102,6 +129,7 @@ const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: str
   },
   link: { tag: "a", className: "text-sm font-medium text-indigo-600 hover:underline", text: "New link" },
   input: { tag: "input", className: "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" },
+  select: { tag: "select", className: "w-48 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" },
   image: { tag: "img", className: "h-auto max-w-full rounded-lg" },
   badge: {
     tag: "span",
@@ -115,17 +143,52 @@ const DEFAULTS: Record<ElementKind, { tag: string; className: string; text?: str
   column: { tag: "div", className: "flex min-h-16 flex-col gap-4" },
   grid: { tag: "div", className: "grid min-h-16 gap-4 sm:grid-cols-2" },
   section: { tag: "section", className: "flex min-h-32 flex-col gap-4 px-4 py-8" },
+  card: { tag: "div", className: "" },
+  accordion: { tag: "div", className: "" },
+  tabs: { tag: "div", className: "" },
+  modal: { tag: "div", className: "" },
+  tooltip: { tag: "span", className: "" },
 };
+
+/**
+ * Finds what was put at a place, once it's there. By where it is in what holds
+ * it: React often turns the element that was there into the new one, and makes
+ * another for the old.
+ */
+export function newAt(anchor: Element, position: PlacePosition, again: (el: Element) => () => Element | null, aside = false) {
+  const inside = position === "inside-start" || position === "inside-end";
+  const holder = inside ? anchor : anchor.parentElement;
+  if (!holder) return () => null;
+  const find = again(holder);
+  const count = holder.children.length;
+  const at = Array.from(holder.children).indexOf(anchor);
+  return () => {
+    const now = find();
+    if (!now) return null;
+    const more = now.children.length > count;
+    if (inside) return !more ? null : position === "inside-start" ? now.firstElementChild : now.lastElementChild;
+    if (more) return now.children[position === "before" ? at : at + 1] ?? null;
+    // As many as before: the two went into a row of their own, or it isn't there yet.
+    const row = aside && now.children[at]?.children.length === 2 ? now.children[at] : null;
+    return (position === "before" ? row?.firstElementChild : row?.lastElementChild) ?? null;
+  };
+}
+
+/** What a new element says until it's given its own words. */
+export const firstText = (kind: ElementKind) => DEFAULTS[kind].text;
 
 /** Without Tailwind these classes mean nothing, so a new element starts with the page's own styles for its tag. */
 const defaultClass = (kind: ElementKind) => (runtimeConfig().tailwind === false ? "" : DEFAULTS[kind].className);
 
+const FIELD = 'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"])';
 const SIMILAR: Record<ElementKind, string[]> = {
   heading: ["h2", "h3", "h4", "h1", "h5", "h6"],
   text: ["p"],
   button: ["button"],
   link: ["a[href]"],
-  input: ['input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"])', "textarea"],
+  input: [FIELD, "textarea"],
+  // With none to look like, it looks like the fields it will be among.
+  select: ["select", FIELD],
   image: ["img"],
   badge: ['span[class*="rounded-full"]', 'span[class*="rounded-md"][class*="px-"]'],
   divider: ["hr"],
@@ -135,6 +198,11 @@ const SIMILAR: Record<ElementKind, string[]> = {
   column: [],
   grid: [],
   section: [],
+  card: [],
+  accordion: [],
+  tabs: [],
+  modal: [],
+  tooltip: [],
 };
 
 export const tagged = (el: Element) => el.hasAttribute(POINT_EDIT.attr) && !el.closest(`[${POINT_EDIT.overlayAttr}]`);
@@ -153,22 +221,80 @@ export function matchStyle(kind: ElementKind, near: Element[], scopes: ParentNod
       .map((scope) => SIMILAR[kind].map((sel) => Array.from(scope.querySelectorAll(sel)).find(like)).find(Boolean))
       .find(Boolean);
   if (!found) return { kind, matched: false };
+  const look = withoutHiding(found.getAttribute("class")!);
   return {
     kind,
     tag: kind === "heading" ? found.tagName.toLowerCase() : undefined,
-    className: found.getAttribute("class")!.trim(),
+    className: kind === "select" && found.tagName !== "SELECT" ? asDropdown(look) : look,
     matched: true,
   };
 }
 
+/** Tags that go on in a line of text unless told otherwise. */
+const INLINE = /^(?:A|BUTTON|IMG|INPUT|LABEL|SELECT|SMALL|SPAN|STRONG|SVG|TEXTAREA|VIDEO|CANVAS|EM|B|I)$/i;
+/** Where a drop is written with classes of its own: exactly there, or in the layout's empty space. */
+export function freeOf({ free, loose }: Pick<Insertion, "free" | "loose">, classes?: string, tag = ""): FreePosition | undefined {
+  if (free || !loose) return free;
+  const own = (classes ?? "").split(/\s+/);
+  const has = (...names: string[]) => names.some((n) => own.includes(n));
+  // In a line of text a distance above means nothing, so it gets a line of its own.
+  const inline = loose.block && classes !== undefined && (has("inline-flex", "inline-block", "inline") || (INLINE.test(tag) && !has("block", "flex", "grid", "table")));
+  return { classes: [loose.classes, inline && (has("inline-flex") ? "flex" : "block"), inline && !loose.classes.includes("w-fit") && "w-fit"].filter(Boolean).join(" ") };
+}
+/** What has a size of its own. A card or a text may well be as tall as its neighbors. */
+const OWN_SIZE = /^(?:A|BUTTON|INPUT|SELECT|SPAN|TEXTAREA)$/;
+/**
+ * A grid, or a row, makes everything in it as tall as the tallest. A button or
+ * a dropdown beside a card would be as tall as the card, so it keeps its own
+ * height there. Buttons in a row do match each other. Tried in the layout itself,
+ * as only that knows what shares its row.
+ */
+export function ownHeight(drop: Pick<Insertion, "anchor" | "position">, make: () => Element, spacing?: string): FreePosition | undefined {
+  const holder = holderOf(drop);
+  if (!holder?.isConnected) return undefined;
+  const { display, flexDirection, alignItems } = getComputedStyle(holder);
+  if (!/grid/.test(display) && !(/flex/.test(display) && !flexDirection.startsWith("column"))) return undefined;
+  if (!/^(?:normal|stretch)$/.test(alignItems)) return undefined;
+  const el = make() as HTMLElement;
+  if (!OWN_SIZE.test(el.tagName)) return undefined;
+  const tall = tryOut(() => {
+    insert(drop.anchor, drop.position, el);
+    try {
+      const there = el.offsetHeight;
+      el.style.alignSelf = "start";
+      const own = el.offsetHeight + 12;
+      const at = el.getBoundingClientRect();
+      return there > own && Array.from(holder.children).some((k) => {
+        const r = k.getBoundingClientRect();
+        return k !== el && !OWN_SIZE.test(k.tagName) && (k as HTMLElement).offsetHeight > own && r.top < at.bottom && r.bottom > at.top;
+      });
+    } finally {
+      el.remove();
+    }
+  });
+  return tall ? { classes: [spacing, "self-start"].filter(Boolean).join(" ") } : undefined;
+}
+/** The outer tag and classes of a draft's code, for how it joins the place it goes to. */
+export function outerOf(code: string): { tag: string; classes: string } {
+  const [, tag = "div", rest = ""] = /return\s*\(?\s*<([\w.]+)([^>]*)/.exec(code) ?? [];
+  return { tag, classes: /className="([^"]*)"/.exec(rest)?.[1] ?? "" };
+}
+/** Which element of the palette something is, if any. */
+export const kindOf = (el: Element) => PALETTE.find(({ kind }) => kind !== "box" && kind !== "badge" && SIMILAR[kind].some((sel) => el.matches(sel)))?.kind;
+export const tagFor = (spec: ElementSpec) => DEFAULTS[spec.kind].tag;
+
 /** A stand-in for the element as it will be written, to measure in the real layout. */
-function standIn(spec: ElementSpec): HTMLElement {
+export function standIn(spec: ElementSpec): HTMLElement {
   const d = DEFAULTS[spec.kind];
   const tag = spec.kind === "heading" && /^h[1-6]$/.test(spec.tag ?? "") ? spec.tag! : d.tag;
   const el = document.createElement(tag);
   el.className = spec.className ?? defaultClass(spec.kind);
   if (spec.kind === "list") el.innerHTML = "<li>First item</li><li>Second item</li>";
-  else if (d.text) el.textContent = spec.text ?? d.text;
+  else if (spec.kind === "select") el.append(...(spec.text ?? "First option\nSecond option\nThird option").split("\n").map((o) => new Option(o)));
+  else if (isBlockKind(spec.kind)) {
+    el.innerHTML = BLOCK_LOOK[spec.kind];
+    if (/^(?:card|accordion|tabs)$/.test(spec.kind)) el.style.padding = "16px";
+  } else if (d.text) el.textContent = spec.text ?? d.text;
   if (spec.kind === "image") {
     el.setAttribute("width", "320");
     el.setAttribute("height", "180");
@@ -191,6 +317,8 @@ export type Insertion = {
   line: Rect;
   /** Set for a free position: `anchor` is the container and `line` the box the element will fill. */
   free?: FreePosition;
+  /** Set in empty space: it stays in the layout there, and `line` is the box it will fill. */
+  loose?: Loose;
   /** The container's inside, and how far the line or box is from each of its borders, in the page's pixels. */
   within?: Rect;
   gaps?: Gaps;
@@ -203,6 +331,16 @@ export type Insertion = {
   refused?: boolean;
   /** How many places on the page show the code it goes into. */
   copies?: number;
+};
+/** `px`: from `from` down to it; none in a row. `block`: things are under each other there without a flex container. */
+export type Loose = {
+  classes: string;
+  px?: number;
+  from: number;
+  at: "left" | "center" | "right" | "exact";
+  /** How far it is from a side of its container, or in a row from what's before it, which ends at `from`. `line`: what it's in line with. */
+  inset?: { side: "left" | "right"; px: number; from?: number; line?: number };
+  block: boolean;
 };
 /** What's being dragged, as tags: its outer one and those inside it. `own`: the component it is, which can't hold itself. */
 export type Carry = { top: string; within: string[]; own?: Element };
@@ -305,7 +443,7 @@ export function insertionAt(
   skip?: Element,
   carry: Carry | undefined = skip && carryOf(skip),
 ): Insertion | null {
-  const edge = edgeAt(root, x, y, rectOf, skip);
+  const edge = edgeAt(root, x, y, rectOf, skip) ?? nextToAt(root, x, y, rectOf, skip);
   // Both go in a `div`, which has to be allowed there, and to hold them.
   if (edge?.aside) {
     const around = tagsUp(edge.anchor.parentElement);
@@ -462,15 +600,44 @@ function edgeAt(root: Element, x: number, y: number, rectOf: (el: Element) => Re
     if (way <= band && way <= off) return { anchor: hit, position: isBefore(r, flow, x, y) ? "before" : "after", line: side(r, flow, !isBefore(r, flow, x, y)) };
     if (off > band) return null;
   }
+  return asideOf(hit, flow, box, flow.across ? end.y : end.x, skip);
+}
+
+/** The row or column needed to go to that side of a part; none when things there go that way already. */
+export const besideNow = (el: Element, side?: "row" | "column") =>
+  side && el.parentElement && flowOf(el.parentElement, (e) => e.getBoundingClientRect()).across !== (side === "row") ? side : undefined;
+
+/** Beside a part across the way things flow. `last`: at its right, or under it in a row. */
+function asideOf(hit: Element, flow: Flow, box: Rect, last: boolean, skip?: Element): Insertion | null {
+  const used = usagesOf(hit);
   // A list makes these, so one can't have a neighbour of its own; and an item stays in its list.
   if (used && isListed(hit)) return null;
   if (skip && skip.getAttribute(POINT_EDIT.attr) === hit.getAttribute(POINT_EDIT.attr) && !used) return null;
-  const style = getComputedStyle(parent);
+  const style = getComputedStyle(hit.parentElement!);
   // Words in a line of text have no row around them.
   if (flow.across && !/flex|grid/.test(style.display)) return null;
-  const last = flow.across ? end.y : end.x;
   const after = flow.across || style.direction !== "rtl" ? last : !last;
   return { anchor: hit, position: after ? "after" : "before", line: edge(box, !flow.across, last), aside: flow.across ? "column" : "row" };
+}
+
+/**
+ * The empty space next to a part that's narrower than what it's in, such as a
+ * button in a form: at its height, that's beside it. Nearer its top or bottom
+ * it's still above or below.
+ */
+function nextToAt(root: Element, x: number, y: number, rectOf: (el: Element) => Rect | null, skip?: Element): Insertion | null {
+  const holder = hitAt(root, x, y, rectOf, skip);
+  if (!holder || LEAF.has(holder.tagName.toUpperCase())) return null;
+  const flow = flowOf(holder, rectOf);
+  if (flow.across) return null;
+  const off = (r: Rect) => Math.max(r.left - x, x - r.left - r.width);
+  const near = Array.from(holder.children)
+    .filter((el) => el !== skip && tagged(el) && !/absolute|fixed/.test(getComputedStyle(el).position))
+    .map((el) => ({ el, r: rectOf(el) }))
+    .filter((k): k is { el: Element; r: Rect } => Boolean(k.r && k.r.width > 0 && y > k.r.top + k.r.height * 0.15 && y < k.r.top + k.r.height * 0.85 && off(k.r) > 0))
+    .sort((a, b) => off(a.r) - off(b.r))[0];
+  if (!near || !sourceOf(near.el) || (fileOf(holder) !== fileOf(near.el) && !usagesOf(near.el))) return null;
+  return asideOf(near.el, flow, near.r, x > near.r.left + near.r.width, skip);
 }
 
 /**
@@ -556,6 +723,13 @@ const sticksOut = (inner: Box, outer: Box) =>
   inner.left < outer.left - 1 || inner.top < outer.top - 1 || inner.right > outer.right + 1 || inner.bottom > outer.bottom + 1;
 const clips = (el: Element) => /hidden|clip|auto|scroll/.test(getComputedStyle(el).overflow);
 
+/** Takes no part in the layout now: what's in a closed `<details>` still has a size, and so does a tooltip waiting to fade in. */
+export const waiting = (el: Element) => {
+  if (el.checkVisibility && !el.checkVisibility()) return true;
+  const { opacity, position } = getComputedStyle(el);
+  return opacity === "0" && /^(?:absolute|fixed)$/.test(position);
+};
+
 /** A short name for an element in a problem: `the button “Read the docs”`. */
 export function nameOf(el: Element): string {
   const tag = el.tagName.toLowerCase();
@@ -569,7 +743,7 @@ export function nameOf(el: Element): string {
           ? "image"
           : tag === "input"
             ? "field"
-            : tag;
+            : kindName(el).toLowerCase();
   const text = (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
   return text ? `the ${kind} “${text.length > 28 ? `${text.slice(0, 27)}…` : text}”` : `the ${kind}`;
 }
@@ -580,7 +754,7 @@ export function nameOf(el: Element): string {
  */
 export function layoutIssues(scope: Element, skip?: Element): Set<string> {
   const els = [scope, ...scope.querySelectorAll(`[${POINT_EDIT.attr}]`)]
-    .filter((el) => el !== skip && !skip?.contains(el) && tagged(el))
+    .filter((el) => el !== skip && !skip?.contains(el) && tagged(el) && !waiting(el))
     .slice(0, 250)
     .map((el) => ({ el, box: boxOf(el) }))
     .filter((x) => visible(x.box));
@@ -676,14 +850,28 @@ function freeStyles(el: Element, container: Element, free: FreePosition): () => 
   const own = el.getAttribute("style");
   const outer = container.getAttribute("style");
   const style = (el as HTMLElement).style;
+  const put = (e: Element, value: string | null) => (value === null ? e.removeAttribute("style") : e.setAttribute("style", value));
+  if (!isAbsolute(free)) {
+    for (const c of free.classes.split(" ")) {
+      // The last distance is the one for a screen as large as this.
+      const m = /(?:^|:)m([tlr])-(?:\[(\d+)px\]|([\d.]+))$/.exec(c);
+      if (m) style[m[1] === "t" ? "marginTop" : m[1] === "l" ? "marginLeft" : "marginRight"] = `${m[2] ?? Number(m[3]) * 4}px`;
+      else if (c === "w-fit") style.width = "fit-content";
+      else if (c === "block" || c === "flex") style.display = c;
+      else if (c.startsWith("self-")) style.alignSelf = CSS_OF[c.slice(5) as "start"];
+      else {
+        if (c !== "ml-auto") style.marginRight = "auto";
+        if (c !== "mr-auto") style.marginLeft = "auto";
+      }
+    }
+    return () => put(el, own);
+  }
   style.position = "absolute";
   for (const c of free.classes.split(" ")) {
     const m = /^(top|right|bottom|left|w)-(?:\[(\d+)px\]|([\d.]+)|(full))$/.exec(c);
     if (m) style.setProperty(m[1] === "w" ? "width" : m[1], m[4] ? "100%" : `${m[2] ?? Number(m[3]) * 4}px`);
   }
   if (free.relative) (container as HTMLElement).style.position = "relative";
-  const put = (e: Element, value: string | null) =>
-    value === null ? e.removeAttribute("style") : e.setAttribute("style", value);
   return () => {
     put(el, own);
     put(container, outer);
@@ -869,15 +1057,13 @@ export function checkBox(
 ) {
   if (!anchor.isConnected) return ["The spot it was dropped on is gone. Try again."];
   const box = document.createElement("div");
-  Object.assign(box.style, { width: `${size.w}px`, height: `${size.h}px`, ...(!free && { maxWidth: "100%" }) });
+  Object.assign(box.style, { width: `${size.w}px`, height: `${size.h}px`, ...(!isAbsolute(free) && { maxWidth: "100%" }) });
   return measureAt(box, anchor, position, scope, name, free, aside, took);
 }
 
 // ── Spacing ───────────────────────────────────────────────────────────────────
 
 const MARGIN = /^-?m[tby]-/;
-export const respace = (classes: string, margins: string) =>
-  [...classes.split(/\s+/).filter((c) => c && !MARGIN.test(c)), ...margins.split(/\s+/).filter(Boolean)].join(" ");
 
 /**
  * The vertical margins an element should have among its new neighbours, so

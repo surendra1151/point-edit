@@ -22,11 +22,16 @@ export default defineConfig({
     baseURL: `http://localhost:${port}`,
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
+    // Most tests work on the cards of one component, with the panel on the left folded. workspace.spec.ts starts as a new person does.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: `http://localhost:${port}`, localStorage: [{ name: "pe:open", value: "components" }, { name: "pe:left", value: "" }] }],
+    },
   },
   projects: [
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside|guides)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside|guides|empty|workspace|newElement)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -147,6 +152,30 @@ export default defineConfig({
       name: "guides",
       testMatch: /guides\.spec\.ts/,
       dependencies: ["beside"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Drops in empty space.
+      name: "empty",
+      testMatch: /empty\.spec\.ts/,
+      dependencies: ["guides"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Dev Mode as someone new gets it.
+      name: "workspace",
+      testMatch: /workspace\.spec\.ts/,
+      dependencies: ["empty"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
+      // Dev Mode as someone new gets it.
+      name: "newElement",
+      testMatch: /newElement\.spec\.ts/,
+      dependencies: ["workspace"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

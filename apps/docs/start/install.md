@@ -16,7 +16,7 @@ This lists the files it would change and changes nothing.
 npx point-edit@beta init
 ```
 
-It shows the same list and asks before it writes. It adds the plugin to your Vite config, adds `<PointEdit />` next to your app, and installs the packages with npm, pnpm, Yarn or Bun, whichever your app uses.
+It shows the same list and asks before it writes. It adds the plugin to your Vite config and turns it on, adds `<PointEdit />` next to your app, and installs the packages with npm, pnpm, Yarn or Bun, whichever your app uses.
 
 ## 3. Start your app
 
@@ -24,7 +24,17 @@ It shows the same list and asks before it writes. It adds the plugin to your Vit
 npm run dev
 ```
 
-Restart the dev server if it was already running. Open the page and press <kbd>Shift</kbd> + <kbd>D</kbd>, or click the **Dev Mode** button in the corner.
+Restart the dev server if it was already running. Click the **Dev Mode** button in the corner of your app, or press <kbd>Shift</kbd> + <kbd>D</kbd>. The terminal shows the address too, such as `http://localhost:5173/?pointedit`.
+
+## Turn it on or off
+
+One setting in your Vite config is the switch:
+
+```ts
+pointEdit({ enabled: true })
+```
+
+Without it, or with `false`, there is no button, no shortcut and nothing added to your pages. `init` sets it to `true` for you.
 
 Next: [make your first edit](/start/first-edit).
 
@@ -75,11 +85,11 @@ import react from "@vitejs/plugin-react";
 import pointEdit from "@point-edit/vite-plugin";
 
 export default defineConfig({
-  plugins: [pointEdit(), react()],
+  plugins: [pointEdit({ enabled: true }), react()],
 });
 ```
 
-It works with `@vitejs/plugin-react` and `@vitejs/plugin-react-swc`.
+It's off until you set `enabled: true`. It works with `@vitejs/plugin-react` and `@vitejs/plugin-react-swc`.
 
 **Add the component:**
 
@@ -118,4 +128,4 @@ Undo the two edits above, then:
 npm uninstall @point-edit/vite-plugin @point-edit/react
 ```
 
-Delete the `.point-edit/` folder too if you don't need its drafts and approvals.
+Delete the `.point-edit/` folder too if you don't need its drafts.

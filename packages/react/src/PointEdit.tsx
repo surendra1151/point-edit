@@ -38,12 +38,25 @@ const PROPERTIES_STYLE_ID = "point-edit-properties";
 const COMMAND_EVENT = "point-edit:command";
 const URL_PARAM = "pointedit";
 
+/** Takes down what the Vite plugin's page script put over the app until Dev Mode was drawn. */
+const ready = () => window.dispatchEvent(new Event("pe:ready"));
+
 type Command = "open" | "close" | "toggle";
 
 const send = (command: Command) => window.dispatchEvent(new CustomEvent<Command>(COMMAND_EVENT, { detail: command }));
 
-/** `?pointedit` in the URL opens Dev Mode on load, handy for sharing a staging link. */
+/** Dev Mode's own address: `?pointedit` on any page opens it, and the same page without it is just the app. */
 const openedByUrl = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has(URL_PARAM);
+
+/** Keeps the address in step with whether Dev Mode is open, so a reload or a shared link shows the same. */
+function markAddress(open: boolean) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.has(URL_PARAM) === open) return;
+  // Not with searchParams: that would rewrite the app's own ones.
+  const rest = url.search.slice(1).split("&").filter((p) => p && p.split("=")[0] !== URL_PARAM);
+  url.search = (open ? [...rest, URL_PARAM] : rest).join("&");
+  window.history.replaceState(window.history.state, "", url);
+}
 
 /**
  * Tailwind v4 relies on @property, which browsers ignore inside shadow roots.
@@ -104,16 +117,19 @@ class Boundary extends Component<{ onDismiss: () => void; children: ReactNode },
   static getDerivedStateFromError(error: unknown) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
+  componentDidCatch() {
+    ready();
+  }
   render() {
     const { error } = this.state;
     if (error === null) return this.props.children;
     return (
       <div
         role="alert"
-        className="fixed bottom-4 left-4 max-w-sm rounded-lg border border-amber-400/40 bg-neutral-950 px-3 py-2 text-xs text-white/80 shadow-lg"
+        className="fixed bottom-4 left-4 max-w-sm rounded-lg border border-white/40 bg-neutral-950 px-3 py-2 text-xs text-white/80 shadow-lg"
         style={{ zIndex: POINT_EDIT.zIndex }}
       >
-        <p className="font-semibold text-amber-300">Dev Mode hit a problem and closed. Your app isn't affected.</p>
+        <p className="font-semibold text-white">Dev Mode hit a problem and closed. Your app isn't affected.</p>
         <p className="mt-1 break-words font-mono text-[11px] text-white/60">{error}</p>
         <button
           type="button"
@@ -148,12 +164,14 @@ function useAccess(enabled: boolean): boolean {
         if (session?.ok) {
           setAccessToken(session.token);
           setAllowed(true);
-        } else
+        } else {
+          ready();
           console.info(
             "Point-and-Edit works only on the computer running the dev server. For others, set network: true in its Vite plugin options and open the link it prints.",
           );
+        }
       })
-      .catch(() => {});
+      .catch(ready);
     return () => {
       live = false;
     };
@@ -177,8 +195,15 @@ export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, en
   const [active, setActive] = useState(() => openedByUrl() || reopensForEdit());
   useEffect(() => {
     // The frame shares what the tab remembers.
-    if (!inPreviewFrame()) rememberOpen(active);
-  }, [active]);
+    if (inPreviewFrame()) return;
+    rememberOpen(active);
+    if (!enabled) return;
+    markAddress(active);
+    if (!active) return;
+    // A router that goes to another page leaves it out.
+    const timer = window.setInterval(() => markAddress(true), 500);
+    return () => window.clearInterval(timer);
+  }, [active, enabled]);
   const mount = useShadowMount(enabled);
   const toggle = useCallback(() => setActive((v) => !v), []);
 
@@ -225,7 +250,7 @@ export function PointEdit({ repoUrl, branch, aiEndpoint, showLauncher = true, en
           onClick={toggle}
           title="Dev Mode (Shift+D): inspect any element"
           aria-label="Open Dev Mode"
-          className="fixed bottom-4 left-4 inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-black/70 px-3 py-1.5 text-xs font-semibold text-amber-300 opacity-70 shadow-lg backdrop-blur transition hover:opacity-100 focus-visible:opacity-100"
+          className="fixed bottom-4 left-4 inline-flex items-center gap-1.5 rounded-full border border-white/40 bg-black/70 px-3 py-1.5 text-xs font-semibold text-white opacity-70 shadow-lg backdrop-blur transition hover:opacity-100 focus-visible:opacity-100"
           style={{ zIndex: POINT_EDIT.zIndex }}
         >
           <MousePointerClick size={14} /> Dev Mode

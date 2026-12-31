@@ -14,7 +14,7 @@ import react from "@vitejs/plugin-react";
 import pointEdit from "@point-edit/vite-plugin";
 
 export default defineConfig({
-  plugins: [pointEdit(), react()],
+  plugins: [pointEdit({ enabled: true }), react()],
 });
 ```
 

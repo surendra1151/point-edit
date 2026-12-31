@@ -1,3 +1,4 @@
+import { BLOCKS } from "../design/kits.js";
 import { NOT_APP, readFacts } from "../design/scan.js";
 import { sharedFiles } from "../design/shared.js";
 import { componentFiles, perFile } from "../graph/graph.js";
@@ -52,16 +53,18 @@ const linesOf = (offers: Offer[], importOf: (name: string, kind: Offer["kind"]) 
     return line ? [`${name}${signature} — ${line}`] : [];
   });
 
+/** Far more than any prompt shows: which ones are is picked afterwards. Stopping sooner loses parts by where they are in the alphabet. */
+const MOST = 4000;
+
 /** Existing components a draft may reuse: exported from the app's own files, and by the shared packages it uses. */
-export function projectComponents(root: string, fromFile: string, limit = 30): string[] {
-  const out: string[] = [];
-  for (const source of componentFiles(root)) {
-    if (out.length >= limit) break;
-    out.push(...linesOf(offersIn(source), (n, kind) => importLine(n, kind, importPath(fromFile, source.file))));
-  }
+export function projectComponents(root: string, fromFile: string, limit = MOST): string[] {
+  const files = componentFiles(root);
+  // Building blocks first, so in a huge project they aren't the ones left out.
+  const rows = [files.filter((f) => BLOCKS.test(f.file)), files.filter((f) => !BLOCKS.test(f.file))].map((some) =>
+    some.flatMap((source) => linesOf(offersIn(source), (n, kind) => importLine(n, kind, importPath(fromFile, source.file)))));
   const shared = sharedFiles(root).flatMap((s) => NOT_APP.test(s.file) ? [] : linesOf(offersOf(s.file, s.code), (n, kind) => {
     const from = kind === "named" ? s.from.get(n) : undefined;
     return from && importLine(n, "named", from);
   }));
-  return [...out.slice(0, limit), ...shared.slice(0, limit)];
+  return [...rows.flat().slice(0, limit), ...shared.slice(0, limit)];
 }

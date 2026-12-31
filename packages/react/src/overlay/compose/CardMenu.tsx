@@ -38,7 +38,7 @@ type Props = {
   onClose: () => void;
 };
 
-const field = "mt-0.5 w-full rounded-md border border-white/15 bg-neutral-900 px-1.5 py-1 text-xs text-white";
+const field = "mt-0.5 w-full rounded-lg pe-field px-1.5 py-1 text-xs text-white";
 
 export default function CardMenu({ label, at, actions, components, targets, places, onChoose, onNew, onDelete, onClose }: Props) {
   const [action, setAction] = useState(actions[0]);
@@ -84,7 +84,7 @@ export default function CardMenu({ label, at, actions, components, targets, plac
         e.stopPropagation();
         onClose();
       }}
-      className="absolute w-[270px] rounded-xl border border-white/15 bg-neutral-950/95 p-3 text-xs text-white shadow-2xl backdrop-blur"
+      className="absolute w-[270px] rounded-2xl pe-panel p-3 text-xs text-white"
       style={{
         left: Math.max(8, Math.min(at.x, window.innerWidth - 290)),
         top: Math.max(8, Math.min(at.y, window.innerHeight - 330)),
@@ -104,7 +104,7 @@ export default function CardMenu({ label, at, actions, components, targets, plac
             type="button"
             aria-pressed={action === a}
             onClick={() => setAction(a)}
-            className={`rounded-md px-2 py-1 font-semibold ${action === a ? "bg-amber-400 text-black" : "bg-white/10 hover:bg-white/15"}`}
+            className={`rounded-md px-2 py-1 font-semibold ${action === a ? "bg-white text-black" : "bg-white/10 hover:bg-white/15"}`}
           >
             {TITLE[a]}
           </button>
@@ -169,7 +169,7 @@ export default function CardMenu({ label, at, actions, components, targets, plac
           type="button"
           disabled={!picked || (action !== "replace" && !spot)}
           onClick={() => onChoose({ action, key: picked.key, position: spot ?? "after", request: request.trim() || undefined })}
-          className="rounded-md bg-amber-400 px-2.5 py-1 font-semibold text-black hover:bg-amber-300 disabled:opacity-50"
+          className="rounded-md bg-white px-2.5 py-1 font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
         >
           {action === "add" && picked && !picked.draft ? "Add a copy" : SUBMIT[action]}
         </button>

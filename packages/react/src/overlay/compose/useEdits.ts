@@ -1,10 +1,11 @@
 import { isElement, pageDocument } from "../../inspect/page";
+import { draftTitle, MOVED_ON } from "@point-edit/core";
 import { useEffect, useRef, useState } from "react";
 import type { AppScreens, ComposeEnd, ComposeResponse, Draft, GroupLayout, ListItem, PartEdit, PlacePosition, SettingValue, WordsFound } from "@point-edit/core";
 import { POINT_EDIT, can, runtimeConfig } from "../../config";
 import { awaitWrite, lastWrite, redoLastWrite, redraw, rememberWrite, undoLastWrite } from "../undoStack";
 import { postCode } from "../CodeChangeCard";
-import { draftIdOf, draftRoots, instancesOf, listedIn, queryTagged, sourceOf } from "../../inspect/componentInfo";
+import { draftIdOf, draftRoots, instancesOf, isAllOf, listedIn, queryTagged, sourceOf } from "../../inspect/componentInfo";
 import { drawnBy } from "../../inspect/notes";
 import { findWords } from "../../patch/words";
 import { ask, pageBroke } from "../editing";
@@ -12,7 +13,7 @@ import { nameOf, taggedAt, usagesOf } from "./elements";
 import { freeHolder } from "./free";
 import { groupLayout } from "./layers";
 import { sizedOf, type Resize } from "./resize";
-import { between, ownClasses, sameAs, showAt, sizesOf, typical, valueAt, type Size } from "./sizes";
+import { between, ownClasses, sameAs, showAt, sizesOf, isOff, switchTo, typical, valueAt, type Size } from "./sizes";
 import type { Deletion } from "./DeleteDialog";
 
 /** The classes an element should have, from those it has. */
@@ -24,6 +25,30 @@ export type Restyle = (own: string[]) => { classes: string[] } | { why: string }
  * is confirmed first.
  */
 
+
+/** What a switch does to an element before its code is written, and which click that was for. */
+const early = new WeakMap<HTMLElement, { by: object; value: string; priority: string }>();
+/** Shows or hides them in the page at once; call the answer when the code does it. */
+function showEarly(els: Element[], display: string) {
+  const by = {};
+  const styled = els.filter((e): e is HTMLElement => "style" in e);
+  for (const el of styled) {
+    const { value, priority } = early.get(el) ?? { value: el.style.getPropertyValue("display"), priority: el.style.getPropertyPriority("display") };
+    early.set(el, { by, value, priority });
+    el.style.setProperty("display", display, "important");
+  }
+  return () => {
+    for (const el of styled) {
+      const was = early.get(el);
+      // A later click has its own end.
+      if (was?.by !== by) continue;
+      early.delete(el);
+      if (was.value) el.style.setProperty("display", was.value, was.priority);
+      else el.style.removeProperty("display");
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+    }
+  };
+}
 
 /** Once the page shows the new code its tags are right again; until then another edit could hit the wrong line. */
 function nextUpdate(el: Element) {
@@ -43,6 +68,15 @@ function nextUpdate(el: Element) {
   };
 }
 
+/** How long a slow page gets to show an earlier write before the next one is given up. */
+const CATCH_UP = 12_000;
+/** Turned away because the page still shows the code from before an earlier write: nothing was written, so it's asked again. */
+const tooEarly = async (r: { ok: boolean; error?: string }, until: number) => {
+  if (r.ok || r.error !== MOVED_ON || Date.now() > until) return false;
+  await new Promise((done) => setTimeout(done, 250));
+  return true;
+};
+
 /**
  * Finds an element again after the page redrew it: React makes new ones when
  * something is added before them, and all of a component's when it gets state.
@@ -58,12 +92,15 @@ export function refind(el: Element, words = true, classes = true): () => Element
   const then = alike();
   const nth = then.indexOf(el);
   return () => {
-    if (el.isConnected) return el;
+    // One that's still there can be another part by now: React turns the first button into the second when they trade places.
+    if (el.isConnected && look(el) === mine) return el;
     const now = alike();
-    return nth >= 0 && now.length === then.length ? now[nth] : null;
+    if (nth >= 0 && now.length === then.length) return now[nth];
+    return el.isConnected ? el : null;
   };
 }
 
+type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
 type Options = {
   endOf: (el: Element) => ComposeEnd | null;
   componentRoot: (el: Element) => Element;
@@ -105,6 +142,8 @@ export type Drop = {
   review: (plan: Plan) => void;
   /** What's wrong with the layout now, measured on the page. */
   after?: () => Promise<string[]>;
+  /** Written, and the page shows it. */
+  placed?: () => void | Promise<void>;
   /** Whatever came of it. */
   settled: () => void;
 };
@@ -132,6 +171,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       .then(job)
       .catch((err: unknown) => say(err instanceof Error ? err.message : String(err)))
       .then(() => setVersion((v) => v + 1));
+    return queue.current;
   };
   const show = (draft: Draft | undefined) => {
     if (draft) upsert(draft);
@@ -190,14 +230,18 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     const find = refind(at);
     enqueue(async () => {
       try {
-        const anchor = find();
-        if (!anchor) return say("That spot was just redrawn. Drop it again.");
+        const until = Date.now() + CATCH_UP;
         const hadPage = queryTagged().length > 0;
-        const updated = begin(anchor);
-        const r = await d.plan(anchor);
-        if (!r.ok) {
+        let r: ComposeResponse;
+        let updated: ReturnType<typeof begin>;
+        for (;;) {
+          const anchor = find();
+          if (!anchor) return say("That spot was just redrawn. Drop it again.");
+          updated = begin(anchor);
+          r = await d.plan(anchor);
+          if (r.ok) break;
           await updated(false);
-          return say(r.error);
+          if (!(await tooEarly(r, until))) return say(r.error);
         }
         let applyId = "applyId" in r ? r.applyId : undefined;
         let endpoint = runtimeConfig().composeEndpoint ?? "";
@@ -234,6 +278,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
           watch(applyId!, hadPage);
         }
         await updated(true);
+        void d.placed?.();
         const moved = r.action === "plan" ? await d.after?.() : undefined;
         if (moved?.length && lastWrite()?.applyId === applyId) {
           const warned = `${message} Look at the layout: ${moved.slice(0, 2).join("; ")}.`;
@@ -246,10 +291,10 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     });
   };
 
-  /** The list item a part is, or with `inside` is in, as the server finds it. */
+  /** The list item a part is, also when it's all there is in one (the link of a menu item), or with `inside` is in, as the server finds it. */
   const itemOf = (el: Element, inside = false): ListItem | undefined => {
     const listed = listedIn(el);
-    if (!listed || (!inside && listed.root !== el)) return undefined;
+    if (!listed || (!inside && !isAllOf(listed.root, el))) return undefined;
     const at = endOf(listed.root);
     return at ? { at, index: listed.index, key: listed.key } : undefined;
   };
@@ -265,14 +310,27 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     inside?: boolean;
   };
   /** `edit` can wait for its turn to say what it is: a place may have moved by then. */
-  const run = (...edit: Parameters<typeof write>) => enqueue(() => write(...edit));
+  const run = (el: Element, ...edit: Tail<Parameters<typeof write>>) => {
+    // The change before it can have it drawn anew, with other classes. A draft takes a moment for that.
+    const again = refind(el, true, false);
+    return enqueue(async () => {
+      let part = again();
+      for (let i = 0; !part && i < 15; i++) {
+        await new Promise((r) => setTimeout(r, 60));
+        part = again();
+      }
+      return write(el.isConnected ? el : (part ?? el), ...edit);
+    });
+  };
   const write = async (
     el: Element,
     given: PartEdit | (() => PartEdit | null),
     what: string,
     note: (copies: number) => string,
-    { more = [], then, after, inside }: Extra = {},
-  ) => {
+    extra: Extra = {},
+    until = Date.now() + CATCH_UP,
+  ): Promise<void> => {
+      const { more = [], then, after, inside } = extra;
       if (![el, ...more].every((e) => e.isConnected)) return say("That part was just redrawn. Select it again.");
       const end = endOf(el);
       const also = more.map((e) => {
@@ -305,6 +363,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       });
       if (!r.ok || r.action !== "save") {
         await updated(false);
+        if (!r.ok && (await tooEarly(r, until))) return write(again() ?? el, given, what, note, extra, until);
         if (!r.ok && r.reason === "error" && r.applyId) remember(r.applyId, what);
         if (!r.ok && r.reason === "error" && edit.do === "text" && !r.applyId) {
           const words = await findWords(el, edit.from);
@@ -355,7 +414,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
   /** Classes worked out from the ones it has by then, so quick changes add up, also when the page drew it anew in between. */
   const restyle = (el: Element, make: Restyle, what: string, note: (copies: number) => string) => {
     const find = refind(el, true, false);
-    enqueue(async () => {
+    return enqueue(async () => {
       const now = find();
       if (!now) return say("That part was just redrawn. Select it again.");
       const own = ownClasses(now);
@@ -402,13 +461,13 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       });
     });
 
-  const deleteDraft = (draft: Pick<Draft, "id" | "name">) =>
+  const deleteDraft = (draft: Pick<Draft, "id" | "name" | "element" | "saved">) =>
     enqueue(async () => {
       const r = await ask({ action: "part", target: { draftId: draft.id }, edit: { do: "delete" } });
       if (!r.ok || r.action !== "draft-deleted") return say(r.ok ? "Unexpected answer from the dev server." : r.error);
       onDraftGone(draft.id);
-      remember(r.applyId, `delete the draft ${draft.name}`);
-      const message = `Deleted the draft ${draft.name}.`;
+      remember(r.applyId, `${draft.saved ? "take out" : "delete the draft"} ${draftTitle(draft)}`);
+      const message = draft.saved ? `Took ${draft.saved.name} out of Add.` : `Deleted the draft ${draftTitle(draft)}.`;
       say(message);
       setUndoable(message);
     });
@@ -426,15 +485,15 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     undo: () => (settling.current && !lastWrite() ? say("Nothing to undo.") : enqueue(async () => void (await undoNow()))),
     redo: () => enqueue(async () => void (await undoNow(true))),
     drop,
-    removeDraft: (draft: Pick<Draft, "id" | "name">) =>
+    removeDraft: (draft: Pick<Draft, "id" | "name" | "element" | "saved">) =>
       enqueue(async () => {
         const target = { draftId: draft.id };
         // Refused deletes say why straight away, before anything is asked.
         const look = await ask({ action: "part", target, edit: { do: "delete", look: true } });
         if (!look.ok) return say(look.error);
         onConfirm({
-          name: `the draft ${draft.name}`,
-          text: "This deletes the draft and its file in .point-edit/drafts.",
+          name: draft.saved ? `${draft.saved.name} from Add` : `the draft ${draftTitle(draft)}`,
+          text: draft.saved ? `The component stays in your project (${draft.saved.file}), and wherever it's used.` : "This deletes the draft and its file in .point-edit/drafts.",
           onDelete: () => deleteDraft(draft),
         });
       }),
@@ -528,6 +587,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       run(el, { do: "text", from, to }, "change the text", (n) => `Changed the text.${everywhere(n, "it changed")}`),
     setting: (part: Element, name: string, value: SettingValue | null) =>
       run(part, { do: "setting", name, value }, `set ${name}`, (n) => `${value === null ? `Took ${name} away` : `Set ${name} to ${JSON.stringify(value)}`}.${everywhere(n, "it changed")}`),
+    options: (part: Element, now: string[], options: { from?: number; text: string }[]) =>
+      run(part, { do: "options", now, options }, "change the options", (n) => `Changed the options.${everywhere(n, "it changed")}`),
     /** What it does, when it shows, and the values behind both. */
     act: (part: Element, edit: PartEdit, what: string, done: string, inside: boolean, sure?: { name: string; text: string }) => {
       const go = () => run(part, edit, what, (n) => `${done}.${everywhere(n, "it changed")}`, { inside });
@@ -562,6 +623,27 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
             ? `The ${name} is hidden on every size now. It's still in Layers.${everywhere(n, "it's hidden")}`
             : `${verb} on ${size.name}: the ${name}.${shown ? "" : " It's still in Layers."}${everywhere(n, `it's ${verb.toLowerCase()}`)}`,
       );
+    },
+    /** Off hides it on every size; on brings it back as it was. Done once the page shows it. */
+    switchTo: async (part: Element, on: boolean, size: Size | undefined, screens: AppScreens) => {
+      const name = label(part);
+      const then = switchTo(ownClasses(part), on, size, screens);
+      const width = part.ownerDocument.defaultView?.innerWidth ?? 0;
+      const id = part.getAttribute(POINT_EDIT.attr);
+      const find = refind(part, true, false);
+      const done = "classes" in then ? showEarly(id ? instancesOf(id) : [part], on ? (valueAt(then.classes, "display", width, screens) ?? "revert") : "none") : () => {};
+      await restyle(
+        part,
+        (own) => switchTo(own, on, size, screens),
+        `${on ? "show" : "hide"} the ${name}`,
+        (n) => `${on ? "Shown" : "Hidden"}: the ${name}.${on ? "" : " Click its eye in Layers to bring it back."}${everywhere(n, `it's ${on ? "shown" : "hidden"}`)}`,
+      );
+      // A slow page shows the new code a little later.
+      for (const until = Date.now() + 2000; Date.now() < until; await new Promise((r) => setTimeout(r, 50))) {
+        const now = find();
+        if (!now || isOff(now, size, screens) !== on) break;
+      }
+      done();
     },
     /** One size gets the width and height another has. */
     sameSize: (part: Element, size: Size, as: Size, screens: AppScreens) => {

@@ -3,7 +3,7 @@ import { reuseRule } from "../code/reuse.js";
 import { projectKits } from "../design/kits.js";
 import { findWrapper } from "../design/wrapper.js";
 import { projectGraph, type NodeId, type ProjectGraph } from "../graph/graph.js";
-import { assemble, pickComponents, readUi, stylingRule } from "./brief.js";
+import { assemble, LOOK_FIRST, pickComponents, readUi, stylingRule } from "./brief.js";
 import { projectComponents } from "./catalog.js";
 import { dataText, pagesText } from "./data.js";
 import { kitComponents } from "./kitParts.js";
@@ -13,7 +13,7 @@ export function projectParts(root: string, sample: string, topic: string) {
   const ui = readUi(root);
   const kit = kitComponents(root, ui, topic);
   const kits = ui.kits.map((k) => k.name);
-  return { ui, kits, others: kit.others, catalog: [...projectComponents(root, sample, 300), ...kit.lines], theme: findWrapper(root, kits) };
+  return { ui, kits, others: kit.others, catalog: [...projectComponents(root, sample), ...kit.lines], theme: findWrapper(root, kits) };
 }
 
 export const themeText = ({ theme, file }: { theme: string; file?: string }) =>
@@ -84,7 +84,7 @@ export function changeKnowledge(root: string, spots: CodeSpot[], request: string
       { tag: "connections", keep: 3, text: placesOf(root, spots) },
       { tag: "data_and_state", keep: 2.5, text: dataText(root, spots[0].file, request) },
       { tag: "pages", keep: 2.2, text: pagesText(root, request) },
-      { tag: "components_to_reuse", keep: 2, text: [...reusable, parts.others].filter(Boolean).join("\n") },
+      { tag: "components_to_reuse", keep: 2, text: reusable.length || parts.others ? [LOOK_FIRST, ...reusable, parts.others].filter(Boolean).join("\n") : "" },
       { tag: "theme", keep: 1, text: themeText(parts.theme) },
     ], max).text,
   };

@@ -156,7 +156,7 @@ test("list items change, move, are added and deleted in the data, with a warning
 async function pickRow(page: Page) {
   await page.getByRole("textbox", { name: "Find a layer" }).or(page.getByRole("searchbox", { name: "Find a layer" })).fill("Comet");
   await expect(layer(page, /Comet/)).toHaveCount(1);
-  await layer(page, /^div/).last().click();
+  await layer(page, /^(?:Box|Row|Grid|Column)/).last().click();
 }
 
 test("a part is repeated as a list, whose items then have values of their own", async ({ page }) => {
@@ -196,9 +196,10 @@ test("a list item dragged past others moves in the data", async ({ page }) => {
   await page.mouse.up();
   await expect.poll(order, saved).toEqual(["p95 latency", "Requests", "Error rate", "Deploys"]);
   await expect(status(page)).toContainText("Moved the item in STATS");
-  // And one step at a time, from the toolbar.
+  // And one step at a time, with the keyboard.
   await expect(page.locator('main [aria-label="Key numbers"] > div').first()).toContainText("p95 latency", saved);
-  await toolbar(page).getByRole("button", { name: /later|after|right|down/i }).first().click();
+  await expect(layer(page, /^StatCard/).first()).toHaveAttribute("aria-selected", "true", saved);
+  await page.locator("body").press("Alt+ArrowDown");
   await expect.poll(order, saved).toEqual(["Requests", "p95 latency", "Error rate", "Deploys"]);
   await undo(page);
   await expect.poll(order, saved).toEqual(["p95 latency", "Requests", "Error rate", "Deploys"]);

@@ -28,13 +28,13 @@ export default function PreviewCard({ change, options, showingBefore, onKeep, on
     <section
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       aria-label="AI preview"
-      className="fixed bottom-[124px] left-1/2 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-amber-400/40 bg-neutral-950/95 p-3 text-white shadow-2xl backdrop-blur"
+      className="fixed bottom-[124px] left-1/2 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl pe-panel p-3 text-white"
       style={{ zIndex: POINT_EDIT.zIndex + 2 }}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-sm font-semibold">
-            <Sparkles size={14} className="shrink-0 text-amber-300" />
+            <Sparkles size={14} className="shrink-0 text-white" />
             <span className="truncate">{patch.summary}</span>
           </p>
           <p className="mt-0.5 truncate text-[11px] text-white/50">
@@ -43,7 +43,7 @@ export default function PreviewCard({ change, options, showingBefore, onKeep, on
           </p>
         </div>
         <span
-          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${showingBefore ? "bg-white/10 text-white/70" : "bg-amber-400 text-black"}`}
+          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${showingBefore ? "bg-white/10 text-white/70" : "bg-white text-black"}`}
         >
           {showingBefore ? "Before" : "After"}
         </span>
@@ -54,7 +54,7 @@ export default function PreviewCard({ change, options, showingBefore, onKeep, on
           {ops.map((op, i) => (
             <code
               key={`${op}-${i}`}
-              className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${op.startsWith("−") ? "bg-red-500/15 text-red-200" : op.startsWith("+") ? "bg-emerald-500/15 text-emerald-200" : "bg-sky-500/15 text-sky-200"}`}
+              className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${op.startsWith("−") ? "bg-red-500/15 text-red-200" : op.startsWith("+") ? "bg-white/15 text-white" : "bg-white/15 text-white/80"}`}
             >
               {op}
             </code>
@@ -80,7 +80,7 @@ export default function PreviewCard({ change, options, showingBefore, onKeep, on
         <button
           type="button"
           onClick={onKeep}
-          className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-2.5 py-1 font-semibold text-black hover:bg-amber-300"
+          className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-semibold text-black hover:bg-neutral-200"
         >
           <Check size={13} /> Keep <Key>K</Key>
         </button>

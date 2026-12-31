@@ -37,6 +37,17 @@ describe("the side of a part", () => {
     expect(drop(96, 20)).toBe("after a");
     expect(drop(112, 20)).toBe("before b");
   });
+  it("in the empty space next to a narrow part, at its height, it's beside that", () => {
+    show(el("button", "a", "0 0 100 40") + el("button", "b", "150 60 100 40"));
+    expect(drop(380, 20)).toBe("row after a");
+    expect(drop(380, 80)).toBe("row after b");
+    expect(drop(20, 80)).toBe("row before b");
+    // Near its top or bottom, and between the two, it stays in the stack.
+    expect(drop(380, 38)).toBe("before b");
+    expect(drop(380, 50)).toBe("before b");
+    show(ROW, "display:flex");
+    expect(drop(380, 20)).toBe("after b");
+  });
   it("goes by what's seen where text runs right to left", () => {
     show(STACK, "direction:rtl");
     expect(drop(395, 20)).toBe("row before a");

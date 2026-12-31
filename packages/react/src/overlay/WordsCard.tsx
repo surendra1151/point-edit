@@ -64,14 +64,14 @@ export default function WordsCard({ found, typed, onClose, onWritten }: Props) {
     onWritten(`Changed the text in ${r.files.length === 1 ? r.files[0] : files(r.files.length)}.`, squash(text));
   };
 
-  const field = "w-full resize-none rounded-md border border-white/15 bg-black/40 px-2 py-1.5 text-white outline-none [field-sizing:content] focus:border-amber-300";
+  const field = "w-full resize-none rounded-md border border-white/15 bg-black/40 px-2 py-1.5 text-white outline-none [field-sizing:content] focus:border-white";
   return (
     <Dialog title={entry.language ? "Change this text in its language file" : "Change this text in its file"} border="border-white/15" onClose={onClose}>
       <div id="pe-dialog-text" className="mt-2 space-y-2 text-white/75">
         <label className="block space-y-1">
           <span className="flex flex-wrap justify-between gap-x-2">
             <span className="font-semibold text-white">{entry.language ?? "Shown now"}</span>
-            <code className="break-all font-mono text-[11px] text-amber-200">{entry.file}</code>
+            <code className="break-all font-mono text-[11px] text-white">{entry.file}</code>
           </span>
           <span className="block text-white/60 line-through">{entry.value}</span>
           <textarea data-first="" aria-label={`${entry.language ?? "New"} text`} dir="auto" rows={1} value={text} disabled={busy !== null} onChange={(e) => setText(e.target.value)} className={field} />
@@ -93,10 +93,10 @@ export default function WordsCard({ found, typed, onClose, onWritten }: Props) {
                 </button>
               )}
             </div>
-            <div className="max-h-56 space-y-1.5 overflow-y-auto">
+            <div className="max-h-56 space-y-1.5 overflow-y-auto [scrollbar-color:#ffffff40_transparent]">
               {others.map((o, i) => (
                 <label key={`${o.file} ${o.path.join(".")}`} className="grid grid-cols-[96px_1fr] items-start gap-2">
-                  <span className={`pt-1.5 ${squash(rest[i]) === squash(o.value) ? "" : "font-semibold text-amber-200"}`} title={o.file}>
+                  <span className={`pt-1.5 ${squash(rest[i]) === squash(o.value) ? "" : "font-semibold text-white"}`} title={o.file}>
                     {nameOf(o)}
                   </span>
                   <textarea dir="auto" rows={1} value={rest[i]} disabled={busy !== null} onChange={(e) => setRest((now) => now.map((t, j) => (j === i ? e.target.value : t)))} className={field} />
@@ -112,7 +112,7 @@ export default function WordsCard({ found, typed, onClose, onWritten }: Props) {
         <button type="button" onClick={onClose} className={`${dialogButton} text-white/70 hover:bg-white/10`}>
           Cancel
         </button>
-        <button type="button" disabled={busy !== null || !changes.length || Boolean(wrong)} onClick={() => void write()} className={`${dialogButton} bg-amber-400 text-black hover:bg-amber-300 disabled:opacity-50`}>
+        <button type="button" disabled={busy !== null || !changes.length || Boolean(wrong)} onClick={() => void write()} className={`${dialogButton} bg-white text-black hover:bg-neutral-200 disabled:opacity-50`}>
           {busy === "write" ? "Writing…" : `Write to ${files(count || 1)}`}
         </button>
       </div>

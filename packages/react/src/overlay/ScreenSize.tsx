@@ -237,7 +237,7 @@ export function SizeSwitch({ screen }: { screen: Screen }) {
               e.stopPropagation();
               setTyped(null);
             }}
-            className="ml-1 w-11 rounded border border-white/15 bg-neutral-900 px-1 py-0.5 text-center font-mono text-[11px] text-white"
+            className="ml-1 w-11 rounded-lg pe-field px-1 py-0.5 text-center font-mono text-[11px] text-white"
           />
           {points.length > 0 && (
             <select
@@ -245,7 +245,7 @@ export function SizeSwitch({ screen }: { screen: Screen }) {
               title="The widths where your app's own styles change"
               value={now}
               onChange={(e) => pick(widthIn(layouts[Number(e.target.value)]))}
-              className="mx-1 max-w-28 rounded border border-white/15 bg-neutral-900 px-1 py-0.5 text-[11px] text-white"
+              className="mx-1 max-w-28 rounded-lg pe-field px-1 py-0.5 text-[11px] text-white"
             >
               {layouts.map((l, i) => (
                 <option key={l.from} value={i}>

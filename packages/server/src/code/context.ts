@@ -2,7 +2,9 @@ import { relevant } from "./retrieve.js";
 import fs from "node:fs";
 import path from "node:path";
 import { componentFiles } from "../graph/graph.js";
-import { EXAMPLE_MARKERS, OWN_PARTS, patternFor } from "./patterns.js";
+import { partsFor, patternsFor } from "./patterns.js";
+import { importLine, importPath } from "../compose/place.js";
+import { senderOf } from "./sender.js";
 
 /**
  * What the AI should know about this project before it writes code: the
@@ -217,20 +219,30 @@ export function gatherCodeContext(root: string, absoluteFile: string, request: s
   used.push("package.json");
 
   // 4. A built-in pattern, and the same pattern already in this codebase.
-  const pattern = patternFor(request);
-  const mine = pattern && OWN_PARTS[pattern.name] ? (catalog?.() ?? []).filter((line) => OWN_PARTS[pattern.name].test(line.split("(")[0])).slice(0, 2) : [];
-  if (pattern && mine.length) {
-    const names = mine.map((line) => `${line.split("(")[0]} (${line.slice(line.indexOf(" — ") + 3)})`);
-    sections.push(`${pattern.name}: use the project's ${names.join(" or ")}${mine.length > 1 ? ", whichever fits the request" : ""}. It works with the parts that belong to it. Don't write a new one.`);
-    used.push(`the project's ${mine[0].split("(")[0]}`);
-  } else if (pattern) {
+  const lines = catalog?.() ?? [];
+  const lineOf = new Map(lines.map((line) => [line.split("(")[0], line]));
+  const own = new Set<string>();
+  let shown = false;
+  for (const pattern of patternsFor(request)) {
+    // A card or a badge is written well without help, and which one to use is in the list of components.
+    if (!pattern.guide) continue;
+    const mine = partsFor(pattern, [...lineOf.keys()]).slice(0, 2);
+    if (mine.length) {
+      const names = mine.map((name) => `${name} (${lineOf.get(name)!.split(" — ").slice(1).join(" — ")})`);
+      sections.push(`${pattern.name}: use the project's ${names.join(" or ")}${mine.length > 1 ? ", whichever fits the request" : ""}. It works with the parts that belong to it. Don't write a new one.${pattern.sent ? mine.map((name) => senderOf(root, name, lineOf.get(name)!, (file, fn) => importLine(fn, "named", importPath(path.relative(root, absoluteFile).split(path.sep).join("/"), file)))).find(Boolean) ?? "" : ""}`);
+      if (!own.size) used.push(`the project's ${mine[0]}`);
+      for (const name of mine) own.add(name);
+      continue;
+    }
+    // One guide: more of them compete with each other and with the request.
+    if (shown) continue;
+    shown = true;
     sections.push(`Pattern to follow: ${pattern.name}\n${pattern.guide}`);
     used.push(`${pattern.name} pattern`);
-    const marker = EXAMPLE_MARKERS[pattern.name];
     const skipped = path.relative(root, absoluteFile).split(path.sep).join("/");
-    const example = marker
+    const example = pattern.marker
       ? componentFiles(root)
-          .filter((f) => f.file !== skipped && marker.test(f.code))
+          .filter((f) => f.file !== skipped && pattern.marker!.test(f.code))
           .sort((a, b) => a.code.length - b.code.length)[0]
       : undefined;
     if (example) {
@@ -240,5 +252,5 @@ export function gatherCodeContext(root: string, absoluteFile: string, request: s
     }
   }
 
-  return { text: sections.join("\n\n"), rules, used, packages: names, ...(mine.length && { own: mine.map((line) => line.split("(")[0]).join(" ") }) };
+  return { text: sections.join("\n\n"), rules, used, packages: names, ...(own.size && { own: [...own].join(" ") }) };
 }

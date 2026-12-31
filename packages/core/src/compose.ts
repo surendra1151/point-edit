@@ -41,13 +41,17 @@ export type ComposeEnd =
 
 /** Elements you can drop into a component from the canvas palette. */
 export const ELEMENT_KINDS = [
-  ...["heading", "text", "button", "link", "input", "image", "badge", "divider", "list", "box"] as const,
+  ...["heading", "text", "button", "link", "input", "select", "image", "badge", "divider", "list", "box"] as const,
   // Layout blocks: empty, for other things to go in.
   ...["row", "column", "grid", "section"] as const,
+  // Several elements that work together.
+  ...["card", "accordion", "tabs", "modal", "tooltip"] as const,
 ] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
 export type LayoutKind = Extract<ElementKind, "row" | "column" | "grid" | "section">;
 export const isLayoutKind = (kind: string): kind is LayoutKind => /^(?:row|column|grid|section)$/.test(kind);
+export type BlockKind = Extract<ElementKind, "card" | "accordion" | "tabs" | "modal" | "tooltip">;
+export const isBlockKind = (kind: string): kind is BlockKind => /^(?:card|accordion|tabs|modal|tooltip)$/.test(kind);
 /** Holds the name a person gave a layer. */
 export const LAYER_ATTR = "data-layer";
 
@@ -55,7 +59,20 @@ export const LAYER_ATTR = "data-layer";
  * A new element. `className` is copied from a similar element on the page when
  * there is one (so it matches), else Tailwind defaults; `tag` picks a heading level.
  */
-export type ElementSpec = { kind: ElementKind; tag?: string; className?: string; text?: string };
+export type ElementSpec = { kind: ElementKind; tag?: string; className?: string; /** For a dropdown its options, one on each line. */ text?: string };
+/** A look without where it's hidden: that belongs to the one it's copied from. What only turns it on again goes too. */
+export const withoutHiding = (classes: string) => {
+  const own = classes.split(/\s+/).filter(Boolean);
+  const off = own.includes("hidden");
+  return own.filter((c) => !/^(?:[\w-]+:)*(?:hidden|invisible)$/.test(c) && !(off && /^(?:max-)?[\w-]+:(?:block|inline|inline-block)$/.test(c))).join(" ");
+};
+/** A field's look on a dropdown: without the room for an icon beside its text, and what only a field has. */
+export const asDropdown = (classes: string) => {
+  const own = classes.split(/\s+/).filter((c) => c && !/^(?:[\w-]+:)*(?:placeholder|file|selection)[:-]/.test(c));
+  const [left, right] = ["pl-", "pr-"].map((side) => own.find((c) => c.startsWith(side)));
+  if (!left || !right) return own.join(" ");
+  return own.flatMap((c) => (c === left ? [] : c === right ? [`px-${right.slice(3)}`] : [c])).join(" ");
+};
 
 export type PlacePosition = "before" | "after" | "inside-start" | "inside-end";
 export type WireBehaviour = "toggle" | "dialog";
@@ -68,6 +85,10 @@ export type Draft = {
   file: string;
   description: string;
   summary: string;
+  /** It's one element, such as a button: added to a page, its own code goes there, not a component. "part": whatever was described. */
+  element?: ElementKind | "part";
+  /** Saved as a component of the project: the draft is one use of it, to add more. `was` is the draft before, for when the file goes again. */
+  saved?: { name: string; file: string; className: boolean; was: { name: string; file: string; code: string } };
   code: string;
   /** URL the dev server serves the live preview from: the draft's file in `.point-edit/drafts/`, never your source. */
   previewUrl: string;
@@ -87,6 +108,12 @@ export type Draft = {
   needsReview?: string[];
   /** Names the code that was approved: once it changes, the draft is in review again. */
   approvedCode?: string;
+};
+
+/** What a draft is called: an element by plain words, such as "New button 2", a component by its name. */
+export const draftTitle = ({ name: own, element, saved }: Pick<Draft, "name" | "element" | "saved">) => {
+  const name = saved?.name ?? own;
+  return element ? name[0] + name.slice(1).replace(/([a-z])(?=[A-Z\d])|([A-Z])(?=[A-Z][a-z])/g, "$1$2 ").toLowerCase() : name;
 };
 
 export const DRAFT_STATUSES = ["draft", "review", "approved"] as const;
@@ -167,13 +194,22 @@ export type ComposeRequest =
   | { action: "share"; draftId: string; look?: boolean }
   /** Write a draft (and drafts inside it) as new files without linking it anywhere. */
   | { action: "create"; draftId: string }
+  /** Saves an element's draft as a component `name`. With `everywhere`, what it was added as before becomes that component too. */
+  | { action: "reusable"; draftId: string; name: string; everywhere?: boolean }
+  /** Where in the project an element's draft was added. */
+  | { action: "copies"; draftId: string }
   /**
    * With `free` (here and below), the target is the container and the new part
    * sits at a distance from its borders instead of in the layout's flow.
    * With `aside`, the target gets a container of its own first, laid out like
    * that, so the new part can go to its side.
    */
-  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition; free?: FreePosition; aside?: GroupLayout }
+  | { action: "place"; source: ComposeEnd; target: ComposeEnd; position: PlacePosition; free?: FreePosition; aside?: GroupLayout; /** For an element: the margins it gets there. */ spacing?: string }
+  /**
+   * A draft of one element: a plain one, like `from` (its code, without what
+   * it does), or, with `request`, as the AI writes it. Your files don't change.
+   */
+  | { action: "new-element"; element: ElementSpec; from?: ComposeEnd; near?: string; request?: string; /** What it is, is in the request. */ any?: boolean }
   /** An empty component to build by dropping elements into it; no AI. */
   | { action: "blank"; name: string; near?: string }
   /**
@@ -188,6 +224,8 @@ export type ComposeRequest =
       free?: FreePosition;
       aside?: GroupLayout;
       request?: string;
+      /** With `request`: what it is, is in there, not in `element`. */
+      any?: boolean;
       /** How the overlay names the target, for the summary, e.g. `button “Read the docs”`. */
       label?: string;
     }
@@ -244,9 +282,10 @@ export type ComposeRequest =
 export type ComposeResponse =
   /** `step` is null when the AI asks something; `replies` are answers to offer. */
   | { ok: true; action: "chat"; say: string; replies: string[]; step: ComposeStep | null }
-  | { ok: true; action: "draft" | "revise" | "blank"; draft: Draft }
+  | { ok: true; action: "draft" | "revise" | "blank" | "new-element"; draft: Draft }
   | { ok: true; action: "list"; drafts: Draft[] }
   | { ok: true; action: "discard" }
+  | { ok: true; action: "copies"; files: { file: string; count: number }[] }
   /** One for each target: why not, or null when they can go there. */
   | { ok: true; action: "reach"; why: (string | null)[] }
   | { ok: true; action: "share"; share: ShareInfo; draft: Draft }

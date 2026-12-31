@@ -345,7 +345,7 @@ export function readFacts(file: string, text: string): Facts | null {
 }
 
 export type Scan = {
-  components: (Omit<DesignComponent, "approved"> & { hash: string })[];
+  components: (DesignComponent & { hash: string })[];
   styles: DesignStyle[];
 };
 

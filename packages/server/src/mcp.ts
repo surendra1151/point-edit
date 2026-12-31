@@ -20,11 +20,11 @@ Follow each change's scope: "all instances" means edit the component; "only this
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 
 export function createMcpServer(hub: AgentHub, version = "0.1.0", inspect?: () => DesignSystem | Promise<DesignSystem>): McpServer {
-  const server = new McpServer({ name: "point-edit", version }, { instructions: INSTRUCTIONS + (inspect ? " Inspect get_design_system and find_reusable_components before editing. Prefer approved tokens, elements and project components. Validate only the requested scope." : "") });
+  const server = new McpServer({ name: "point-edit", version }, { instructions: INSTRUCTIONS + (inspect ? " Inspect get_design_system and find_reusable_components before editing. Prefer the tokens, elements and components the project already uses most. Validate only the requested scope." : "") });
 
   if (inspect) {
     const tools = {
-      get_design_system: "List discovered design tokens, values and approval status.",
+      get_design_system: "List discovered design tokens, their values and usage counts, most used first.",
       find_reusable_components: "Find project components, required props, export names and usage counts.",
     };
     for (const [name, description] of Object.entries(tools)) {
@@ -34,10 +34,9 @@ export function createMcpServer(hub: AgentHub, version = "0.1.0", inspect?: () =
         annotations: { readOnlyHint: true },
       }, async ({ query, offset = 0 }) => {
         const system = await inspect();
-        const rows = name === "get_design_system" ? system.styles.map(({ kind, name, value, count, approved }) =>
-            ({ kind, name, value, count, approved: !!approved && !approved.changed }))
-          : system.components.map(({ name, file, line, required, exported, count, approved }) =>
-            ({ name, file, line, required, exported, count, approved: !!approved && !approved.changed }));
+        const rows = name === "get_design_system" ? system.styles.map(({ kind, name, value, count }) => ({ kind, name, value, count }))
+          : system.components.map(({ name, file, line, required, exported, count }) => ({ name, file, line, required, exported, count }));
+        rows.sort((a, b) => b.count - a.count);
         const hits = query ? rows.filter(row => JSON.stringify(row).toLowerCase().includes(query.toLowerCase())) : rows;
         return text(JSON.stringify({ total: hits.length, offset, items: hits.slice(offset, offset + 50) }));
       });
