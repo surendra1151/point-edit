@@ -16,7 +16,7 @@ const STEPS: { done: PointEditEventType[]; title: string; how: string }[] = [
   {
     done: ["diagnose"],
     title: "Ask why it looks wrong",
-    how: 'Open Diagnose, or ask "why is this overflowing?" on a recent deploy\'s file path.',
+    how: 'Open Problems, or ask "why is this overflowing?" on a recent deploy\'s file path.',
   },
   {
     done: ["preview"],
@@ -27,7 +27,7 @@ const STEPS: { done: PointEditEventType[]; title: string; how: string }[] = [
   {
     done: ["apply", "send"],
     title: "Apply to code, or hand it off",
-    how: "Changes tab: Apply to code shows the diff first; or Send to editor / agent.",
+    how: "Changes, at the top right: Apply to code shows the diff first; or Send to editor / agent.",
   },
   {
     done: ["verified"],

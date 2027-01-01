@@ -36,7 +36,32 @@ export function spoken(value: string | undefined): string {
   return own ? `${own[1]} px` : v;
 }
 
-export default function SizesPanel({ el, sized, screens, here, only, onOnly, onShow, onSame, locked }: Props) {
+/** Whether what's changed below it is for every screen or the one looked at. */
+export function SizeScope({ here, only, onOnly, locked }: Pick<Props, "only" | "onOnly" | "locked"> & { here: Size }) {
+  return (
+    <div className="flex items-center gap-2 border-t border-white/10 px-4 py-2.5">
+      <span className="w-20 shrink-0 text-xs text-white/70">Applies to</span>
+      <div role="radiogroup" aria-label="Where a change applies" className="flex min-w-0 flex-1 rounded-md bg-white/5 p-0.5 text-[11px]">
+        {[false, true].map((one) => (
+          <button
+            key={String(one)}
+            type="button"
+            role="radio"
+            aria-checked={only === one}
+            disabled={Boolean(locked)}
+            title={one ? `At ${widths(here)}` : "On every screen"}
+            onClick={() => onOnly(one)}
+            className={`flex-1 rounded px-2 py-1 disabled:opacity-50 ${only === one ? "bg-white/15 font-semibold text-white" : "text-white/55 hover:text-white"}`}
+          >
+            {one ? `Only ${here.name}` : "All sizes"}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function SizesPanel({ el, sized, screens, onShow, onSame, locked }: Omit<Props, "here" | "only" | "onOnly">) {
   const sizes = sizesOf(screens);
   const why = screens.why ?? (sizes.length ? undefined : "Your app's Tailwind has no widths of the kind that tell a phone, a tablet and a desktop apart.");
   if (why)
@@ -55,27 +80,6 @@ export default function SizesPanel({ el, sized, screens, here, only, onOnly, onS
   return (
     <section aria-label="Screen sizes" className="border-t border-white/10 px-4 py-3">
       <h3 className={heading}>Screen sizes</h3>
-      {here && (
-        <>
-          <p className="mb-1 text-xs text-white/70">A new size or layout is for</p>
-          <div role="radiogroup" aria-label="Where a new size applies" className="mb-3 flex rounded-md bg-white/5 p-0.5 text-[11px]">
-            {[false, true].map((one) => (
-              <button
-                key={String(one)}
-                type="button"
-                role="radio"
-                aria-checked={only === one}
-                disabled={Boolean(locked)}
-                title={one ? `At ${widths(here)}` : "On every screen"}
-                onClick={() => onOnly(one)}
-                className={`flex-1 rounded px-2 py-1 disabled:opacity-50 ${only === one ? "bg-white/15 font-semibold text-white" : "text-white/55 hover:text-white"}`}
-              >
-                {one ? `Only ${here.name}` : "All sizes"}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
       <p className="mb-1 text-xs text-white/70">Show on</p>
       <div role="group" aria-label="Show on" className="flex gap-1">
         {sizes.map((s) => {

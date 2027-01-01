@@ -30,7 +30,7 @@ A change is made for **every** size, except the two below. The label beside the 
 
 ## Change one size only
 
-Select a part and look for **Screen sizes** in the inspector. It goes by your app's own Tailwind breakpoints. With Tailwind's standard ones:
+Select a part and look for **Applies to** in the **Design** tab. It goes by your app's own Tailwind breakpoints. With Tailwind's standard ones:
 
 | Size | Width | Saved as, for example |
 | --- | --- | --- |
@@ -46,9 +46,9 @@ Select a part and look for **Screen sizes** in the inspector. It goes by your ap
 
 The other sizes stay exactly as they were. The panel lists the size on each screen, and **Same as Desktop** takes a difference away again. When a part already differs by size, **Only** is chosen for you. **All sizes** replaces the differences.
 
-### Spacing, text and arrangement
+### Everything else in Design
 
-The same choice counts for the [Layout](/guides/edit-parts#layout) section: padding, margin, gap, text size, alignment, rows and columns. A value that already differs by size changes for the size you're looking at, and says so. Choose **All sizes** to make it the same everywhere.
+The same choice counts for the whole [Design](/guides/edit-parts#design) tab: colors, text size, border, corners, spacing, rows and columns. A value that already differs by size changes for the size you're looking at, and says so. Choose **All sizes** to make it the same everywhere.
 
 ### Show or hide
 
@@ -65,7 +65,7 @@ A hidden part is only not shown. Its code still runs, and its text is still in t
 - **Without Tailwind** these controls are off. Use the code editor, or ask the AI with `/code`. Tailwind has to be 3.2 or newer.
 - **Classes worked out in code**, such as `className={wide ? "p-4" : "p-2"}`, aren't touched. You're told why.
 - **Shared code** changes everywhere it's used, as with every edit. The message says in how many places.
-- **Words and colors** always change for all sizes.
+- **Words** always change for all sizes, and so does replacing a gradient with a color.
 
 The size is kept in the tab when the page reloads. **Preview** always has your window's width.
 

@@ -275,8 +275,8 @@ export default function PointEditOverlay({ onExit }: Props) {
       return;
     }
     setDockClosed(false);
-    // Something new starts on Inspect; Diagnose and Code stay, for looking at one part after another.
-    setTab((now) => (now === "diagnose" || now === "code" ? now : "inspect"));
+    // Something new starts on the first tab; the others stay, for looking at one part after another.
+    setTab((now) => (now === "changes" || now === "history" ? "inspect" : now));
     const group = opts.group && opts.group.includes(el) ? opts.group : groupOf(el);
     const next: Selection = { el, group, scope: opts.scope ?? "instance" };
     setSelection(next);
@@ -847,7 +847,7 @@ export default function PointEditOverlay({ onExit }: Props) {
         return;
       }
       const reason = top.detail.split(/(?<=\.)\s/)[0];
-      const more = issues.length > 1 ? ` ${issues.length - 1} more in Diagnose.` : "";
+      const more = issues.length > 1 ? ` ${issues.length - 1} more in Problems.` : "";
       notify(`${top.title}. ${reason}${more}`, true);
     },
     [notify],
@@ -1566,6 +1566,7 @@ export default function PointEditOverlay({ onExit }: Props) {
           onChat={setChat}
           chatSlot={chatSlot}
           settingsSlot={settingsSlot}
+          behavior={tab === "behavior"}
           widenSlot={widenSlot}
           onWords={openWords}
           onSay={(text) => voiceRef.current && say(text)}

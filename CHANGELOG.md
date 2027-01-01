@@ -4,6 +4,10 @@ The CLI and four `@point-edit/*` packages share one version number. While it sta
 
 ## Unreleased
 
+- **A new Design tab.** On the canvas the inspector now has **Design**, **Behavior** and **Code**. Design has a part's text, color, size, weight, background, border, corners, shadow, width, height and spacing in one place, starting with your app's own colors. No AI, and for all screen sizes or only one. It needs Tailwind.
+- **Copy style and Paste style.** Give one button the look of another, also on hover. Two uses of the same component copy their settings instead, such as the variant.
+- **Problems shows only when there is one.** It replaces the Diagnose tab; `/diagnose` still works. **Changes** and **History** are now one button at the top of the inspector.
+- **A typed width or height is kept exactly.** Dragging still goes by your theme's steps.
 - **Every component counts, also in a large set.** With more than about 300 names, those late in the alphabet, such as Tabs and Tooltip, were never offered to the AI or the chat. A part made of others that isn't used yet, such as a pagination, was left out too.
 - **Fixed: good drafts were refused at random in projects with their own font files.** A blocked font or picture counted as "Render failed or timed out", so the AI went on fixing what wasn't broken.
 - **Notifications use your library.** The AI now also knows which function shows one, not only where they appear.

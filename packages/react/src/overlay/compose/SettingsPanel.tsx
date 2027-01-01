@@ -10,8 +10,6 @@ import { ask } from "../editing";
  */
 
 type Props = {
-  /** What it says, for a part that can\'t be typed on because it\'s closed: a dialog, an answer in an accordion. */
-  words?: { text: string; onChange: (text: string) => void };
   target: ComposeEnd;
   item?: ListItem;
   /** Goes up with every change, to read them again. */
@@ -236,7 +234,7 @@ function Options({ of, first, disabled, onChange }: { of: string[] | { why: stri
   );
 }
 
-function WordField({ text: now, label, disabled, onChange }: { text: string; label: string; disabled: boolean; onChange: (text: string) => void }) {
+export function WordField({ text: now, label, disabled, onChange }: { text: string; label: string; disabled: boolean; onChange: (text: string) => void }) {
   const [text, setText] = useState(now);
   useEffect(() => setText(now), [now]);
   const dropped = useRef(false);
@@ -264,7 +262,7 @@ function WordField({ text: now, label, disabled, onChange }: { text: string; lab
   );
 }
 
-export default function SettingsPanel({ words, target, item, version, locked, onSetting, onOptions, onField, onItem }: Props) {
+export default function SettingsPanel({ target, item, version, locked, onSetting, onOptions, onField, onItem }: Props) {
   const [found, setFound] = useState<PartSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [everywhere, setEverywhere] = useState(false);
@@ -293,21 +291,13 @@ export default function SettingsPanel({ words, target, item, version, locked, on
         <p className="text-xs text-white/60">{error}</p>
       </section>
     );
-  const text = words && (
-    <section aria-label="Text" className="border-t border-white/10 px-4 py-3">
-      <h3 className={heading}>Text</h3>
-      <WordField text={words.text} label="Text" disabled={Boolean(locked)} onChange={words.onChange} />
-      <p className="mt-1.5 text-[11px] text-white/55">It's closed now, so change its words here.</p>
-    </section>
-  );
-  if (!found) return text ?? null;
+  if (!found) return null;
   const off = Boolean(locked);
   const { of, settings, places, item: made, why, options } = found;
   const component = !/^[a-z]/.test(of);
-  if (!settings.length && !made && !why && !options && !component) return text ?? null;
+  if (!settings.length && !made && !why && !options && !component) return null;
   return (
     <>
-      {text}
       {(made || why) && (
         <section aria-label="List item" className="border-t border-white/10 px-4 py-3">
           <div className="flex items-start justify-between gap-2">

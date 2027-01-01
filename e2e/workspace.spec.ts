@@ -513,7 +513,7 @@ test("screen sizes are for the page, and not for one part by itself", async ({ p
   await expect(picture(page)).toBeVisible(saved);
   await expect(sizes).toHaveCount(0);
   await expect(dock(page)).toContainText("Save changes");
-  await expect(dock(page)).toContainText("Layout", saved);
+  await expect(dock(page)).toContainText("Size and spacing", saved);
   await expect(dock(page).getByRole("region", { name: "Screen sizes" })).toHaveCount(0);
   await expect(page.locator("iframe[data-pe-frame]")).toHaveCount(0);
   await page.getByRole("tab", { name: "Page", exact: true }).click();

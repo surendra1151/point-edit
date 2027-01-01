@@ -6,7 +6,7 @@ import { between, ownClasses, setFor, STANDARD, type Prop, type Size } from "./s
 
 export type Resize = { w?: number; h?: number; add: string[]; remove: string[]; label: string; /** Why this can't be written. */ why?: string };
 /** The app's named widths, and the one size a change is for; none when it's for all. */
-export type For = { screens: AppScreens; only?: Size };
+export type For = { screens: AppScreens; only?: Size; /** It was typed, so it's that and not the nearest step; Infinity is all the room there is. */ exact?: boolean };
 
 /** What gets the size: a freely placed component's wrapper, else the part itself. */
 export const sizedOf = (el: Element) => freeHolder(el);
@@ -25,7 +25,7 @@ export function edgesOf(el: Element): { x: "left" | "right"; y: "top" | "bottom"
 }
 
 /** The size nearest to `want` (in the page's own pixels) that Tailwind's scale has, or all of the container's width. */
-export function resizeTo(el: Element, want: { w?: number; h?: number }, { screens, only }: For = { screens: STANDARD }): Resize {
+export function resizeTo(el: Element, want: { w?: number; h?: number }, { screens, only, exact }: For = { screens: STANDARD }): Resize {
   const target = sizedOf(el);
   const style = getComputedStyle(target);
   const parent = target.parentElement;
@@ -44,13 +44,13 @@ export function resizeTo(el: Element, want: { w?: number; h?: number }, { screen
   for (const side of ["w", "h"] as const) {
     const wanted = want[side];
     if (wanted === undefined) continue;
-    let size = Math.max(4, snap(wanted));
-    let cls = spaceClass(side, size);
+    let size = exact ? Math.max(1, Math.round(wanted)) : Math.max(4, snap(wanted));
+    let cls = exact && size !== snap(size) ? `${side}-[${size}px]` : spaceClass(side, size);
     if (side === "w" && parent && around) {
       const inset = style.position === "absolute" ? 0 : px(around.paddingLeft) + px(around.paddingRight);
       const room = parent.clientWidth - inset;
-      if (room > 0 && wanted >= room - 6) {
-        size = room;
+      if (exact ? wanted === Infinity : room > 0 && wanted >= room - 6) {
+        size = Math.max(room, 0);
         cls = "w-full";
       }
     }

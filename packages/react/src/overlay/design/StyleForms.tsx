@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import { STYLE_NAME, STYLE_NAME_RULE, type DesignChange, type DesignStyle, type StyleKind } from "@point-edit/core";
 import { runtimeConfig } from "../../config";
 import { Dialog, dialogButton } from "../compose/Dialog";
+import { toHex } from "../toHex";
 import { label, writtenAs } from "./items";
 
 /** Small forms that say what to change. Each one ends in the review card, never in a write. */
@@ -19,15 +20,6 @@ const EXAMPLE: Record<StyleKind, [name: string, value: string]> = {
   radius: ["card", "0.75rem"],
 };
 export const TITLE: Record<StyleKind, string> = { color: "color", text: "text size", weight: "font weight", font: "font", spacing: "spacing", radius: "corner" };
-
-/** `#rrggbb` for the color picker, which knows nothing else. */
-function toHex(color: string): string {
-  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  if (!ctx) return "#000000";
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, 1, 1);
-  return `#${[...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
-}
 
 type FormProps = { go: string; danger?: boolean; ready?: boolean; change: () => DesignChange; onChange: OnChange; onCancel: () => void; children: ReactNode };
 
@@ -77,7 +69,7 @@ export function ValueField({ kind, value, onValue }: { kind: StyleKind; value: s
           <input
             type="color"
             aria-label="Pick a color"
-            value={toHex(value || EXAMPLE.color[1])}
+            value={toHex(value || EXAMPLE.color[1]) ?? "#000000"}
             onChange={(e) => onValue(e.target.value)}
             className="mt-1 h-8 w-10 shrink-0 cursor-pointer rounded border border-white/20 bg-transparent"
           />

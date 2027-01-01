@@ -118,7 +118,7 @@ test("text that changed everywhere can change in only one place", async ({ page 
   });
   const screen = (await full.locator("[data-screen]").boundingBox())!;
   await page.mouse.dblclick(screen.x + at.x * screen.width, screen.y + at.y * screen.height);
-  await page.getByRole("textbox", { name: "Text" }).fill("Read it now");
+  await full.getByRole("textbox", { name: "Text" }).fill("Read it now");
   await page.keyboard.press("Enter");
   await expect.poll(() => read(NOTICE), saved).toContain("Read it now");
   await expect(status(page)).toContainText("in all 2 places");

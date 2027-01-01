@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from "vitest";
 import { edgesOf, resizeTo } from "../src/overlay/compose/resize";
+import { STANDARD } from "../src/overlay/compose/sizes";
 
 afterEach(() => void (document.body.innerHTML = ""));
 
@@ -10,6 +11,17 @@ function part(html: string, room = 600) {
   Object.defineProperty(box, "clientWidth", { value: room });
   return box.firstElementChild!;
 }
+
+it("keeps a typed size as it is, and fills the room only when that's asked", () => {
+  const el = part('<p style="display:block" class="w-40 h-6" data-pe-id="a.tsx:2:1:A"></p>');
+  const typed = (want: { w?: number; h?: number }) => resizeTo(el, want, { screens: STANDARD, exact: true });
+  expect(typed({ w: 200 })).toMatchObject({ add: ["w-[200px]"], remove: ["w-40"], w: 200 });
+  expect(typed({ w: 192 })).toMatchObject({ add: ["w-48"] });
+  expect(typed({ h: 3 })).toMatchObject({ add: ["h-[3px]"], remove: ["h-6"] });
+  // A drag to 598 of 600 is all of it; a typed one isn't.
+  expect(typed({ w: 598 })).toMatchObject({ add: ["w-[598px]"] });
+  expect(typed({ w: Infinity })).toMatchObject({ add: ["w-full"] });
+});
 
 it("snaps to the scale and replaces the old size", () => {
   const el = part('<p style="display:block" class="w-full p-2 h-6" data-pe-id="a.tsx:2:1:A"></p>');

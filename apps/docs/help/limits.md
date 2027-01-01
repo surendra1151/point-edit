@@ -23,13 +23,14 @@ Point-and-Edit is in beta. This is what it can't do yet.
 
 ## Screen sizes
 
-- Words and colors change at every width. Sizes, layout and what shows can differ.
+- Words change at every width. Colors, sizes, layout and what shows can differ.
+- The **Design** tab needs Tailwind. Without it, use the code editor or ask the AI.
 - It's the right width in your own browser, not a real phone. See [Screen sizes](/guides/screen-sizes#good-to-know).
 
 ## Known bugs
 
 - After you resize a part, its canvas preview may not show the new size until you open it again. The code is right.
-- Diagnose doesn't report plain CSS padding that overrides Tailwind's `px-` and `py-` classes.
+- The Problems tab doesn't report plain CSS padding that overrides Tailwind's `px-` and `py-` classes.
 
 ## New components
 

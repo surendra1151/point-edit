@@ -126,10 +126,19 @@ test("on the canvas it opens the same review", async ({ page }) => {
   });
   const s = (await screen.boundingBox())!;
   await page.mouse.dblclick(s.x + at.x * s.width, s.y + at.y * s.height);
-  await expect(field(page)).toHaveValue("Your basket");
-  await field(page).fill("My basket");
-  await field(page).press("Enter");
+  // On the page itself; the inspector has them too.
+  const typed = page.getByRole("region", { name: "Basket, full size" }).getByRole("textbox", { name: "Text", exact: true });
+  await expect(typed).toHaveValue("Your basket");
+  await typed.fill("My basket");
+  await typed.press("Enter");
   await card(page).getByRole("button", { name: "Write to 1 file" }).click();
   await expect(page.locator("#basket h1").first()).toHaveText("My basket", { timeout: 15_000 });
   expect(read("en")).toBe(original.en.replace("Your basket", "My basket"));
+
+  const words = page.getByRole("dialog", { name: "Point and Edit inspector" }).getByRole("textbox", { name: "Text", exact: true });
+  await expect(words).toHaveValue("My basket", { timeout: 15_000 });
+  await words.fill("The basket");
+  await words.press("Enter");
+  await card(page).getByRole("button", { name: "Write to 1 file" }).click();
+  await expect.poll(() => read("en"), { timeout: 15_000 }).toBe(original.en.replace("Your basket", "The basket"));
 });

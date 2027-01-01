@@ -124,9 +124,10 @@ export function Widen({ part }: { part: Part }) {
 
 /** Between two of them, to drag. Twice clicked, all three are their usual size. */
 export function Divider({ side, x, top, height }: { side: "left" | "right"; x: number; top: number; height: number }) {
-  const panels = useContext(PanelsContext)!;
+  const panels = useContext(PanelsContext);
   const from = useRef<{ x: number; width: number } | null>(null);
   const way = side === "left" ? 1 : -1;
+  if (!panels) return null;
   return (
     <div
       role="separator"

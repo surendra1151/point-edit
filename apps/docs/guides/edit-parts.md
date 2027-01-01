@@ -10,13 +10,13 @@ Each edit is checked and then saved to your file. Use **Undo** or <kbd>Cmd</kbd>
 | --- | --- |
 | **Change text** | Double-click the words. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels. |
 | **Resize** | Drag an edge or corner. Sizes follow the Tailwind scale. |
-| **Change spacing, text size or arrangement** | Use [Layout](#layout) in the inspector. |
+| **Change spacing, text size or arrangement** | Use [Layout](#design) in the inspector. |
 | **Duplicate** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>D</kbd>. The copy goes right after it. |
 | **Delete** | <kbd>Delete</kbd> or <kbd>Backspace</kbd>. It asks first. |
 | **Rearrange** | Drag what's selected to its new place, or drag it in [Layers](/guides/canvas#layers). With **Move** on, anything can be dragged. Opened by itself, such as a button from **Elements**, a part has nowhere to go, so **Move** is off. Drag it anyway and press **Move it on the page** to go there with it selected. |
 | **Change a setting** | Use [Settings](#settings) in the inspector. |
-| **Make it do something** | Use [Actions](#actions) in the inspector. |
-| **Show your app's data** | Use [Connect data](#connect-data) in the inspector. |
+| **Make it do something** | Use [Actions](#actions) in the **Behavior** tab. |
+| **Show your app's data** | Use [Connect data](#connect-data) in the **Behavior** tab. |
 | **Send a form** | Use [Forms](#forms) in the inspector. |
 | **Group** | <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>G</kbd>. Add <kbd>Shift</kbd> to ungroup. |
 
@@ -35,7 +35,7 @@ It works with JSON, JavaScript and TypeScript language files, whichever translat
 
 ## Settings
 
-Select a component. The **Inspect** tab lists its settings, read from its own types: menus for choices, checkboxes, text and numbers. This works for your own components and for a library's. Plain elements list their own, such as a link's address or a field's placeholder.
+Select a component on the canvas. The **Design** tab lists its settings, read from its own types: menus for choices, checkboxes, text and numbers. This works for your own components and for a library's. Pictures and fields list theirs there too, such as a placeholder. For other plain elements they're at the end of **Behavior**, such as a link's address.
 
 - **Only this one** changes the place you selected. **All N places** changes every use in your project, and opens a review when that's several files.
 - The arrow next to a setting takes it away, so the default counts again.
@@ -53,25 +53,36 @@ Text written inside a component changes in every place that uses it. The message
 
 Resizing and layout changes still apply to every place, because they're in the component's own code.
 
-## Layout
+## Design
 
-Select a part. **Layout** in the inspector shows what fits it:
+Select a part on the canvas. The **Design** tab shows what fits it:
 
-| Control | For |
+| Section | What you can change |
 | --- | --- |
-| **Padding, Margin** | Any part. One value for left and right and one for top and bottom, or one for each side. |
-| **Arrange** | Rows and columns: switch between the two. |
-| **Columns** | Grids: how many. |
-| **Align items, Gap** | Rows, columns and grids. |
-| **Text size** | Parts with their own words. |
-| **Align text** | Parts with words in them. |
+| **What it says** | Its text. |
+| **Text** | Color, size, weight and alignment. |
+| **Background and border** | Background, border, corners and shadow. Set all sides at once or each by itself. |
+| **Size and spacing** | Width, height, padding and margin. A width can be a number, fill the room, or fit what's in it. |
+| **What's in it** | For rows, columns and grids: direction, columns, alignment and gap. |
+
+**Colors** start with the ones in your app. **More colors** has the rest of your theme, and you can type or pick any other.
 
 The menus list your own theme's steps, with their size in pixels. Changes are saved as normal Tailwind classes, for every screen size or [only one](/guides/screen-sizes#change-one-size-only).
 
 - **"Not set here"** means the value comes from somewhere else, such as a stylesheet or the box around it.
+- **Something else sets it too:** the change is in your code, but another style wins, such as one written on the element itself.
 - **Space from the box around it:** when that box spaces its parts, with `space-y-4` for example, you can select it from there.
 - **A library's components** don't have this section. Use their [Settings](#settings).
 - **Without Tailwind**, or when the classes are worked out in code, use the code editor or ask the AI with `/code`.
+
+### Copy a style to another part
+
+1. Select the part that looks right and press **Copy style**.
+2. Select the other one and press **Paste style**.
+
+It takes the colors, type, padding, border, corners and shadow, also those for hover. Its words, size, margin and place stay. For two uses of the same component, such as two of your `<Button>`s, its settings are copied instead: the variant and the size.
+
+The keys are <kbd>Alt</kbd>+<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>V</kbd>. The style stays copied when you go to another page.
 
 ## Lists
 
@@ -85,7 +96,7 @@ A list that comes from a server, or that code sorts or filters, can't be changed
 
 ## Actions
 
-Select a button, a link, a field or a form and press **Add an action** in the inspector. Pick what happens when it's clicked, changed or submitted:
+Select a button, a link, a field or a form and press **Add an action** in the **Behavior** tab. Pick what happens when it's clicked, changed or submitted:
 
 | Action | What you pick |
 | --- | --- |
@@ -115,7 +126,7 @@ Formulas and actions with several conditions aren't built here. Ask the AI for t
 
 ## Connect data
 
-Select a list, or a part with a text or picture in it, and press **Connect data** in the inspector. It fills the part from what your app has already:
+Select a list, or a part with a text or picture in it, and press **Connect data** in the **Behavior** tab. It fills the part from what your app has already:
 
 | Source | Example |
 | --- | --- |

@@ -61,7 +61,7 @@ const planFor = (summary: string, file = "src/components/Welcome.tsx") => ({
 async function diagnose(page: Page, target: Locator) {
   await pick(target);
   await dock(page)
-    .getByRole("tab", { name: /Diagnose/ })
+    .getByRole("tab", { name: /Problems/ })
     .click();
 }
 
@@ -176,7 +176,7 @@ test.describe("CSS Detective", () => {
         await page.getByRole("heading", { name: "Recent deploys" }).scrollIntoViewIfNeeded();
         await target.dispatchEvent("click");
         await dock(page)
-          .getByRole("tab", { name: /Diagnose/ })
+          .getByRole("tab", { name: /Problems/ })
           .click();
       } else await diagnose(page, target);
       await expect(findings(page)).toContainText(title);
@@ -185,7 +185,10 @@ test.describe("CSS Detective", () => {
 
   test("a clean element passes every check", async ({ page }) => {
     await open(page);
-    await diagnose(page, page.getByRole("heading", { name: "Projects", exact: true }));
+    await pick(page.getByRole("heading", { name: "Projects", exact: true }));
+    await expect(dock(page).getByRole("tab", { name: /Problems/ })).toHaveCount(0);
+    await page.getByRole("combobox", { name: "Command bar" }).fill("/diagnose");
+    await page.keyboard.press("Enter");
     await expect(dock(page)).toContainText("Nothing looks wrong with this element.");
   });
 
@@ -205,7 +208,7 @@ test.describe("CSS Detective", () => {
     await page.keyboard.press("k");
     await expect(preview).toHaveCount(0);
     await dock(page)
-      .getByRole("tab", { name: /Changes/ })
+      .getByRole("button", { name: /^Changes/ })
       .click();
     await dock(page).getByRole("button", { name: "Undo" }).click();
     await expect(item).not.toHaveClass(/min-w-0/);
@@ -293,7 +296,7 @@ test.describe("AI preview", () => {
     await offer.getByRole("button", { name: "Update all" }).click();
     await expect(settings).toHaveClass(/underline/);
     await expect(offer).toHaveCount(0);
-    await expect(dock(page).getByRole("tab", { name: /Changes/ })).toContainText("2");
+    await expect(dock(page).getByRole("button", { name: /^Changes/ })).toContainText("2");
   });
 
   test("a request styling can't do warns, then shows the AI's code change for review before writing", async ({ page }) => {
@@ -407,7 +410,7 @@ test.describe("Freeze, canvas and voice", () => {
     await bar.fill("why is this overflowing?");
     await bar.press("Enter");
     await expect(page.getByRole("status")).toContainText("instead of truncating");
-    await expect(dock(page).getByRole("tab", { name: /Diagnose/ })).toHaveAttribute("aria-selected", "true");
+    await expect(dock(page).getByRole("tab", { name: /Problems/ })).toHaveAttribute("aria-selected", "true");
   });
 
   test("the AI is not asked to change what a canvas draws", async ({ page }) => {
