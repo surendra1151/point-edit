@@ -39,10 +39,14 @@ jobs:
       - run: npm run docs:pages
       - run: node scripts/onboarding.mjs --pages
 
-  # Beside `check`: one after the other they came close to its time limit.
+  # Beside `check`, and in two parts: one after the other they went over the time limit.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,10 +57,12 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: node scripts/e2e.mjs --retries=0
+        env:
+          PE_TEST_PART: ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-traces
+          name: playwright-traces-${{ matrix.part }}
           path: test-results/
           retention-days: 7
 

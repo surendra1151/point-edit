@@ -1,5 +1,5 @@
 import path from "node:path";
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type Project } from "@playwright/test";
 
 const fixture = process.env.PE_TEST_APP;
 if (!fixture) throw new Error("Use npm run test:e2e to create an isolated playground.");
@@ -10,6 +10,17 @@ const port = Number(process.env.PE_TEST_PORT ?? 5181);
 const DEVICES = { chromium: "Desktop Chrome", firefox: "Desktop Firefox", webkit: "Desktop Safari" } as const;
 const device = devices[DEVICES[(process.env.E2E_BROWSER ?? "chromium") as keyof typeof DEVICES]];
 if (!device) throw new Error("E2E_BROWSER is chromium, firefox or webkit.");
+
+/** CI runs the groups as two jobs side by side: PE_TEST_PART=1 for those before SECOND, 2 for the rest. */
+const SECOND = "actions";
+const inPart = (projects: Project[]) => {
+  const part = process.env.PE_TEST_PART;
+  if (!part) return projects;
+  if (part !== "1" && part !== "2") throw new Error("PE_TEST_PART is 1 or 2.");
+  const at = projects.findIndex((p) => p.name === SECOND);
+  // The first of the second part has nothing to wait for.
+  return part === "1" ? projects.slice(0, at) : projects.slice(at).map((p, i) => (i ? p : { ...p, dependencies: [] }));
+};
 
 export default defineConfig({
   testDir: "e2e",
@@ -28,7 +39,7 @@ export default defineConfig({
       origins: [{ origin: `http://localhost:${port}`, localStorage: [{ name: "pe:open", value: "components" }, { name: "pe:left", value: "" }] }],
     },
   },
-  projects: [
+  projects: inPart([
     {
       name: "main",
       testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside|guides|empty|workspace|newElement)\.spec\.ts/,
@@ -179,7 +190,7 @@ export default defineConfig({
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
-  ],
+  ]),
   webServer: {
     cwd: fixture,
     command: `node ../../node_modules/vite/bin/vite.js --port ${port} --strictPort`,
