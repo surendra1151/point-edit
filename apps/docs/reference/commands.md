@@ -27,7 +27,7 @@ Press <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + <kbd>K</kbd>, then type `/` to see them.
 
 | Command | What it does |
 | --- | --- |
-| `/changes` | Opens the Changes tab |
+| `/changes` | Opens Changes |
 | `/apply` | [Writes](/guides/review-and-undo) kept changes, after you see the diff |
 | `/send` | Sends kept changes to your editor |
 | `/agent <request>` | Sends a request to a [coding agent](/ai/agents) |

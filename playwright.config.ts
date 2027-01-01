@@ -42,7 +42,7 @@ export default defineConfig({
   projects: inPart([
     {
       name: "main",
-      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|beside|guides|empty|workspace|newElement)\.spec\.ts/,
+      testIgnore: /(apply|edit|parts|drops|layers|settings|actions|connect|kit|pages|words|sizes|layout|design|beside|guides|empty|workspace|newElement)\.spec\.ts/,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
@@ -151,10 +151,18 @@ export default defineConfig({
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },
     {
+      // And to color, border, corners and size, and whole styles.
+      name: "design",
+      testMatch: /design\.spec\.ts/,
+      dependencies: ["layout"],
+      fullyParallel: false,
+      use: { ...device, viewport: { width: 1280, height: 800 } },
+    },
+    {
       // Drops that make a new row or column.
       name: "beside",
       testMatch: /beside\.spec\.ts/,
-      dependencies: ["layout"],
+      dependencies: ["design"],
       fullyParallel: false,
       use: { ...device, viewport: { width: 1280, height: 800 } },
     },

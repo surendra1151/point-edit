@@ -76,12 +76,13 @@ test("selecting a copy the app draws on hover keeps the original selected, with 
   await expect(page.locator("#copy")).toBeVisible();
   await page.mouse.click(b.x + 20, b.y + b.height / 2);
   await expect(dock(page)).toBeVisible();
-  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  // The mouse leaves it.
+  await dock(page).getByRole("tab", { name: "Code" }).click();
   await expect(page.locator("#copy")).toHaveCount(0);
   // Longer than the check that drops a selection whose element is gone.
   await page.waitForTimeout(800);
   await expect(dock(page)).toBeVisible();
-  await expect(dock(page).getByText("Something is on top of it")).toHaveCount(0);
+  await expect(dock(page).getByRole("tab", { name: /Problems/ })).toHaveCount(0);
 
   await page.locator("body").press("Escape");
   await expect(dock(page)).toHaveCount(0);
@@ -106,7 +107,7 @@ test("Diagnose leaves out Dev Mode's own cursor and the preview's inline styles"
     document.querySelector("main h2")!.classList.add("app-cell");
   });
   await page.locator("main h2").first().dispatchEvent("click");
-  await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+  await dock(page).getByRole("tab", { name: /Problems/ }).click();
   await expect(dock(page).getByText("app-cell is overridden")).toHaveCount(0);
   await bar(page).fill("make it bigger");
   await bar(page).press("Enter");
@@ -123,11 +124,11 @@ test("Diagnose leaves out Dev Mode's own cursor and the preview's inline styles"
   await bar(page).press("Enter");
   await expect(page.getByText(/by test-model/)).toBeVisible();
   await page.locator("main h2").first().dispatchEvent("click");
-  await expect(dock(page).getByRole("tab", { name: /Diagnose/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dock(page).getByRole("tab", { name: /Problems/ })).toHaveAttribute("aria-selected", "true");
   await expect(dock(page).getByText("app-cell is overridden")).toHaveCount(0);
 });
 
-test("an icon is selected whole, and a new selection opens on Inspect", async ({ page }) => {
+test("an icon is selected whole, and a new selection leaves Changes; what isn't there has no tab", async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
     const icon = document.createElement("div");
@@ -135,10 +136,16 @@ test("an icon is selected whole, and a new selection opens on Inspect", async ({
     document.querySelector("main")!.prepend(icon);
   });
   await page.locator("main h2").first().dispatchEvent("click");
-  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await dock(page).getByRole("button", { name: /^Changes/ }).click();
+  await expect(dock(page)).toContainText("No changes yet");
+  // And back to the same part.
+  await dock(page).getByRole("button", { name: "Back to the selected part" }).click();
+  await expect(dock(page).getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
+  await dock(page).getByRole("button", { name: /^Changes/ }).click();
   await page.locator("#icon path").dispatchEvent("click");
   await expect(dock(page).getByText(/^Icon/).first()).toBeVisible();
   await expect(dock(page).getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
+  await expect(dock(page).getByRole("tab")).toHaveText(["Inspect", "Code"]);
 });
 
 test("says who answers, and what /agent still needs", async ({ page }) => {
@@ -162,7 +169,7 @@ test("without Tailwind, says on selection that a style change can't be written, 
   await bar(page).press("Enter");
   await expect(page.getByRole("region", { name: "AI preview" })).toContainText("can't be written straight to your code");
   await page.getByRole("button", { name: /^Keep/ }).click();
-  await dock(page).getByRole("tab", { name: /Changes/ }).click();
+  await dock(page).getByRole("button", { name: /^Changes/ }).click();
   await expect(dock(page)).toContainText("Send it to your editor or agent instead.");
 });
 
@@ -286,7 +293,7 @@ test("double-clicking a heading on the live page types over it: Esc cancels, Ent
   const now = page.getByRole("heading", { name: "Good morning" });
   await expect(now).toBeVisible();
   await expect(page.getByText("Kept: Text: “Good morning”").first()).toBeVisible();
-  await expect(dock(page).getByRole("tab", { name: /Changes/ })).toContainText("1");
+  await expect(dock(page).getByRole("button", { name: /^Changes/ })).toContainText("1");
 
   // Again, over words that aren't in the code yet, and kept by clicking somewhere else.
   await now.dblclick({ position: { x: 30, y: 15 } });
@@ -401,7 +408,7 @@ test("while the app loads, the page says so, and Dev Mode comes back after a rel
   await expect(openBar).toHaveCount(0);
 });
 
-test("Diagnose ignores what a browser extension puts over the page, not what the app does", async ({ page }) => {
+test("Problems ignores what a browser extension puts over the page, not what the app does", async ({ page }) => {
   await open(page);
   const cover = (tagged: boolean) =>
     page.evaluate((own) => {
@@ -413,8 +420,9 @@ test("Diagnose ignores what a browser extension puts over the page, not what the
   const heading = page.locator("main h2").first();
   await cover(false);
   await heading.dispatchEvent("click");
-  await dock(page).getByRole("tab", { name: "Diagnose" }).click();
-  await expect(dock(page).getByRole("tab", { name: "Diagnose" })).toHaveAttribute("aria-selected", "true");
+  await bar(page).fill("/diagnose");
+  await bar(page).press("Enter");
+  await expect(dock(page).getByRole("tab", { name: "Problems" })).toHaveAttribute("aria-selected", "true");
   await expect(dock(page)).not.toContainText("Something is on top of it");
   await cover(true);
   await page.locator("main h2").nth(1).dispatchEvent("click");

@@ -303,7 +303,7 @@ function Review({ plan, ids, onWrite, onCancel }: { plan: ApplyPlan; ids: string
   );
 }
 
-/** The Changes tab: kept changes, Apply to code with a diff review, and Send to editor. */
+/** Changes: kept changes, Apply to code with a diff review, and Send to editor. */
 export default function ChangesPanel({
   changes,
   onUndo,
@@ -334,7 +334,7 @@ export default function ChangesPanel({
     return (
       <div className="px-4 py-6 text-xs text-white/60">
         <p className="mb-1 text-sm font-semibold text-white/85">No changes yet</p>
-        Changes you keep from AI previews and Diagnose fixes collect here, ready for Apply to code or Send to editor.
+        Changes you keep from AI previews and fixes under Problems collect here, ready for Apply to code or Send to editor.
         {review && <div className="mt-3">{review}</div>}
       </div>
     );

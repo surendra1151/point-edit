@@ -36,14 +36,14 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
   const button = page.getByRole("button", { name: "Save changes", exact: true });
   await pick(button);
   await dock(page)
-    .getByRole("tab", { name: /Diagnose/ })
+    .getByRole("tab", { name: /Problems/ })
     .click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
   await expect(page.getByLabel("AI preview")).toBeVisible();
   await page.keyboard.press("k");
 
   await dock(page)
-    .getByRole("tab", { name: /Changes/ })
+    .getByRole("button", { name: /^Changes/ })
     .click();
   await dock(page).getByRole("button", { name: "Apply to code" }).click();
 
@@ -79,18 +79,18 @@ test("Apply to code shows the diff, writes it, checks the reload and undoes it",
   await expect(button).toHaveClass(/p-2 p-6/);
 });
 
-/** Keeps Diagnose's "Remove p-2" on the Save changes button and opens the Changes tab. */
+/** Keeps "Remove p-2", from Problems, on the Save changes button and opens Changes. */
 async function keepRemoveP2(page: Page) {
   await open(page);
   await pick(page.getByRole("button", { name: "Save changes", exact: true }));
   await dock(page)
-    .getByRole("tab", { name: /Diagnose/ })
+    .getByRole("tab", { name: /Problems/ })
     .click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
   await expect(page.getByLabel("AI preview")).toBeVisible();
   await page.keyboard.press("k");
   await dock(page)
-    .getByRole("tab", { name: /Changes/ })
+    .getByRole("button", { name: /^Changes/ })
     .click();
 }
 
@@ -164,7 +164,7 @@ test("a change to one of six cards goes to Send to editor with a precise prompt"
   await page.keyboard.press("k");
 
   await dock(page)
-    .getByRole("tab", { name: /Changes/ })
+    .getByRole("button", { name: /^Changes/ })
     .click();
   await expect(dock(page)).toContainText("For your editor: Only one of 6 instances should change");
   await expect(dock(page).getByRole("button", { name: "Apply to code" })).toBeDisabled();
@@ -190,13 +190,13 @@ test("Send to agent: an MCP client lists the change, edits the source and gets t
   const button = page.getByRole("button", { name: "Save changes", exact: true });
   await pick(button);
   await dock(page)
-    .getByRole("tab", { name: /Diagnose/ })
+    .getByRole("tab", { name: /Problems/ })
     .click();
   await dock(page).getByRole("button", { name: "Remove p-2" }).click();
   await expect(page.getByLabel("AI preview")).toBeVisible();
   await page.keyboard.press("k");
   await dock(page)
-    .getByRole("tab", { name: /Changes/ })
+    .getByRole("button", { name: /^Changes/ })
     .click();
   await dock(page).getByRole("button", { name: "Send to agent" }).click();
 
@@ -242,11 +242,11 @@ test.describe("starting Claude Code from the panel", () => {
     await open(page);
     const button = page.getByRole("button", { name: "Save changes", exact: true });
     await pick(button);
-    await dock(page).getByRole("tab", { name: /Diagnose/ }).click();
+    await dock(page).getByRole("tab", { name: /Problems/ }).click();
     await dock(page).getByRole("button", { name: "Remove p-2" }).click();
     await expect(page.getByLabel("AI preview")).toBeVisible();
     await page.keyboard.press("k");
-    await dock(page).getByRole("tab", { name: /Changes/ }).click();
+    await dock(page).getByRole("button", { name: /^Changes/ }).click();
     await dock(page).getByRole("button", { name: "Send to agent" }).click();
 
     // Nothing starts by itself the first time.
@@ -267,7 +267,7 @@ test.describe("starting Claude Code from the panel", () => {
     // A reload keeps the result until it's been seen.
     await page.reload();
     await pick(button);
-    await dock(page).getByRole("tab", { name: /Changes/ }).click();
+    await dock(page).getByRole("button", { name: /^Changes/ }).click();
     await agentPart(page).getByRole("button", { name: "Undo its edits" }).click();
     await expect.poll(() => fs.readFileSync(FILE, "utf8")).toBe(original);
     await expect(agentPart(page)).toHaveCount(0);

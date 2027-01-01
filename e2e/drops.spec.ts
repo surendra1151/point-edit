@@ -210,7 +210,8 @@ test("the whole page opens readable from the top, and scrolls on while something
   await page.mouse.up();
 });
 
-const words = (page: Page) => page.getByRole("textbox", { name: "Text", exact: true });
+/** On the page itself; the inspector has them too. */
+const words = (page: Page) => page.locator("[data-screen]").getByRole("textbox", { name: "Text", exact: true });
 
 test("a new element's words are there to type over as soon as it's added", async ({ page }) => {
   await openFull(page, "Welcome");

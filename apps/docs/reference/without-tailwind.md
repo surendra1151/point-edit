@@ -4,7 +4,7 @@ Point-and-Edit works with plain CSS, CSS Modules, styled-components, Emotion and
 
 | | Without Tailwind |
 | --- | --- |
-| Inspect and Diagnose | Works |
+| Inspect and Problems | Works |
 | Edit text; duplicate, move and delete parts | Works |
 | Code editor, `/code`, agents | Works |
 | Style changes | Written to a styled component in the same file, or by the AI through [a library part's own options](/guides/review-and-undo#style-a-library-s-part). Others go to your editor or agent |

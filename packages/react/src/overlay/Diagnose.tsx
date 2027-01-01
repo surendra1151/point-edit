@@ -86,7 +86,7 @@ function FindingItem({ finding, onSelect, onHover, onFix, busy }: { finding: Fin
   );
 }
 
-/** The Diagnose tab: what the CSS Detective found, with one-click fixes previewed like AI changes. */
+/** The Problems tab: what the CSS Detective found, with one-click fixes previewed like AI changes. */
 export default function Diagnose({ diagnosis, ...actions }: Props) {
   const { findings, ran } = diagnosis;
   const failing = new Set(findings.map((f) => f.check));

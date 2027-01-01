@@ -43,7 +43,7 @@ test.beforeEach(put);
 test.afterAll(() => fs.writeFileSync(APP, before));
 
 const status = (page: Page) => page.getByRole("status").filter({ hasText: /./ });
-const layout = (page: Page) => page.getByRole("region", { name: "Layout", exact: true });
+const layout = (page: Page) => page.getByRole("region", { name: "Design", exact: true });
 const sizes = (page: Page) => page.getByRole("region", { name: "Screen sizes" });
 const list = (page: Page, name: string) => layout(page).getByRole("combobox", { name, exact: true });
 /** The classes of the element a line of the code opens. */
@@ -87,7 +87,7 @@ const PADDING = ["padding-top", "padding-right", "padding-bottom", "padding-left
 test("padding changes for the phone only, on the sides that were picked", async ({ page }) => {
   await open(page, "Phone");
   await pick(page, /^Section/);
-  await sizes(page).getByRole("radio", { name: "Only Phone" }).click();
+  await page.getByRole("radio", { name: "Only Phone" }).click();
   // Top and bottom differ already, so there's one for each side.
   await expect(list(page, "Padding, top")).toHaveValue("8");
   await list(page, "Padding, left").selectOption({ label: "4 px" });
@@ -113,7 +113,7 @@ test("what differs by size changes for the size looked at, until All sizes is pi
   expect(await styles(page, "h1", ["font-size", "color"], [390, 800, 1400]).then((s) => Object.values(s).map((v) => v.split(" ")[0]))).toEqual(["24px", "36px", "60px"]);
   await layout(page).getByRole("button", { name: "Same text size on Phone as on Desktop" }).click();
   await expect.poll(() => styles(page, "h1", ["font-size"], [390, 800, 1400]), saved).toEqual({ 390: "60px", 800: "36px", 1400: "60px" });
-  await sizes(page).getByRole("radio", { name: "All sizes" }).click();
+  await page.getByRole("radio", { name: "All sizes" }).click();
   await list(page, "Text size").selectOption("lg");
   await expect.poll(() => classes("<h1"), saved).toBe("font-bold text-lg text-red-700");
 });
@@ -126,7 +126,7 @@ test("quick changes add up to the last one, also right after another edit", asyn
   for (const step of ["5", "6", "7", "8", "9"]) await gap.selectOption(step);
   await expect.poll(() => classes("<section"), saved).toBe("border flex gap-9 p-4 pt-8");
   await list(page, "Padding, top").selectOption("4");
-  await layout(page).getByRole("radio", { name: "Center" }).first().click();
+  await layout(page).getByRole("radiogroup", { name: "alignment", exact: true }).getByRole("radio", { name: "Center" }).click();
   await sizes(page).getByRole("button", { name: "Show on Phone" }).click();
   await expect.poll(() => classes("<section"), saved).toBe("border flex gap-9 items-center max-md:hidden p-4");
   await expect(status(page)).toContainText("Hidden on Phone");
@@ -135,7 +135,7 @@ test("quick changes add up to the last one, also right after another edit", asyn
 test("a row becomes a column, a grid gets other columns, and each can be undone", async ({ page }) => {
   await open(page, "Phone");
   await pick(page, /^Section/);
-  await sizes(page).getByRole("radio", { name: "Only Phone" }).click();
+  await page.getByRole("radio", { name: "Only Phone" }).click();
   await layout(page).getByRole("radio", { name: "Column" }).click();
   await expect.poll(() => classes("<section"), saved).toBe("border flex gap-4 max-md:flex-col p-4 pt-8");
   await expect(status(page)).toContainText("1 part inside has a width of its own");

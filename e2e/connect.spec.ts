@@ -76,6 +76,8 @@ async function open(page: Page) {
   await expect(screen(page)).toBeVisible();
   await page.getByRole("button", { name: "Layers", exact: true }).click();
   await expect(page.getByRole("tree", { name: "Layers of what's open" })).toBeVisible();
+  // It stays on this tab from one part to the next.
+  await page.getByRole("tab", { name: "Behavior" }).click();
 }
 const write = (page: Page) => page.getByRole("button", { name: /^Write/ }).click();
 

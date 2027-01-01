@@ -79,7 +79,7 @@ test("its words are typed over on the live page, written to the code and undone"
   await field.press("Enter");
   await expect(button).toHaveText("Ask them in");
   const dock = page.getByRole("dialog", { name: "Point and Edit inspector" });
-  await dock.getByRole("tab", { name: /Changes/ }).click();
+  await dock.getByRole("button", { name: /^Changes/ }).click();
   await dock.getByRole("button", { name: "Apply to code" }).click();
   await page.getByRole("button", { name: "Write 1 file" }).click();
   const result = page.getByRole("region", { name: "Apply result" });
@@ -156,7 +156,7 @@ test("a style change is written with the component's own options, measured on th
   await expect(preview).toContainText("component's own options");
   await preview.getByRole("button", { name: /Keep/ }).click();
   const dock = page.getByRole("dialog", { name: "Point and Edit inspector" });
-  await dock.getByRole("tab", { name: /Changes/ }).click();
+  await dock.getByRole("button", { name: /^Changes/ }).click();
   await dock.getByRole("button", { name: "Write with AI" }).click();
   const card = page.getByRole("region", { name: "Code change" });
   await card.getByRole("button", { name: "Write to Invite.tsx" }).click();
@@ -189,7 +189,7 @@ test("a library's parts are marked at a phone's width too, and the selection goe
   await page.getByRole("button", { name: "Layers", exact: true }).click();
   await page.getByRole("region", { name: "Layers" }).getByRole("treeitem", { name: /Send invite/ }).first().click();
   await expect(page.getByRole("region", { name: "Screen sizes" })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("region", { name: "Layout", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Design", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Layers", exact: true }).click();
   // Both pages keep their own marks while the size changes.
   await page.getByRole("button", { name: "Tablet", exact: true }).click();

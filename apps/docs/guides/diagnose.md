@@ -2,13 +2,13 @@
 
 **CSS Detective** looks at the selected element and explains what's wrong with its styles. It needs no AI.
 
-Select an element and open **Diagnose**, or type `/diagnose`.
+Select an element. When something is wrong, the inspector has a **Problems** tab with their number. Open it, or type `/diagnose` for any element.
 
-![Diagnose shows two problems, each with a button to fix it](/shots/diagnose.webp)
+![Problems shows two problems, each with a button to fix it](/shots/diagnose.webp)
 
 ## Fix it
 
-<video src="/clips/fix.mp4" controls muted loop playsinline preload="metadata" aria-label="Diagnose finds a problem, the fix is previewed, compared and kept"></video>
+<video src="/clips/fix.mp4" controls muted loop playsinline preload="metadata" aria-label="Problems finds a problem, the fix is previewed, compared and kept"></video>
 
 1. Click the fix, such as **Add flex**. The page previews it.
 2. Use **Before / after** to compare.

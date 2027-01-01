@@ -64,8 +64,8 @@ import type { PageAsk } from "./compose/PageOptions";
 import type { PartTools } from "./compose/parts";
 import { catchUp, lastWrite, REDONE_EVENT, rememberWrite, UNDONE_EVENT, type UndoneDetail } from "./undoStack";
 import { refind, useEdits } from "./compose/useEdits";
-import { sizedOf } from "./compose/resize";
-import { differs, hiddenOn, isOff, sizeAt, sizesOf, STANDARD } from "./compose/sizes";
+import { resizeTo, sizedOf } from "./compose/resize";
+import { differs, hiddenOn, isOff, ownClasses, sizeAt, sizesOf, STANDARD } from "./compose/sizes";
 import { ask } from "./editing";
 import { ShareDialog } from "./compose/ShareDialog";
 import { DeleteDialog, type Deletion } from "./compose/DeleteDialog";
@@ -75,7 +75,7 @@ import { Thumbnail } from "./Thumbnail";
 import { onPageChange, pageDocument, pageWindow } from "../inspect/page";
 import { PageFrame, SizeSwitch, usePageDocument, useScreenSize } from "./ScreenSize";
 import { isRedo, isTyping, onEscape, onKeyDown } from "../inspect/events";
-import { draftIdOf, sourceOf, twinOf } from "../inspect/componentInfo";
+import { draftIdOf, instancesOf, sourceOf, twinOf } from "../inspect/componentInfo";
 import { drawnBy, ownText } from "../inspect/notes";
 import type { CodeJob } from "./CodeChangeCard";
 import {
@@ -105,7 +105,9 @@ import { chatDone, closeChat, openChat, sendLine, useChat, type Destination, typ
 const SettingsPanel = later(() => import("./compose/SettingsPanel"));
 const ConnectPanel = later(() => import("./compose/ConnectPanel"));
 const SizesPanel = later(() => import("./compose/SizesPanel"));
-const LayoutPanel = later(() => import("./compose/LayoutPanel"));
+const SizeScope = later(async () => ({ default: (await import("./compose/SizesPanel")).SizeScope }));
+const DesignPanel = later(() => import("./compose/DesignPanel"));
+const TextPart = later(() => import("./compose/TextPart"));
 const ActionsPanel = later(() => import("./compose/ActionsPanel"));
 const MakeComponent = later(async () => ({ default: (await import("./compose/MakeComponent")).MakeComponent }));
 const PagesPanel = later(async () => ({ default: (await import("./compose/PagesDialog")).PagesPanel }));
@@ -146,6 +148,8 @@ type Props = {
   chatSlot: HTMLElement | null;
   /** Where in the inspector the selected part's settings show. */
   settingsSlot: HTMLElement | null;
+  /** It shows what the part does, not how it looks. */
+  behavior: boolean;
   /** Where the panel on the right has its button to maximize it. */
   widenSlot: HTMLElement | null;
   /** Words typed over that a language file holds. */
@@ -439,6 +443,7 @@ export default function Canvas({
   onChat,
   chatSlot,
   settingsSlot,
+  behavior,
   widenSlot,
   onSay,
   onWords,
@@ -2280,6 +2285,33 @@ export default function Canvas({
       : onBoard
         ? toolsFor(layerRoot)
         : undefined;
+  const settable = composeOn ? taggedAt(selected) : null;
+  /** What a component was set to, among what can be picked: its variant, its size. */
+  const picked = async (end: End | null) => {
+    if (!end || !("file" in end) || !end.component || !end.usage?.length) return undefined;
+    const r = await ask({ action: "settings", target: strip(end) });
+    if (!r.ok || r.action !== "settings") return undefined;
+    return { file: end.file, component: end.component, settings: Object.fromEntries(r.settings.flatMap((s) => (s.kind === "choice" ? [[s.name, s.value ?? null]] : []))) };
+  };
+  const copyStyle = async (el: Element) => {
+    const { styleOf } = await import("./compose/look");
+    const { copyClip, looksOf } = await import("./compose/styleClip");
+    const from = nameOf(el);
+    copyClip({ from, classes: styleOf(ownClasses(el), screens), looks: looksOf(el), width: el.ownerDocument.defaultView?.innerWidth ?? 0, of: await picked(endOf(el)) });
+    setNote(`Copied the style of ${from}. Select another part and press Paste style.`);
+  };
+  const pasteStyle = async (el: Element) => {
+    const { copied } = await import("./compose/styleClip");
+    const clip = copied();
+    if (!clip) return setNote("Copy the style of another part first.");
+    if (lockedAt(el)) return setNote(IS_LOCKED);
+    const same = clip.of && (await picked(endOf(el)));
+    // Two uses of one component differ by what they're set to; its classes are the same for both.
+    if (!same || same.file !== clip.of!.file || same.component !== clip.of!.component) return edits.paste(el, clip, screens);
+    const other = Object.entries(clip.of!.settings).filter(([name, value]) => value !== (same.settings[name] ?? null));
+    if (!other.length) return setNote(`It's set like ${clip.from} already.`);
+    for (const [name, value] of other) edits.setting(el, name, value);
+  };
   useEffect(() => {
     if (deletion || sharing || making) return;
     const onKey = (e: KeyboardEvent) => {
@@ -2294,6 +2326,11 @@ export default function Canvas({
       if (by) {
         if (openTools?.onStep(by as -1 | 1)) e.preventDefault();
         return;
+      }
+      // By its place on the keyboard: with Alt a Mac types another character.
+      if (mod && e.altKey && settable && (e.code === "KeyC" || e.code === "KeyV")) {
+        e.preventDefault();
+        return void (e.code === "KeyC" ? copyStyle(settable) : pasteStyle(settable));
       }
       if (e.altKey) return;
       // Undo always answers: what it undid, or that there's nothing to undo.
@@ -2321,12 +2358,12 @@ export default function Canvas({
     return onKeyDown(onKey);
   });
 
-  const settable = composeOn ? taggedAt(selected) : null;
   const settableEnd = settable && endOf(settable);
-  const closedWords = settable?.isConnected && waiting(settable) && !drawnBy(settable) ? ownText(settable)?.data.replace(/\s+/g, " ").trim() : undefined;
+  // One piece of text: of several, which one is meant isn't known.
+  const typedText = settable?.isConnected && !drawnBy(settable) && !settable.childElementCount ? ownText(settable) : null;
+  const ownWords = typedText?.data.replace(/\s+/g, " ").trim();
   const settingsPart = settableEnd && (
     <SettingsPanel
-      words={closedWords ? { text: closedWords, onChange: (to) => edits.retype(settable, closedWords, to) } : undefined}
       target={{ ...strip(settableEnd), ...("file" in settableEnd && !settableEnd.usage?.length && { tag: drawnBy(settable) ?? settable.tagName.toLowerCase() }) }}
       item={edits.itemOf(settable, true)}
       version={edits.version}
@@ -2353,27 +2390,35 @@ export default function Canvas({
       el={settable}
       sized={sizedOf(settable)}
       screens={screens}
-      here={openTools ? sizeHere : undefined}
-      only={onlyHere}
-      onOnly={(only) => setSizing({ el: settable, only })}
       onShow={(size, shown) => edits.showOn(settable, size, shown, screens)}
       onSame={(size) => edits.sameSize(settable, size, sizesOf(screens)[2], screens)}
       locked={lockedAt(settable) ? IS_LOCKED : undefined}
     />
   );
 
-  const layoutPart = settable && !more.length && openTools && !screens.why && !drawnBy(settable) && (
-    <LayoutPanel
+  const designPart = settable && !more.length && openTools && !screens.why && !drawnBy(settable) && (
+    <DesignPanel
       key={settable.getAttribute(POINT_EDIT.attr)}
       el={settable}
+      sized={sizedOf(settable)}
       screens={screens}
       here={sizeHere}
       only={onlyHere}
       all={sizing?.el === settable && !sizing.only}
-      onLook={(make, what, done) => edits.look(settable, make, what, done)}
+      copies={instancesOf(settable.getAttribute(POINT_EDIT.attr) ?? "").length}
+      onLook={(make, what, done, expect) => edits.look(settable, make, what, done, expect)}
+      onResize={(want) => edits.resize(settable, resizeTo(settable, want, { screens, only: onlyHere ? sizeHere : undefined, exact: true }))}
+      onSized={(make, done) => edits.look(sizedOf(settable), make, "size", done)}
+      onCopy={() => void copyStyle(settable)}
+      onPaste={() => void pasteStyle(settable)}
       onSelect={onSelectElement}
       locked={lockedAt(settable) ? IS_LOCKED : undefined}
     />
+  );
+  /** What a plain element is set to says what it does; a component's settings, a list item's and a picture's or field's are what it shows. */
+  const contentful = Boolean(settableEnd && (("file" in settableEnd && settableEnd.usage?.length) || drawnBy(settable!) || edits.itemOf(settable!, true) || /^(?:img|input|textarea|select|video|audio|iframe)$/i.test(settable!.localName)));
+  const textPart = settable && ownWords && (
+    <TextPart text={ownWords} closed={waiting(settable)} locked={lockedAt(settable) ? IS_LOCKED : undefined} onChange={(to) => edits.retype(settable, ownWords, to)} />
   );
 
   /** The use of the component an element is in, for what's around that. */
@@ -2793,11 +2838,21 @@ export default function Canvas({
       )}
       {settingsPart && settingsSlot && createPortal(
           <>
-            {settingsPart}
-            {sizesPart}
-            {layoutPart}
-            {connectPart}
-            {actionsPart}
+            {behavior ? (
+              <>
+                {actionsPart}
+                {connectPart}
+                {!contentful && settingsPart}
+              </>
+            ) : (
+              <>
+                {textPart}
+                {contentful && settingsPart}
+                {sizesPart && openTools && sizeHere && !screens.why && <SizeScope here={sizeHere} only={onlyHere} onOnly={(only) => setSizing({ el: settable, only })} locked={lockedAt(settable) ? IS_LOCKED : undefined} />}
+                {designPart}
+                {sizesPart}
+              </>
+            )}
           </>,
           settingsSlot,
         )}

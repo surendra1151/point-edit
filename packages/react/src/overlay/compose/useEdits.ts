@@ -12,10 +12,15 @@ import { ask, pageBroke } from "../editing";
 import { nameOf, taggedAt, usagesOf } from "./elements";
 import { freeHolder } from "./free";
 import { groupLayout } from "./layers";
+import { toHex } from "../toHex";
+import { pasteStyle } from "./look";
 import { sizedOf, type Resize } from "./resize";
+import { looksOf, unlike, type Clip } from "./styleClip";
 import { between, ownClasses, sameAs, showAt, sizesOf, isOff, switchTo, typical, valueAt, type Size } from "./sizes";
 import type { Deletion } from "./DeleteDialog";
 
+/** What a color should come to on the page once it's written. */
+export type Expect = { property: string; css: string };
 /** The classes an element should have, from those it has. */
 export type Restyle = (own: string[]) => { classes: string[] } | { why: string };
 
@@ -306,6 +311,8 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     then?: () => Element | null | undefined;
     /** What's wrong with the layout now, measured on the page. */
     after?: () => Promise<string[]>;
+    /** Looks at the page once it shows the change, and says what isn't as it was meant to be. */
+    check?: () => Promise<string | undefined>;
     /** For a component's outer element: the code in the component, not where it's used. */
     inside?: boolean;
   };
@@ -330,7 +337,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
     extra: Extra = {},
     until = Date.now() + CATCH_UP,
   ): Promise<void> => {
-      const { more = [], then, after, inside } = extra;
+      const { more = [], then, after, check, inside } = extra;
       if (![el, ...more].every((e) => e.isConnected)) return say("That part was just redrawn. Select it again.");
       const end = endOf(el);
       const also = more.map((e) => {
@@ -409,10 +416,20 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
         say(warned);
         setUndoable(warned);
       }
+      const odd = await check?.();
+      if (odd && lastWrite()?.applyId === r.applyId) {
+        say(`${message} ${odd}`);
+        setUndoable(`${message} ${odd}`);
+      }
+  };
+  /** Waits for something the page may ease into; the answer is whether it got there. */
+  const comes = async (there: () => boolean) => {
+    for (const until = Date.now() + 1200; Date.now() < until; await new Promise((r) => setTimeout(r, 50))) if (there()) return true;
+    return there();
   };
 
   /** Classes worked out from the ones it has by then, so quick changes add up, also when the page drew it anew in between. */
-  const restyle = (el: Element, make: Restyle, what: string, note: (copies: number) => string) => {
+  const restyle = (el: Element, make: Restyle, what: string, note: (copies: number) => string, check?: (now: () => Element | null) => Promise<string | undefined>) => {
     const find = refind(el, true, false);
     return enqueue(async () => {
       const now = find();
@@ -420,7 +437,7 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       const own = ownClasses(now);
       const done = make(own);
       if ("why" in done) return say(`${done.why}.`);
-      await write(now, { do: "size", ...between(own, done.classes) }, what, note);
+      await write(now, { do: "size", ...between(own, done.classes) }, what, note, check && { check: () => check(refind(now, true, false)) });
     });
   };
 
@@ -651,9 +668,24 @@ export function useEdits({ endOf, componentRoot, upsert, onSelect, hold, say, on
       restyle(sizedOf(part), (own) => sameAs(own, size, as, screens), `give the ${name} one size on ${size.name} and ${as.name}`, (n) => `The ${name} is as big on ${size.name} as on ${as.name} now.${everywhere(n, "it changed")}`);
     },
     /** Its spacing, text or arrangement: `make` says which classes, from those it has when its turn comes. */
-    look: (part: Element, make: Restyle, what: string, done: string) => {
+    look: (part: Element, make: Restyle, what: string, done: string, expect?: Expect) => {
       const name = label(part);
-      restyle(part, make, `change the ${what} of the ${name}`, (n) => `Changed the ${what} of the ${name}${done}.${everywhere(n, "it changed")}`);
+      restyle(part, make, `change the ${what} of the ${name}`, (n) => `Changed the ${what} of the ${name}${done}.${everywhere(n, "it changed")}`, expect && (async (now) => {
+        const is = () => toHex(getComputedStyle(now() ?? part).getPropertyValue(expect.property));
+        const wanted = toHex(expect.css);
+        return !wanted || (await comes(() => is() === wanted)) ? undefined : `Something else sets it too, such as a style of its own, so it may not show.`;
+      }));
+    },
+    /** Gives it the style another part had when that was copied. */
+    paste: (part: Element, clip: Clip, screens: AppScreens) => {
+      const name = label(part);
+      restyle(part, (own) => pasteStyle(own, clip.classes, screens), `give the ${name} the style of ${clip.from}`, (n) => `The ${name} looks like ${clip.from} now.${everywhere(n, "it changed")}`, async (now) => {
+        const left = () => unlike(clip.looks, looksOf(now() ?? part));
+        // Looked at in another size it may well differ.
+        if (part.ownerDocument.defaultView?.innerWidth !== clip.width || (await comes(() => !left().length))) return undefined;
+        const [last, ...others] = left().reverse();
+        return `Its ${[others.reverse().join(", "), last].filter(Boolean).join(" and ")} ${others.length ? "are" : "is"} set in another way, so ${others.length ? "they" : "that"} may differ.`;
+      });
     },
     resize: (part: Element, { add, remove, label: size, why }: Resize) => {
       if (why) return say(`${why}.`);

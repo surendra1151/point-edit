@@ -2,7 +2,7 @@
 
 **Send for review** turns your changes into a pull request. You don't need to know Git.
 
-Click it in the **Changes** tab, or type `/review`.
+Click it under **Changes** in the inspector, or type `/review`.
 
 ![The dialog lists the changed file, with a title, a note and an Open pull request button](/shots/send-review.webp)
 

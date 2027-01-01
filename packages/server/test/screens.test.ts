@@ -74,3 +74,34 @@ it("says why when it can't be sure", () => {
   expect(app({ "src/a.css": '@import "tailwindcss" prefix(tw);' }).why).toMatch(/tw:/);
   expect(app({}, "4.1.0", { react: "19" }).why).toMatch(/doesn't use Tailwind/);
 });
+
+it("reads colors, corners, weights and shadows from a theme", () => {
+  const four = app({
+    "src/a.css":
+      '@import "tailwindcss";\n@theme { --color-brand: #e11d48; --color-primary: var(--primary); --radius-lg: calc(var(--radius) - 2px); --shadow-card: 0 1px 2px red; --font-weight-strong: 650; --color-lime-*: initial; }\n:root { --primary: oklch(0.5 0.1 20); --radius: 0.625rem; }',
+  });
+  // The app's own come first.
+  expect(four.colors!.slice(0, 2)).toEqual([["brand", "#e11d48", true], ["primary", "oklch(0.5 0.1 20)", true]]);
+  const names = four.colors!.map(([n]) => n);
+  expect(names).toEqual(expect.arrayContaining(["white", "transparent", "current", "red-500"]));
+  expect(names).not.toContain("lime-500");
+  expect(four.radius).toEqual(expect.arrayContaining([["none", 0], ["lg", 8], ["md", 6], ["full", 9999]]));
+  expect(four.weights).toEqual(expect.arrayContaining([["bold", 700], ["strong", 650]]));
+  expect(four.shadows!.map(([n]) => n)).toEqual(expect.arrayContaining(["card", "md", "none"]));
+});
+
+it("reads colors, corners, weights and shadows from a config", () => {
+  const colors = 'const _default = { inherit: "inherit", white: "#fff", slate: { 50: "#f8fafc", 500: "#64748b" }, get warmGray() { return this.slate; } };';
+  const three = (theme: string) => app({ "src/a.css": "@tailwind utilities;", "node_modules/tailwindcss/lib/public/colors.js": colors, "tailwind.config.js": `export default { theme: ${theme} };` }, "3.4.17");
+  const own = three("{ extend: { colors: { brand: { DEFAULT: '#123456', dark: '#012' }, primary: 'hsl(var(--primary) / <alpha-value>)' }, borderRadius: { lg: 'var(--radius)' }, fontWeight: { strong: 650 }, boxShadow: { card: ['0 1px red', '0 2px blue'] } } }");
+  expect(own.colors!.slice(0, 3)).toEqual([["brand", "#123456", true], ["brand-dark", "#012", true], ["primary", "hsl(var(--primary))", true]]);
+  expect(own.colors!.map(([n]) => n)).toEqual(expect.arrayContaining(["slate-500", "white", "transparent"]));
+  expect(own.radius).toEqual(expect.arrayContaining([["default", 4], ["lg", null]]));
+  expect(own.weights).toContainEqual(["strong", 650]);
+  expect(own.shadows).toEqual(expect.arrayContaining([["card", "0 1px red, 0 2px blue"], ["default", expect.stringContaining("0 1px 3px")]]));
+  expect(three("{ colors: { ink: '#111' } }").colors!.map(([n]) => n)).toEqual(["ink", "transparent", "current", "inherit"]);
+  // Worked out in code: left out, and the rest still counts.
+  const odd = three("{ extend: { colors: { ...mine, a: '#111' }, borderRadius: { a: '3px' } } }");
+  expect(odd.colors).toBeUndefined();
+  expect(odd.radius).toContainEqual(["a", 3]);
+});

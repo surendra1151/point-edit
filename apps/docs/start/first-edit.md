@@ -30,9 +30,9 @@ Click **Reserve a spot**. The label on the page shows its component and line, an
 
 ## 4. Find the problem
 
-Open the **Diagnose** tab. The button has both `p-2` and `p-6`, so one of them does nothing.
+Open the **Problems** tab. The button has both `p-2` and `p-6`, so one of them does nothing.
 
-![Diagnose explains that p-6 wins over p-2 and offers to remove p-2](/shots/ticket-2.webp)
+![Problems explains that p-6 wins over p-2 and offers to remove p-2](/shots/ticket-2.webp)
 
 ## 5. Preview the fix
 
@@ -44,7 +44,7 @@ Click **Keep**, or press <kbd>K</kbd>.
 
 ## 6. Write it to your code
 
-Open the **Changes** tab and click **Apply to code**. You see the diff first.
+Open **Changes** at the top of the inspector and click **Apply to code**. You see the diff first.
 
 ![The diff shows the old and new class names in App.tsx](/shots/ticket-4.webp)
 
@@ -56,6 +56,6 @@ Click **Undo apply** to put the file back.
 
 ## What's next
 
-- [Fix CSS problems](/guides/diagnose) lists everything Diagnose checks.
+- [Fix CSS problems](/guides/diagnose) lists everything it checks.
 - [Change with AI](/guides/change-with-ai) is for when you'd rather describe the change.
 - [The workspace](/guides/canvas) explains what is where.

@@ -78,6 +78,8 @@ async function open(page: Page) {
   await expect(page.getByRole("region", { name: "Plans, full size" }).locator("[data-screen]")).toBeVisible();
   await page.getByRole("button", { name: "Layers", exact: true }).click();
   await expect(page.getByRole("tree", { name: "Layers of what's open" })).toBeVisible();
+  // It stays on this tab from one part to the next.
+  await page.getByRole("tab", { name: "Behavior" }).click();
 }
 /** The app itself, without Dev Mode, where actions are tried. */
 async function live(page: Page) {

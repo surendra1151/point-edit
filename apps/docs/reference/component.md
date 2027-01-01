@@ -46,7 +46,7 @@ window.addEventListener("point-edit", (event) => {
 | `detail.type` | When |
 | --- | --- |
 | `select` | An element was selected |
-| `diagnose` | Diagnose was opened |
+| `diagnose` | Problems was opened |
 | `preview` | A change is being previewed |
 | `keep` | A change was kept |
 | `apply` | Changes were written to the code |

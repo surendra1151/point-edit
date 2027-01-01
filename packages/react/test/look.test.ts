@@ -4,10 +4,19 @@ import { createRequire } from "node:module";
 import { compile } from "tailwindcss";
 import { describe, expect, it } from "vitest";
 import { STANDARD, sizesOf, type Size } from "../src/overlay/compose/sizes";
-import { lookAt, looksDiffer, sameLook, setLook, SLOTS, type Kind } from "../src/overlay/compose/look";
+import { lookAt, looksDiffer, pasteStyle, sameLook, setFill, setLook, SLOTS, styleOf, type Kind } from "../src/overlay/compose/look";
 
 const names = ["xs", "sm", "base", "lg", "xl", "2xl", "4xl"];
-const screens = { ...STANDARD, text: names.map((n) => [n, null] as [string, null]) };
+const none = (list: string) => list.split(" ").map((n) => [n, null] as [string, null]);
+const css = (list: string) => list.split(" ").map((n) => [n, n] as [string, string]);
+const screens = {
+  ...STANDARD,
+  text: names.map((n) => [n, null] as [string, null]),
+  radius: none("none sm md lg xl full"),
+  weights: none("normal medium bold"),
+  shadows: css("sm md lg none"),
+  colors: css("white transparent inherit red-500 red-700 blue-500 slate-200"),
+};
 const [phone, tablet, desktop] = sizesOf(screens);
 const all = (r: ReturnType<typeof setLook>) => ("why" in r ? r.why : r.classes.join(" "));
 const set = (classes: string, kind: Kind, slots: string, value: string | null, size: Size | null) => all(setLook(classes.split(" ").filter(Boolean), kind, slots.split(" "), value, size, screens));
@@ -36,6 +45,40 @@ describe("sides that overlap", () => {
     expect(set("ps-4", "padding", "pt", "2", null)).toBe("ps-4 pt-2");
     expect(set("p-4!", "padding", "pt", "2", phone)).toMatch(/!important/);
     expect(set("pl-4! py-3", "padding", "pt", "12", null)).toBe("pb-3 pl-4! pt-12");
+  });
+});
+
+describe("color, border and corners", () => {
+  it("tells them from what's written alike", () => {
+    const own = "text-lg text-red-500 text-center border border-red-500 border-dashed rounded-lg shadow-md shadow-red-500 bg-white bg-cover font-bold font-sans";
+    expect(set(own, "color", "color", "blue-500", null)).toBe(own.replace(" text-red-500", "") + " text-blue-500");
+    expect(set(own, "line", "line", "slate-200", null)).toBe(own.replace(" border-red-500", "") + " border-slate-200");
+    expect(set(own, "border", "bt br bb bl", "2", null)).toBe(own.replace("border ", "") + " border-2");
+    expect(set(own, "shadow", "shadow", "lg", null)).toBe(own.replace(" shadow-md", "") + " shadow-lg");
+    expect(set(own, "weight", "weight", "medium", null)).toBe(own.replace(" font-bold", "") + " font-medium");
+    expect(set(own, "background", "fill", "[#ff0000]", phone)).toBe(`${own} max-md:bg-[#ff0000]`);
+    expect(lookAt(["bg-red-500/50", "hover:bg-white"], "background", 390, screens)).toEqual(["red-500/50"]);
+  });
+  it("changes one side or corner, and all of them", () => {
+    expect(set("rounded-lg", "radius", "tl tr", "none", null)).toBe("rounded-lg rounded-t-none".replace("rounded-lg rounded-t-none", "rounded-t-none rounded-b-lg"));
+    expect(set("rounded-t-lg", "radius", "tl tr br bl", "xl", null)).toBe("rounded-xl");
+    expect(set("rounded", "radius", "tl", "full", null)).toBe("rounded rounded-tl-full");
+    expect(set("border-b", "border", "bt br bb bl", "default", null)).toBe("border");
+    expect(set("border", "border", "bb", "2", null)).toBe("border border-b-2");
+    expect(set("border", "border", "bt br bb bl", null, phone)).toBe("border max-md:border-0");
+    expect(set("border-s-2", "border", "bl", "4", null)).toMatch(/reading direction/);
+  });
+  it("puts a color in the place of a gradient", () => {
+    const own = "bg-gradient-to-r from-red-500 to-blue-500 hover:from-red-700 text-white".split(" ");
+    expect(all(setFill(own, "red-500", null, screens))).toBe("text-white bg-red-500");
+    expect(all(setFill(own, "red-500", phone, screens))).toMatch(/All sizes/);
+    expect(all(setFill([...own, "bg-clip-text"], "red-500", null, screens))).toMatch(/colors its text/);
+  });
+  it("copies how something looks, not where it is or how big", () => {
+    const from = "flex h-10 w-full rounded-lg border-b bg-red-500 px-4 text-sm font-bold text-white hover:bg-red-700 group-hover:text-white md:text-lg mt-4 truncate".split(" ");
+    const style = styleOf(from, screens);
+    expect(style.join(" ")).toBe("rounded-lg border-b bg-red-500 px-4 text-sm font-bold text-white hover:bg-red-700 md:text-lg");
+    expect(all(pasteStyle("ml-2 grid bg-white p-2 text-center text-blue-500 hover:bg-slate-200 shadow".split(" "), style, screens))).toBe(`ml-2 grid text-center ${style.join(" ")}`);
   });
 });
 
@@ -83,6 +126,10 @@ async function cssOf(classes: string[]): Promise<string> {
 const LONG: Record<string, string[]> = {
   ...Object.fromEntries(["padding", "margin"].flatMap((p) => [[p, ["top", "right", "bottom", "left"].map((s) => `${p}-${s}`)], [`${p}-inline`, [`${p}-left`, `${p}-right`]], [`${p}-block`, [`${p}-top`, `${p}-bottom`]]])),
   gap: ["column-gap", "row-gap"],
+  "border-width": ["top", "right", "bottom", "left"].map((s) => `border-${s}-width`),
+  "border-inline-width": ["border-left-width", "border-right-width"],
+  "border-block-width": ["border-top-width", "border-bottom-width"],
+  "border-radius": ["top-left", "top-right", "bottom-right", "bottom-left"].map((c) => `border-${c}-radius`),
 };
 
 /** What a browser would come to: every property, at a width, by Tailwind's CSS and its order. */
@@ -126,7 +173,9 @@ function browser(css: string) {
   };
 }
 
-const PROPS: Record<string, string> = { pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gx: "column-gap", gy: "row-gap", text: "font-size", align: "text-align", dir: "flex-direction", cols: "grid-template-columns", items: "align-items" };
+const PROPS: Record<string, string> = { pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gx: "column-gap", gy: "row-gap", text: "font-size", align: "text-align", dir: "flex-direction", cols: "grid-template-columns", items: "align-items", color: "color", weight: "font-weight", fill: "background-color", bt: "border-top-width", br: "border-right-width", bb: "border-bottom-width", bl: "border-left-width", line: "border-color", tl: "border-top-left-radius", tr: "border-top-right-radius", shadow: "--tw-shadow" };
+const CORNER: Record<string, string> = { br: "border-bottom-right-radius", bl: "border-bottom-left-radius" };
+const propOf = (kind: Kind, slot: string) => (kind === "radius" && CORNER[slot]) || PROPS[slot];
 const WORDS: Record<Kind, string[]> = {
   padding: ["p-4", "p-2", "px-6", "px-2", "py-8", "pt-2", "pr-10", "pb-6", "pl-4"],
   margin: ["m-4", "mx-auto", "mx-6", "my-8", "-mt-2", "mt-4", "mr-10", "-mb-6", "ml-4"],
@@ -136,8 +185,20 @@ const WORDS: Record<Kind, string[]> = {
   direction: ["flex-row", "flex-col", "flex-col-reverse"],
   columns: ["grid-cols-1", "grid-cols-2", "grid-cols-4"],
   items: ["items-start", "items-center", "items-end"],
+  color: ["text-red-500", "text-white", "text-blue-500/50", "text-lg", "text-center"],
+  weight: ["font-bold", "font-medium", "font-sans"],
+  background: ["bg-red-500", "bg-white", "bg-[#123456]", "bg-cover"],
+  border: ["border", "border-2", "border-x-4", "border-y", "border-t-2", "border-b", "border-l-4", "border-red-500"],
+  line: ["border-red-500", "border-slate-200", "border-2"],
+  radius: ["rounded", "rounded-lg", "rounded-t-xl", "rounded-r-sm", "rounded-b-md", "rounded-l-none", "rounded-tl-full", "rounded-br-lg", "rounded-tr-sm"],
+  shadow: ["shadow-md", "shadow-lg", "shadow-none", "shadow-red-500"],
 };
-const VALUES: Record<Kind, string[]> = { padding: ["4", "12"], margin: ["4", "-3", "auto"], gap: ["4", "12"], text: ["lg", "4xl"], align: ["center", "right"], direction: ["row", "col"], columns: ["2", "3"], items: ["center", "stretch"] };
+const VALUES: Record<Kind, string[]> = { padding: ["4", "12"], margin: ["4", "-3", "auto"], gap: ["4", "12"], text: ["lg", "4xl"], align: ["center", "right"], direction: ["row", "col"], columns: ["2", "3"], items: ["center", "stretch"], color: ["blue-500", "[#abcdef]"], weight: ["normal"], background: ["transparent", "blue-500"], border: ["default", "2"], line: ["white"], radius: ["none", "xl"], shadow: ["sm", "none"] };
+
+const sampleOf = (kind: Kind, slot: string, value: string) => {
+  const prefix = kind === "radius" ? `rounded-${slot}` : ({ gx: "gap-x", gy: "gap-y", align: "text", dir: "flex", cols: "grid-cols", color: "text", weight: "font", fill: "bg", bt: "border-t", br: "border-r", bb: "border-b", bl: "border-l", line: "border" }[slot] ?? slot);
+  return value === "default" ? prefix : `${prefix}-${value}`.replace(/^(.*)--(\d)/, "-$1-$2");
+};
 
 it("sets just what was asked, at just those widths, going by Tailwind's own CSS", async () => {
   const w = Object.keys(STANDARD.names);
@@ -154,7 +215,7 @@ it("sets just what was asked, at just those widths, going by Tailwind's own CSS"
     const value = pick(VALUES[kind]);
     return { kind, classes, slots, size, value, done: setLook(classes, kind, slots, value, size, { ...screens, old }) };
   });
-  const seen = browser(await cssOf([...new Set(cases.flatMap((c) => [...c.classes, ...c.classes.map((x) => x.replace(/^.*:/, "")), ...("classes" in c.done ? c.done.classes : []), `${{ gx: "gap-x", gy: "gap-y", text: "text", align: "text", dir: "flex", cols: "grid-cols", items: "items" }[c.slots[0]] ?? c.slots[0]}-${c.value}`.replace(/^(.*)--(\d)/, "-$1-$2")]))]));
+  const seen = browser(await cssOf([...new Set(cases.flatMap((c) => [...c.classes, ...c.classes.map((x) => x.replace(/^.*:/, "")), ...("classes" in c.done ? c.done.classes : []), sampleOf(c.kind, c.slots[0], c.value)]))]));
   const widths = [320, 390, ...Object.values(STANDARD.names).flatMap((x) => [x - 1, x]), 2000];
   let written = 0;
   let refused = 0;
@@ -168,18 +229,21 @@ it("sets just what was asked, at just those widths, going by Tailwind's own CSS"
     const clash = new Set(classes.map(keys)).size < classes.length;
     if (clash) continue;
     written++;
-    const sample = `${{ gx: "gap-x", gy: "gap-y", text: "text", align: "text", dir: "flex", cols: "grid-cols", items: "items" }[slots[0]] ?? slots[0]}-${value}`.replace(/^(.*)--(\d)/, "-$1-$2");
-    const want = seen([sample], 390)[PROPS[slots[0]]];
+    const sample = sampleOf(kind, slots[0], value);
+    const want = seen([sample], 390)[propOf(kind, slots[0])];
     expect(want).toBeTruthy();
     for (const at of widths) {
       const [was, now] = [seen(classes, at), seen(done.classes, at)];
       const label = `${kind} ${slots} = ${value} for ${size?.name ?? "all"}: ${classes.join(" ")} → ${done.classes.join(" ")} at ${at}`;
       const inside = !size || (at >= size.from && at < size.to);
-      const changed = new Set(inside ? slots.map((s) => PROPS[s]) : []);
+      const changed = new Set(inside ? slots.map((s) => propOf(kind, s)) : []);
       // A text size brings its line height, unless the part has one of its own.
       if (inside && kind === "text" && !(classes.some((c) => c.includes("leading-")) && size)) changed.add("line-height");
-      for (const p of changed) if (p !== "line-height") expect(now[p], label).toBe(want);
-      for (const p of new Set([...Object.keys(was), ...Object.keys(now)])) if (!changed.has(p) && !(p === "line-height" && kind === "text" && inside)) expect(now[p], label).toBe(was[p]);
+      // These two come with the class.
+      if (inside && kind === "weight") changed.add("--tw-font-weight");
+      if (inside && kind === "shadow") changed.add("box-shadow");
+      for (const p of changed) if (!["line-height", "--tw-font-weight", "box-shadow"].includes(p)) expect(now[p], label).toBe(want);
+      for (const p of new Set([...Object.keys(was), ...Object.keys(now)])) if (!changed.has(p) && !/^border(?:-\w+)*-style$/.test(p) && !(p === "line-height" && kind === "text" && inside)) expect(now[p], label).toBe(was[p]);
     }
   }
   expect(written).toBeGreaterThan(4000);

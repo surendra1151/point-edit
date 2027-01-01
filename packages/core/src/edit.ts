@@ -31,10 +31,18 @@ export type AppScreens = {
   /** The theme's own steps by name, with their size in pixels where that's one number. Left out when they can't be read. */
   spacing?: Step[];
   text?: Step[];
+  radius?: Step[];
+  /** Font weights, with their number. */
+  weights?: Step[];
+  shadows?: Look[];
+  /** In the theme's order, the app's own first. */
+  colors?: (Look | [name: string, css: string, own: true])[];
   /** Tailwind 3, where a text size also sets the line height over a `leading-*` for more screens. */
   old?: boolean;
 };
 export type Step = [name: string, px: number | null];
+/** Something of the theme's that isn't a number, with its CSS. */
+export type Look = [name: string, css: string];
 
 /** Narrower than this, two things that don't fit side by side stay so only when that's how they were put. */
 export const NARROW = 600;

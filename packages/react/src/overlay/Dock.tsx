@@ -1,30 +1,17 @@
 import { titleOf } from "../inspect/title";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, Copy, ExternalLink, X } from "lucide-react";
-import { POINT_EDIT, can, runtimeConfig } from "../config";
+import { Section } from "./Section";
+import { ArrowLeft, ChevronRight, History, X } from "lucide-react";
+import { POINT_EDIT, can } from "../config";
 import {
   componentChain,
   componentProps,
-  draftIdOf,
   fileName,
   nearestSource,
-  previewValue,
   type SourceLocation,
 } from "../inspect/componentInfo";
 import { contrastOf } from "../inspect/contrast";
 import { later } from "./later";
-import { copyText } from "./CopyButton";
-import {
-  EDITOR_OPTIONS,
-  canOpenLocally,
-  getCustomTemplate,
-  getEditorChoice,
-  githubUrl,
-  openInEditor,
-  setCustomTemplate,
-  setEditorChoice,
-  type EditorChoice,
-} from "../inspect/openSource";
 import { MORPH_MS } from "../patch/apply";
 import type { ChangeRecord } from "../patch/changes";
 import type { ApplyActions } from "./ChangesPanel";
@@ -34,12 +21,13 @@ import { diagnose, type Fix } from "../inspect/diagnose";
 
 const Diagnose = later(() => import("./Diagnose"));
 // The code view loads only once something with source is selected.
-const CodeView = later(() => import("./CodeView"), <p className="text-xs text-white/50">Loading code…</p>);
+const CodeTab = later(() => import("./CodeTab"), <p className="px-4 py-3 text-xs text-white/50">Loading code…</p>);
 // The change lists load with the first change worth listing.
 const ChangesPanel = later(() => import("./ChangesPanel"));
 const ChangeItem = later(async () => ({ default: (await import("./ChangesPanel")).ChangeItem }));
 
-export type DockTab = "inspect" | "code" | "diagnose" | "changes" | "history";
+/** "inspect" is Design on the canvas, where things can be changed. */
+export type DockTab = "inspect" | "behavior" | "code" | "diagnose" | "changes" | "history";
 /** "component": edits change the component's source, so every instance changes. "instance": just this one. */
 export type Scope = "component" | "instance";
 
@@ -68,117 +56,12 @@ type Props = {
   widenSlot: (el: HTMLElement | null) => void;
 };
 
-const TABS: { value: DockTab; label: string }[] = [
-  { value: "inspect", label: "Inspect" },
-  { value: "code", label: "Code" },
-  { value: "diagnose", label: "Diagnose" },
-  { value: "changes", label: "Changes" },
-  { value: "history", label: "History" },
-];
-
 /** Placeholder for tabs whose engines land later in v0.1. */
 function Upcoming({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="px-4 py-6 text-xs text-white/60">
       <p className="mb-1 text-sm font-semibold text-white/85">{title}</p>
       {children}
-    </div>
-  );
-}
-
-const MAX_PROPS = 20;
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="border-t border-white/10 px-4 py-3">
-      <h3 className="mb-2 text-xs font-semibold text-white">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-function SourceActions({ source }: { source: SourceLocation }) {
-  const [editor, setEditor] = useState<EditorChoice>(getEditorChoice);
-  const [template, setTemplate] = useState(getCustomTemplate);
-  const [message, setMessage] = useState<string | null>(null);
-  const local = canOpenLocally();
-  const github = githubUrl(source);
-  const path = `${source.file}:${source.line}:${source.column}`;
-
-  const open = async () => {
-    setMessage(null);
-    const error = await openInEditor(source);
-    if (error) setMessage(error);
-  };
-
-  const copy = async () => {
-    setMessage((await copyText(path)) ? "Copied path" : "Couldn't copy the path.");
-  };
-
-  return (
-    <div className="space-y-2">
-      <code className="block break-all rounded bg-white/5 px-2 py-1.5 font-mono text-xs text-white/80">{path}</code>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={open}
-          className="inline-flex items-center gap-1.5 rounded bg-white px-2.5 py-1 text-xs font-semibold text-black hover:bg-neutral-200"
-        >
-          <ExternalLink size={13} />
-          {local ? "Open in editor" : "View on GitHub"}
-        </button>
-        <button
-          type="button"
-          onClick={copy}
-          className="inline-flex items-center gap-1.5 rounded border border-white/20 px-2.5 py-1 text-xs hover:bg-white/10"
-        >
-          <Copy size={13} /> Copy path
-        </button>
-        {local && github && (
-          <a
-            href={github}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded border border-white/20 px-2.5 py-1 text-xs hover:bg-white/10"
-          >
-            GitHub
-          </a>
-        )}
-      </div>
-      {local && (
-        <div className="flex flex-col gap-1.5">
-          <label className="flex items-center gap-2 text-xs text-white/60">
-            Editor
-            <select
-              value={editor}
-              onChange={(e) => {
-                const value = e.target.value as EditorChoice;
-                setEditor(value);
-                setEditorChoice(value);
-              }}
-              className="rounded-lg pe-field px-1.5 py-0.5 text-xs text-white"
-            >
-              {EDITOR_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {editor === "custom" && (
-            <input
-              value={template}
-              onChange={(e) => {
-                setTemplate(e.target.value);
-                setCustomTemplate(e.target.value);
-              }}
-              placeholder="zed://file/{path}:{line}:{column}"
-              className="rounded-lg pe-field px-2 py-1 font-mono text-[11px] text-white placeholder:text-white/55"
-            />
-          )}
-        </div>
-      )}
-      {message && <p className="text-xs text-white/60" role="status">{message}</p>}
     </div>
   );
 }
@@ -202,8 +85,9 @@ export default function Dock({
   settingsSlot,
   widenSlot,
 }: Props) {
-  if (!selected) return <ChangesOnly {...{ tab, onTab, onClose, changes, onUndo, apply, widenSlot }} />;
-  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onUndo, onHoverElement, onFix, onEditCode, busy, apply, settingsSlot, widenSlot }} />;
+  const listed = tab === "changes" || tab === "history";
+  if (!selected || listed) return <ChangesOnly {...{ tab, onTab, onClose, changes, onUndo, apply, widenSlot }} back={selected ? () => onTab("inspect") : undefined} />;
+  return <ElementDock {...{ selected, group, scope, onScope, tab, onTab, onSelect, onClose, changes, onHoverElement, onFix, onEditCode, busy, settingsSlot, widenSlot }} waits={changes.length > 0 || apply.state.stage !== "idle" || Boolean(apply.agent?.run ?? apply.onReview)} />;
 }
 
 function ElementDock({
@@ -216,15 +100,14 @@ function ElementDock({
   onSelect,
   onClose,
   changes,
-  onUndo,
   onHoverElement,
   onFix,
   onEditCode,
   busy,
-  apply,
   settingsSlot,
   widenSlot,
-}: Props & { selected: Element }) {
+  waits,
+}: Omit<Props, "onUndo" | "apply"> & { /** There's something under Changes. */ waits: boolean; selected: Element }) {
   // A preview eases in and out, so measure once more when it has come to rest.
   const [settled, setSettled] = useState(0);
   useEffect(() => {
@@ -258,11 +141,38 @@ function ElementDock({
   const problems = diagnosis.findings.filter((f) => f.severity !== "info").length;
 
   const kept = changes.filter((c) => c.status === "kept");
-  const history = changes.filter((c) => c.status !== "previewing").slice().reverse();
-
-  const propEntries = info.props
-    ? Object.entries(info.props).filter(([key]) => key !== "children")
-    : [];
+  const onCanvas = Boolean(settingsSlot);
+  const tabs: [DockTab, string][] = [
+    ["inspect", onCanvas ? "Design" : "Inspect"],
+    ...(onCanvas ? [["behavior", "Behavior"] as [DockTab, string]] : []),
+    ...(can("code:read") ? [["code", "Code"] as [DockTab, string]] : []),
+    // Only when there are some, or when it was asked.
+    ...(problems > 0 || tab === "diagnose" ? [["diagnose", "Problems"] as [DockTab, string]] : []),
+  ];
+  // Nothing is set from the page itself.
+  const shown = tab === "behavior" && !onCanvas ? "inspect" : tab;
+  const chain = info.chain.length > 0 && (
+    <Section title="Component chain">
+      <nav aria-label="Component chain" className="flex flex-wrap items-center gap-0.5 text-xs">
+        {info.chain.map((entry, i) => {
+          const current = i === info.chain.length - 1;
+          return (
+            <span key={`${entry.component}-${i}`} className="inline-flex items-center">
+              {i > 0 && <ChevronRight size={12} className="text-white/55" />}
+              <button
+                type="button"
+                onClick={() => onSelect(entry.root)}
+                title={`${entry.source.file}:${entry.source.line}`}
+                className={`rounded px-1.5 py-0.5 font-mono hover:bg-white/10 ${current ? "text-white" : "text-white/70"}`}
+              >
+                {entry.component}
+              </button>
+            </span>
+          );
+        })}
+      </nav>
+    </Section>
+  );
 
   return (
     <aside
@@ -283,7 +193,15 @@ function ElementDock({
             <span>{info.size}</span>
           </p>
         </div>
-        <span ref={widenSlot} className="ml-auto" />
+        <span className="ml-auto flex items-center gap-0.5">
+          {waits && (
+            <button type="button" onClick={() => onTab("changes")} aria-label={kept.length ? `Changes (${kept.length})` : "Changes"} title="Changes you kept: write them to your code or send them for review" className="flex items-center gap-1 rounded p-1 text-white/60 hover:bg-white/10 hover:text-white">
+              <History size={14} />
+              {kept.length > 0 && <span className="rounded-full bg-white px-1.5 text-[10px] font-semibold text-black">{kept.length}</span>}
+            </button>
+          )}
+          <span ref={widenSlot} />
+        </span>
         <button
           type="button"
           onClick={onClose}
@@ -325,21 +243,18 @@ function ElementDock({
       )}
 
       <div role="tablist" aria-label="Inspector sections" className="flex gap-0.5 border-b border-white/10 px-3">
-        {TABS.filter((t) => t.value !== "code" || can("code:read")).map((t) => (
+        {tabs.map(([value, label]) => (
           <button
-            key={t.value}
+            key={value}
             type="button"
             role="tab"
-            aria-selected={tab === t.value}
-            onClick={() => onTab(t.value)}
-            className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${tab === t.value ? "border-white font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
+            aria-selected={shown === value}
+            onClick={() => onTab(value)}
+            className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${shown === value ? "border-white font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
           >
-            {t.label}
-            {t.value === "diagnose" && problems > 0 && (
+            {label}
+            {value === "diagnose" && problems > 0 && (
               <span className="ml-1 rounded-full bg-red-400/90 px-1.5 text-[10px] font-semibold text-black">{problems}</span>
-            )}
-            {t.value === "changes" && kept.length > 0 && (
-              <span className="ml-1 rounded-full bg-white px-1.5 text-[10px] font-semibold text-black">{kept.length}</span>
             )}
           </button>
         ))}
@@ -349,46 +264,12 @@ function ElementDock({
         {tab === "diagnose" && (
           <Diagnose diagnosis={diagnosis} onSelect={onSelect} onHover={onHoverElement} onFix={onFix} busy={busy} />
         )}
-        {tab === "changes" && (
-          <ChangesPanel changes={changes} onUndo={onUndo} apply={apply} />
-        )}
-        {tab === "history" &&
-          (history.length === 0 ? (
-            <Upcoming title="No history yet">Every change this session is listed here: kept, applied, discarded or undone.</Upcoming>
-          ) : (
-            <ul>
-              {history.map((c) => (
-                <ChangeItem key={c.id} change={c} />
-              ))}
-            </ul>
-          ))}
-        {tab === "inspect" && (<>
+        {(shown === "inspect" || shown === "behavior") && (<>
         {isCanvas(selected) && <p className="border-b border-white/10 px-4 py-3 text-xs text-white/60">{canvasDetail(selected)}</p>}
         {settingsSlot && <div ref={settingsSlot} />}
-        {info.chain.length > 0 && (
-          <Section title="Component chain">
-            <nav aria-label="Component chain" className="flex flex-wrap items-center gap-0.5 text-xs">
-              {info.chain.map((entry, i) => {
-                const current = i === info.chain.length - 1;
-                return (
-                  <span key={`${entry.component}-${i}`} className="inline-flex items-center">
-                    {i > 0 && <ChevronRight size={12} className="text-white/55" />}
-                    <button
-                      type="button"
-                      onClick={() => onSelect(entry.root)}
-                      title={`${entry.source.file}:${entry.source.line}`}
-                      className={`rounded px-1.5 py-0.5 font-mono hover:bg-white/10 ${current ? "text-white" : "text-white/70"}`}
-                    >
-                      {entry.component}
-                    </button>
-                  </span>
-                );
-              })}
-            </nav>
-          </Section>
-        )}
+        {!onCanvas && chain}
 
-        {info.contrast && (
+        {!onCanvas && info.contrast && (
           <Section title="Text contrast">
             <div className="flex items-center gap-3 text-xs">
               <span
@@ -426,76 +307,13 @@ function ElementDock({
           </Section>
         )}
         </>)}
-        {tab === "code" && (<>
-        <Section title="Source">
-          {!info.own && info.source && !isCanvas(selected) && (
-            <p className="mb-2 text-xs text-white/60">
-              This element has no JSX of its own (likely rendered by a library). Showing the nearest component that renders it.
-            </p>
-          )}
-          {draftIdOf(info.source?.file) ? (
-            // A draft isn't in the project's code yet: edit it below, and placing it adds it to the code.
-            <p className="text-xs text-white/60">
-              This draft isn't in your code yet. Edit it below, and place it on the page to add it.
-            </p>
-          ) : info.source ? (
-            <SourceActions source={info.source} />
-          ) : (
-            <p className="text-xs text-white/60">No source information for this element.</p>
-          )}
-        </Section>
-
-        {info.source && runtimeConfig().sourceEndpoint && (
-          <Section title="Code">
-            <CodeView
-              source={info.source}
-              onEdit={runtimeConfig().editEndpoint && can("code") ? () => onEditCode(info.source!) : undefined}
-            />
-          </Section>
-        )}
-
-        {info.classes.length > 0 && (
-          <Section title={`Classes (${info.classes.length})`}>
-            <div className="flex flex-wrap gap-1">
-              {info.classes.map((c, i) => (
-                <code key={`${c}-${i}`} className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-white">
-                  {c}
-                </code>
-              ))}
-            </div>
-          </Section>
-        )}
-
-        {info.source && (
-          <Section title={`Props of ${info.source.component}`}>
-            {info.props === null ? (
-              <p className="text-xs text-white/50">
-                Props are readable in dev builds (production minifies component names).
-              </p>
-            ) : propEntries.length === 0 ? (
-              <p className="text-xs text-white/50">No props.</p>
-            ) : (
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[11px]">
-                {propEntries.slice(0, MAX_PROPS).map(([key, value]) => (
-                  <div key={key} className="contents">
-                    <dt className="text-white/80">{key}</dt>
-                    <dd className="min-w-0 break-all text-white/80">{previewValue(value)}</dd>
-                  </div>
-                ))}
-                {propEntries.length > MAX_PROPS && (
-                  <p className="col-span-2 text-white/55">+{propEntries.length - MAX_PROPS} more</p>
-                )}
-              </dl>
-            )}
-          </Section>
-        )}
-        </>)}
+        {tab === "code" && <CodeTab selected={selected} info={info} chain={onCanvas ? chain : null} onEditCode={onEditCode} />}
       </div>
     </aside>
   );
 }
 
-/** The dock with nothing selected: just Changes and History, so kept changes can be applied any time. */
+/** Changes and History, so kept changes can be applied any time, also with nothing selected. */
 function ChangesOnly({
   tab,
   onTab,
@@ -504,7 +322,8 @@ function ChangesOnly({
   onUndo,
   apply,
   widenSlot,
-}: Pick<Props, "tab" | "onTab" | "onClose" | "changes" | "onUndo" | "apply" | "widenSlot">) {
+  back,
+}: { /** To the selected part. */ back?: () => void } & Pick<Props, "tab" | "onTab" | "onClose" | "changes" | "onUndo" | "apply" | "widenSlot">) {
   const current = tab === "history" ? "history" : "changes";
   const kept = changes.filter((c) => c.status === "kept");
   const history = changes.filter((c) => c.status !== "previewing").slice().reverse();
@@ -512,11 +331,16 @@ function ChangesOnly({
     <aside
       {...{ [POINT_EDIT.overlayAttr]: "" }}
       role="dialog"
-      aria-label="Point and Edit changes"
+      aria-label={back ? "Point and Edit inspector" : "Point and Edit changes"}
       className="fixed right-4 top-4 bottom-32 flex w-[var(--pe-right,360px)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl pe-panel text-white"
       style={{ zIndex: POINT_EDIT.zIndex + 1 }}
     >
       <header className="flex items-center justify-between gap-2 px-4 py-3">
+        {back && (
+          <button type="button" onClick={back} aria-label="Back to the selected part" title="Back" className="-ml-1 rounded p-1 text-white/60 hover:bg-white/10 hover:text-white">
+            <ArrowLeft size={15} />
+          </button>
+        )}
         <p className="text-sm font-semibold">Changes</p>
         <span ref={widenSlot} className="ml-auto" />
         <button type="button" onClick={onClose} aria-label="Close changes" className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white">
@@ -524,17 +348,17 @@ function ChangesOnly({
         </button>
       </header>
       <div role="tablist" aria-label="Changes sections" className="flex gap-1 border-b border-white/10 px-3">
-        {TABS.filter((t) => t.value === "changes" || t.value === "history").map((t) => (
+        {(["changes", "history"] as const).map((value) => (
           <button
-            key={t.value}
+            key={value}
             type="button"
             role="tab"
-            aria-selected={current === t.value}
-            onClick={() => onTab(t.value)}
-            className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${current === t.value ? "border-white font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
+            aria-selected={current === value}
+            onClick={() => onTab(value)}
+            className={`-mb-px border-b-2 px-2 py-1.5 text-xs ${current === value ? "border-white font-semibold text-white" : "border-transparent text-white/55 hover:text-white"}`}
           >
-            {t.label}
-            {t.value === "changes" && kept.length > 0 && (
+            {value === "changes" ? "Changes" : "History"}
+            {value === "changes" && kept.length > 0 && (
               <span className="ml-1 rounded-full bg-white px-1.5 text-[10px] font-semibold text-black">{kept.length}</span>
             )}
           </button>

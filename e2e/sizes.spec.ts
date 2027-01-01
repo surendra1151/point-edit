@@ -299,7 +299,7 @@ test("a size is changed for the phone only, and every other width stays as it wa
   await open(page, "Phone");
   const was = await widths(page, "Buy now", EDGES);
   await pick(page, /Buy now/);
-  await panel(page).getByRole("radio", { name: "Only Phone" }).click();
+  await page.getByRole("radio", { name: "Only Phone" }).click();
   await expect(page.getByText("390 px · resizing changes Phone only")).toBeVisible();
   await drag(page, 60);
   await expect.poll(() => code("Buy now"), saved).toMatch(/px-4 py-2 text-white max-md:w-\S+$/);
@@ -310,7 +310,7 @@ test("a size is changed for the phone only, and every other width stays as it wa
   await expect.poll(() => drawnRight(page), saved).toBe(RIGHT);
   // It says what differs, and a second change goes to the same class.
   await expect(panel(page).getByRole("list", { name: "Its size on each screen" })).toContainText("Phone");
-  await expect(panel(page).getByRole("radio", { name: "Only Phone" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Only Phone" })).toBeChecked();
   await drag(page, 60);
   await expect.poll(async () => (await widths(page, "Buy now", [390]))[390], saved).toBeGreaterThan(now[390]);
   expect(code("Buy now")!.match(/max-md:w-/g)).toHaveLength(1);
@@ -330,13 +330,13 @@ test("resizing changes the class that counts at this size, not one that's overru
   await open(page);
   await pick(page, /Buy now/);
   // It differs by size already, so that's where a change goes.
-  await expect(panel(page).getByRole("radio", { name: "Only Desktop" })).toBeChecked(saved);
+  await expect(page.getByRole("radio", { name: "Only Desktop" })).toBeChecked(saved);
   await drag(page, 70);
   await expect.poll(() => code("Buy now"), saved).toMatch(/^w-40 md:w-64 .* lg:w-/);
   const now = await widths(page, "Buy now", EDGES);
   expect([now[390], now[767], now[768], now[1023]]).toEqual([160, 160, 256, 256]);
   expect(now[1024]).toBeGreaterThan(300);
-  await panel(page).getByRole("radio", { name: "All sizes" }).click();
+  await page.getByRole("radio", { name: "All sizes" }).click();
   await drag(page, -70);
   await expect.poll(() => code("Buy now"), saved).toMatch(/^rounded [^:]* w-\d+$/);
   expect(new Set(Object.values(await widths(page, "Buy now", EDGES))).size).toBe(1);
@@ -425,7 +425,7 @@ test("a draft's part is changed for the size the draft is drawn at", async ({ pa
       expect(Math.abs(grip.x + grip.width / 2 - now.x - now.width)).toBeLessThan(8);
     }).toPass(saved);
     // The page is shown as on a phone, but the draft isn't.
-    await panel(page).getByRole("radio", { name: "Only Desktop" }).click();
+    await page.getByRole("radio", { name: "Only Desktop" }).click();
     const box = (await heading.boundingBox())!;
     const edge = (await handle.boundingBox())!;
     await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);

@@ -17,6 +17,14 @@ type Done = { code: string } | { error: string };
 const SIZE = /^(?:(?:max-)?[a-z\d][\w-]*:){0,2}(?:(?:size|[wh]|(?:min|max)-[wh])-[\w./[\]%()+*,-]{1,40}|flex-(?:1|auto|initial|none)|grow|basis-[\w./[\]%()+*,-]{1,40}|!?hidden|block|inline|inline-block|flex|inline-flex|grid|inline-grid|contents|table|flow-root|list-item)$/;
 /** Spacing, text size and alignment, and how a box arranges what's in it, on all screens or some. */
 const LOOK = /^!?(?:(?:max-)?[a-z\d][\w-]*:){0,2}!?(?:-?[pm][xytrbl]?-[\w./[\]%()+*,-]{1,40}|gap-(?:[xy]-)?[\w./[\]%()+*,-]{1,40}|text-[\w./[\]%()+*,:-]{1,60}|leading-[\w./[\]%()-]{1,40}|flex-(?:row|col)(?:-reverse)?|grid-cols-[\w./[\]%()+*,-]{1,80}|items-[a-z-]{1,20})$/;
+/** Color, font, border, corners and shadow (no pictures: those load something), also for a state: `hover:bg-brand/90`, `[&_svg]:text-red-500`. */
+const VALUE = String.raw`-[\w./[\]%()+*,:#-]{1,80}`;
+const STYLE = new RegExp(
+  String.raw`^!?(?:[\w@*&>.=[\]()/~+-]{1,60}:){0,4}!?-?(?:` +
+    `(?:bg|text|from|via|to|font|leading|tracking|ring|ring-offset|inset-ring|outline|outline-offset|opacity|decoration|underline-offset|backdrop|transition|duration|ease)${VALUE}|` +
+    `(?:border|rounded|shadow|ring|transition|outline)(?:${VALUE})?|p[xytrblse]?${VALUE}|` +
+    "underline|no-underline|line-through|overline|italic|not-italic|uppercase|lowercase|capitalize|normal-case|antialiased)!?$",
+);
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -219,8 +227,8 @@ export function editPart(spot: Spot, edit: PartEdit, tag?: string): Done {
     }
     case "size": {
       const add = (edit.add ?? []).map(String);
-      const odd = add.find((c) => !SIZE.test(c) && !LOOK.test(c));
-      if (odd) return { error: `\`${odd}\` isn't a class for a size or layout.` };
+      const odd = add.find((c) => !SIZE.test(c) && !LOOK.test(c) && !STYLE.test(c) || /url\(/i.test(c));
+      if (odd) return { error: `\`${odd}\` isn't a class for how something looks.` };
       const { line, column } = element.openingElement.loc!.start;
       const result = editSource(spot.code, spot.file, [
         {

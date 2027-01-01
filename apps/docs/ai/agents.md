@@ -12,7 +12,7 @@ Select a part and type your request:
 /agent add a filter for region
 ```
 
-Or keep a change and click **Send to agent** in the **Changes** tab.
+Or keep a change and click **Send to agent** under **Changes**.
 
 Then click **Claude Code** or **Codex** to start it. Tick **Start Claude Code whenever I send to agent** to skip this step next time.
 

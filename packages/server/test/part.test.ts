@@ -81,6 +81,10 @@ describe("resizing", () => {
     expect(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add: ["w-60", "fixed"], remove: [] })).toMatchObject({ error: expect.stringContaining("`fixed`") });
     for (const add of [["!hidden"], ["max-md:w-60"], ["md:max-lg:hidden"], ["max-md:max-w-none", "max-md:flex-none"], ["md:w-[calc(100%-2rem)]", "2xl:basis-1/2"]])
       expect(codeOf(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add, remove: [] }))).toBe(wrap(`    <p className="p-2 ${add.join(" ")}">x</p>`));
+    // How it looks: colors, type, borders, corners and shadows, also on hover.
+    const looks = ["bg-indigo-600", "hover:bg-indigo-700", "text-white", "font-semibold", "border-2", "border-[#12ab34]", "rounded-tl-none", "shadow-md"];
+    expect(codeOf(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add: looks, remove: [] }))).toBe(wrap(`    <p className="p-2 ${looks.join(" ")}">x</p>`));
+    expect(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add: ["bg-[url(https://a.b/c.png)]"], remove: [] })).toHaveProperty("error");
     for (const odd of ['w-1" onClick="', "w-${x}", "max-md:w-1 p-9", "a:b:c:w-1", "w-{1}"]) expect(run(wrap('    <p className="p-2">x</p>'), "<p", { do: "size", add: [odd], remove: [] })).toHaveProperty("error");
     expect(run(wrap("    <p className={title}>x</p>"), "<p", { do: "size", add: ["w-60"], remove: [] })).toMatchObject({
       error: expect.stringContaining("computed"),

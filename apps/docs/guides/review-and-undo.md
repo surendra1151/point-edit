@@ -1,8 +1,8 @@
 # Review, write and undo
 
-Changes you **keep** collect in the **Changes** tab. Nothing is in your code yet.
+Changes you **keep** collect under **Changes**, the button at the top of the inspector. Nothing is in your code yet.
 
-![The Changes tab lists a kept change with four ways to use it](/shots/changes.webp)
+![Changes lists a kept change with four ways to use it](/shots/changes.webp)
 
 | Button | What it does |
 | --- | --- |

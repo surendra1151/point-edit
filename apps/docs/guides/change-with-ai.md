@@ -14,7 +14,7 @@ Select something, then say what you want in the command bar.
 | <kbd>B</kbd> | Compare before and after |
 | <kbd>X</kbd> | Discard it |
 
-Kept changes wait in the **Changes** tab until you [write them to your code](/guides/review-and-undo).
+Kept changes wait under **Changes**, at the top of the inspector, until you [write them to your code](/guides/review-and-undo).
 
 ::: tip No key yet?
 Try "make it stand out", "make it a pill", "make the text bigger" or "use a dark style". These have built-in demo answers. For anything else, [set up AI](/ai/setup).
